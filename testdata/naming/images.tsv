@@ -1,0 +1,38 @@
+# object	kind	candidate
+movie-dedicated	poster	poster.jpg
+movie-dedicated	poster	folder.jpg
+movie-dedicated	poster	cover.jpg
+movie-dedicated	poster	movie.jpg
+movie-dedicated	poster	Movie (2020)-poster.jpg
+movie-dedicated	poster	Folder (2020)-poster.jpg
+movie-dedicated	backdrop	fanart.jpg
+movie-dedicated	backdrop	backdrop.jpg
+movie-dedicated	backdrop	background.jpg
+movie-dedicated	backdrop	art.jpg
+movie-dedicated	backdrop	Movie (2020)-fanart.jpg
+movie-dedicated	backdrop	Movie (2020)-backdrop.jpg
+movie-mixed	poster	Movie (2020)-poster.jpg
+movie-mixed	poster	Movie (2020).jpg
+movie-mixed	backdrop	Movie (2020)-fanart.jpg
+movie-mixed	backdrop	Movie (2020)-backdrop.jpg
+series	poster	poster.jpg
+series	poster	folder.jpg
+series	poster	cover.jpg
+series	poster	show.jpg
+series	backdrop	fanart.jpg
+series	backdrop	backdrop.jpg
+series	backdrop	background.jpg
+series	backdrop	art.jpg
+season	poster	Season 1/poster.jpg
+season	poster	Season 1/folder.jpg
+season	poster	Season 1/cover.jpg
+season	poster	season01-poster.jpg
+season	poster	season01.jpg
+special	poster	season-specials-poster.jpg
+special	poster	season00-poster.jpg
+episode	thumb	Show.S01E01-thumb.jpg
+episode	thumb	Show.S01E01.jpg
+episode	thumb	metadata/Show.S01E01.jpg
+video	thumb	Video-thumb.jpg
+video	thumb	Video.jpg
+video	thumb	Video-poster.jpg

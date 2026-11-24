@@ -1,0 +1,13 @@
+Series/Unknown/No number.mkv
+Series/Season 1/Show.S01E02.mkv
+Series/Season 1/Show.S01E02.1080p.mkv
+Root.Show.S02E03.mkv
+Unknown.mkv
+-- EXPECT --
+series|Series|0|0
+season|Season 1|0|0
+episode||0|2
+episode|No number|0|1
+series|Root Show|0|0
+season|Season 2|0|0
+episode||0|1

@@ -1,0 +1,13 @@
+# JSON-encoded content	target	kind	valid
+"\ufeff\n# comment\n https://example.invalid/movie.mp4?token=x\nignored"	https://example.invalid/movie.mp4?token=x	http	true
+"https://example.invalid/stream.m3u8?token=x"	https://example.invalid/stream.m3u8?token=x	hls	true
+"/media/Movie.mkv"	/media/Movie.mkv	local	true
+"C:\\Movies\\Movie.mkv"	C:\Movies\Movie.mkv	local	true
+"file:///media/Movie.mkv"	/media/Movie.mkv	local	true
+"rtmp://example.invalid/live"	rtmp://example.invalid/live	live	true
+"rtsp://example.invalid/live"	rtsp://example.invalid/live	live	true
+"rtp://example.invalid/live"	rtp://example.invalid/live	live	true
+"udp://example.invalid/live"	udp://example.invalid/live	live	true
+"mms://example.invalid/live"	mms://example.invalid/live	live	true
+"demo://movie/123"	demo://movie/123		true
+"# empty\n\n"			false

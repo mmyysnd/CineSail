@@ -45,6 +45,7 @@ type Service struct {
 	Database      *db.DB
 	Settings      *settings.Store
 	ProtectedDirs []string
+	AfterComplete func(context.Context)
 }
 
 func closed() error {
@@ -108,6 +109,11 @@ func (s *Service) Complete(ctx context.Context, req Request, ip, ua string) (*au
 				break
 			}
 			clean = resolved
+			for _, previous := range l.Folders[:i] {
+				if overlaps(clean, previous) {
+					fields["library.folders"] = "overlap"
+				}
+			}
 			for _, protected := range s.ProtectedDirs {
 				if overlaps(clean, protected) {
 					fields["library.folders"] = "overlaps_data"
@@ -196,6 +202,9 @@ func (s *Service) Complete(ctx context.Context, req Request, ip, ua string) (*au
 	if err = s.Settings.Reload(refreshCtx); err != nil {
 		return nil, err
 	}
+	if s.AfterComplete != nil {
+		s.AfterComplete(refreshCtx)
+	}
 	return session, nil
 }
 
@@ -253,7 +262,7 @@ func CheckPath(ctx context.Context, p string) (PathCheck, error) {
 			continue
 		}
 		switch strings.ToLower(filepath.Ext(entry.Name())) {
-		case ".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".ts", ".m2ts", ".mpg", ".mpeg", ".strm":
+		case ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".asf", ".flv", ".f4v", ".webm", ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", ".vob", ".3gp", ".ogv", ".rm", ".rmvb", ".divx", ".strm":
 			result.Sample.Videos++
 		}
 	}

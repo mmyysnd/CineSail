@@ -60,6 +60,8 @@ scripts/dev.sh        # 启动开发环境：后端 http://localhost:7245 + 前�
 scripts/test.sh       # 运行全部测试：gofmt、go vet、staticcheck、go test → 前端类型检查、lint、格式检查、文案检查、单元测试
 scripts/build.sh      # 构建单文件程序（含内嵌前端）→ dist/cinesail（Windows 上是 dist/cinesail.exe）
 bash scripts/verify-stage2.sh # 构建后用全新数据目录启动阶段 2 验证，地址 http://localhost:7246
+bash scripts/gen-fixtures.sh # 生成完整测试媒体和演示片库；加 --quick 只生成演示所需素材
+go run ./tools/scanreport --kind movie --path testdata/library/movies # 只读识别电影清单；剧集用 series，普通视频用 video
 
 GOOS=linux GOARCH=amd64 scripts/build.sh   # 交叉编译 → dist/cinesail-linux-amd64
 GOOS=linux GOARCH=arm64 scripts/build.sh   # 交叉编译 → dist/cinesail-linux-arm64

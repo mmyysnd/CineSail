@@ -12,6 +12,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/auth"
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
+	"github.com/mmyysnd/CineSail/internal/images"
 	"github.com/mmyysnd/CineSail/internal/library"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
@@ -24,6 +25,8 @@ type Server struct {
 	Auth       *auth.Service
 	Setup      *setup.Service
 	Version    string
+	Libraries  *library.Service
+	Images     *images.Service
 	setupLimit *auth.Limiter
 }
 
@@ -67,6 +70,8 @@ func (s *Server) Router() *httpx.Router {
 	router.Handle("POST /api/auth/register", httpx.Public, s.register)
 	router.Handle("POST /api/auth/logout", httpx.User, s.logout)
 	router.Handle("POST /api/auth/password", httpx.User, s.password)
+	s.registerLibraries(router)
+	s.registerImages(router)
 	router.Handle("/api/", httpx.Public, notFound)
 	return router
 }

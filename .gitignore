@@ -19,6 +19,7 @@ node_modules/
 
 # 测试生成的媒体文件与报告
 /testdata/media/
+/testdata/library/
 /web/test-results/
 /web/playwright-report/
 /web/coverage/

@@ -1,5 +1,7 @@
 * text=auto eol=lf
 *.sh text eol=lf
+# TSV rows retain trailing tabs to represent empty expected-value columns.
+testdata/naming/*.tsv text eol=lf whitespace=-blank-at-eol
 *.png binary
 *.jpg binary
 *.webp binary

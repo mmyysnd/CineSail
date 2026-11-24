@@ -1,0 +1,12 @@
+{
+  "movies": {"items": 7, "movieItems": 7, "versions": 9, "subtitles": 2, "localPictures": 3},
+  "series": {"series": 4, "seasons": 6, "episodes": 8, "items": 18, "versions": 8, "subtitles": 1, "localPictures": 4},
+  "videos": {"items": 5, "versions": 5, "subtitles": 1, "localPictures": 1},
+  "notes": [
+    "The series multi-episode file is one entry for episodes 1-2.",
+    "Seasons inherit a series poster when no season poster exists.",
+    "Remote addresses are documentation domains and must never be contacted while scanning.",
+    "Broken target is retained with missing_since; visible video count is 4.",
+    "Generated thumbnails depend on installed FFmpeg; localPictures excludes inherited and generated art."
+  ]
+}

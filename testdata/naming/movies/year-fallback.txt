@@ -1,0 +1,11 @@
+Film.1080p.mkv
+Film.2010.720p.mkv
+Folder/Movie.2015.720p.mkv
+Collection/Other.1080p.mkv
+Collection/Other.2010.720p.mkv
+Collection/Other.2020.720p.mkv
+-- EXPECT --
+movie|Other|2010|2
+movie|Other|2020|1
+movie|Film|2010|2
+movie|Folder|2015|1

@@ -1,0 +1,6 @@
+Film (2010).mkv
+Film (2010) - 4K HDR.mkv
+Other (2020).mkv
+-- EXPECT --
+movie|Film|2010|2
+movie|Other|2020|1

@@ -1,0 +1,552 @@
+package scanner
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mmyysnd/CineSail/internal/activity"
+)
+
+type storedFile struct {
+	ID, ItemID, ParentID, SeriesID int64
+	Path, Fingerprint, Type        string
+	Size, Mtime                    int64
+}
+type storedItem struct {
+	ID                                         int64
+	Type, Path, Signature, ArtSignature, Thumb string
+	AddedAt                                    int64
+}
+
+func identity(kind, path string) string { return kind + "\x00" + path }
+func jsonText(value any) string         { raw, _ := json.Marshal(value); return string(raw) }
+func optionalString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+func optionalNumber(value int) any {
+	if value == 0 {
+		return nil
+	}
+	return value
+}
+func (e *Engine) oldRecords(ctx context.Context, id int64) ([]storedFile, map[string]storedItem, error) {
+	rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.item_id,coalesce(i.parent_id,0),coalesce(i.series_id,0),f.path,f.fingerprint,i.type,f.size,f.mtime_ns FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? ORDER BY f.id`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := []storedFile{}
+	for rows.Next() {
+		var f storedFile
+		if err = rows.Scan(&f.ID, &f.ItemID, &f.ParentID, &f.SeriesID, &f.Path, &f.Fingerprint, &f.Type, &f.Size, &f.Mtime); err != nil {
+			break
+		}
+		files = append(files, f)
+	}
+	_ = rows.Close()
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err = e.database.Read.QueryContext(ctx, "SELECT id,type,path,scan_signature,art_signature,coalesce(thumb,''),added_at FROM items WHERE library_id=?", id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	items := map[string]storedItem{}
+	for rows.Next() {
+		var item storedItem
+		if err = rows.Scan(&item.ID, &item.Type, &item.Path, &item.Signature, &item.ArtSignature, &item.Thumb, &item.AddedAt); err != nil {
+			return nil, nil, err
+		}
+		items[identity(item.Type, item.Path)] = item
+	}
+	return files, items, rows.Err()
+}
+
+// Scan synchronously runs one category. The scheduler calls the same path as
+// tests and development tools, so mount protection is never bypassed.
+func (e *Engine) Scan(ctx context.Context, id int64, full bool) (report Report, err error) {
+	return e.scan(ctx, id, full, nil)
+}
+
+func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string) (report Report, err error) {
+	e.workMu.Lock()
+	defer e.workMu.Unlock()
+	start := time.Now()
+	report.Warnings = []Warning{}
+	var kind string
+	var localMeta bool
+	if err = e.database.Read.QueryRowContext(ctx, "SELECT kind,local_meta FROM libraries WHERE id=?", id).Scan(&kind, &localMeta); err != nil {
+		return report, err
+	}
+	if _, err = e.database.Write.ExecContext(ctx, "UPDATE libraries SET scan_state='scanning' WHERE id=?", id); err != nil {
+		return report, err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_, _ = e.database.Write.ExecContext(cleanup, "UPDATE libraries SET scan_state='idle' WHERE id=?", id)
+		e.phase(id, "idle", 0, 0)
+	}()
+	oldFiles, oldItems, err := e.oldRecords(ctx, id)
+	if err != nil {
+		return report, err
+	}
+	rows, err := e.database.Read.QueryContext(ctx, "SELECT path FROM library_folders WHERE library_id=? ORDER BY id", id)
+	if err != nil {
+		return report, err
+	}
+	roots := []string{}
+	for rows.Next() {
+		var root string
+		if err = rows.Scan(&root); err != nil {
+			break
+		}
+		roots = append(roots, root)
+	}
+	_ = rows.Close()
+	if err != nil {
+		return report, err
+	}
+	inventories := map[string]inventory{}
+	allEntries := map[string]inventoryEntry{}
+	items := []Item{}
+	protected := []string{}
+	for _, root := range roots {
+		e.phase(id, "traverse", len(inventories), len(roots))
+		cache, loadErr := e.loadInventory(ctx, id, root)
+		if loadErr != nil {
+			return report, loadErr
+		}
+		// An old schema may have records but no inventory yet.
+		inv := scopedInventory(ctx, root, cache, full, append([]string{e.database.DataDir}, e.options.ProtectedDirs...), scopes)
+		if !inv.Unavailable && len(inv.Entries) == 0 {
+			entries, readErr := os.ReadDir(root)
+			if readErr != nil || len(entries) == 0 {
+				for _, old := range oldFiles {
+					if inside(root, old.Path) {
+						inv.Unavailable = true
+						inv.Warnings = append(inv.Warnings, Warning{"folder_unavailable", root})
+						break
+					}
+				}
+			}
+		}
+		report.Warnings = append(report.Warnings, inv.Warnings...)
+		inventories[root] = inv
+		if inv.Unavailable {
+			protected = append(protected, root)
+			continue
+		}
+		protected = append(protected, inv.Protected...)
+		for path, entry := range inv.Entries {
+			allEntries[path] = entry
+		}
+		recognized := Recognize(root, kind, inv.Files, localMeta)
+		items = append(items, recognized.Items...)
+		report.Warnings = append(report.Warnings, recognized.Warnings...)
+	}
+	if ctx.Err() != nil {
+		return report, ctx.Err()
+	}
+	// Match within this category, consuming each old file once. Identical copies
+	// that are still present cannot be mistaken for moves.
+	present := map[string]bool{}
+	for _, item := range items {
+		for _, v := range item.Versions {
+			present[v.Path] = true
+		}
+	}
+	byPath := map[string]storedFile{}
+	byFP := map[string][]storedFile{}
+	for _, old := range oldFiles {
+		byPath[old.Path] = old
+		if !present[old.Path] {
+			safe := true
+			for _, prefix := range protected {
+				if inside(prefix, old.Path) {
+					safe = false
+				}
+			}
+			if safe {
+				byFP[old.Fingerprint] = append(byFP[old.Fingerprint], old)
+			}
+		}
+	}
+	matched := map[string]storedFile{}
+	usedFiles := map[int64]bool{}
+	for _, item := range items {
+		for _, v := range item.Versions {
+			if old, ok := byPath[v.Path]; ok {
+				matched[v.Path] = old
+				usedFiles[old.ID] = true
+			}
+		}
+	}
+	for _, item := range items {
+		for _, v := range item.Versions {
+			if _, ok := matched[v.Path]; ok {
+				continue
+			}
+			for _, old := range byFP[allEntries[v.Path].Fingerprint] {
+				if !usedFiles[old.ID] && old.Type == item.Type {
+					matched[v.Path] = old
+					usedFiles[old.ID] = true
+					break
+				}
+			}
+		}
+	}
+	desired := map[string]int64{}
+	claimed := map[int64]bool{}
+	for _, item := range items {
+		if old, ok := oldItems[identity(item.Type, item.Path)]; ok {
+			desired[identity(item.Type, item.Path)] = old.ID
+			claimed[old.ID] = true
+		}
+	}
+	for _, item := range items {
+		key := identity(item.Type, item.Path)
+		if desired[key] == 0 {
+			for _, v := range item.Versions {
+				if old, ok := matched[v.Path]; ok && !claimed[old.ItemID] {
+					desired[key] = old.ItemID
+					claimed[old.ItemID] = true
+					break
+				}
+			}
+		}
+	}
+	// Parent identities move with their matched descendants (including favorites
+	// on a renamed series), while existing destination parents take precedence.
+	for _, item := range items {
+		for _, v := range item.Versions {
+			old, ok := matched[v.Path]
+			if !ok {
+				continue
+			}
+			for _, candidate := range []struct {
+				key string
+				id  int64
+			}{{identity("season", item.ParentPath), old.ParentID}, {identity("series", item.SeriesPath), old.SeriesID}} {
+				if candidate.id != 0 && desired[candidate.key] == 0 && !claimed[candidate.id] {
+					desired[candidate.key] = candidate.id
+					claimed[candidate.id] = true
+				}
+			}
+		}
+	}
+	oldByID := map[int64]storedItem{}
+	for _, old := range oldItems {
+		oldByID[old.ID] = old
+	}
+	seenIDs := map[int64]bool{}
+	probeIDs := []int64{}
+	now := time.Now().UTC().Unix()
+	for batchStart := 0; batchStart < len(items); batchStart += 200 {
+		batch := items[batchStart:min(len(items), batchStart+200)]
+		tx, beginErr := e.database.Write.BeginTx(ctx, nil)
+		if beginErr != nil {
+			return report, beginErr
+		}
+		writeErr := func() error {
+			for index, item := range batch {
+				e.phase(id, "persist", batchStart+index, len(items))
+				key := identity(item.Type, item.Path)
+				itemID := desired[key]
+				old := oldByID[itemID]
+				artSignature := ""
+				for _, path := range []string{item.Poster, item.Backdrop, item.Thumb} {
+					if path == "" {
+						continue
+					}
+					artSignature += fmt.Sprintf("%s:%d;", path, allEntries[path].Mtime)
+				}
+				signature := fmt.Sprintf("%x", sha256.Sum256([]byte(jsonText(item)+artSignature)))
+				thumb := item.Thumb
+				if thumb == "" && old.Thumb != "" && inside(filepath.Join(e.database.DataDir, "metadata"), old.Thumb) && old.Signature == signature && !full {
+					thumb = old.Thumb
+				}
+				addedAt := now
+				for _, v := range item.Versions {
+					mtime := v.Mtime / int64(time.Second)
+					if mtime < addedAt {
+						addedAt = mtime
+					}
+				}
+				if item.Metadata.AddedAt > 0 && item.Metadata.AddedAt < now {
+					addedAt = item.Metadata.AddedAt
+				}
+				if itemID != 0 {
+					addedAt = old.AddedAt
+				}
+				sortTitle := item.Metadata.SortTitle
+				if sortTitle == "" {
+					sortTitle = strings.ToLower(item.Title)
+					for _, article := range []string{"the ", "an ", "a "} {
+						if strings.HasPrefix(sortTitle, article) {
+							sortTitle = strings.TrimPrefix(sortTitle, article)
+							break
+						}
+					}
+				}
+				source := item.Metadata.Source
+				if source == "" {
+					source = "filename"
+				}
+				parentID := desired[identity("season", item.ParentPath)]
+				if item.Type == "season" {
+					parentID = desired[identity("series", item.ParentPath)]
+				}
+				seriesID := desired[identity("series", item.SeriesPath)]
+				seasonNumber := any(nil)
+				if item.Type == "season" || item.Type == "episode" {
+					seasonNumber = item.SeasonNumber
+				}
+				values := []any{id, nullableID(parentID), nullableID(seriesID), item.Type, item.Path, item.Title, sortTitle, optionalString(item.Metadata.OriginalTitle), optionalNumber(item.Year), optionalString(item.Metadata.Premiered), optionalString(item.Metadata.Overview), optionalString(item.Metadata.Tagline), nullableRating(item.Metadata.Rating), optionalString(item.Metadata.ContentRating), nullableID(item.Metadata.RuntimeMs), seasonNumber, optionalNumber(item.EpisodeNumber), optionalNumber(item.EpisodeEnd), optionalString(item.Metadata.Status), jsonText(item.Metadata.Studios), jsonText(item.Metadata.Countries), optionalString(item.Metadata.Collection), jsonText(item.Metadata.ExternalIDs), optionalString(item.Poster), optionalString(item.Backdrop), optionalString(thumb), source, addedAt, now, signature, artSignature}
+				if itemID == 0 {
+					result, err := tx.ExecContext(ctx, `INSERT INTO items(library_id,parent_id,series_id,type,path,title,sort_title,original_title,year,premiered,overview,tagline,rating,content_rating,runtime_ms,season_number,episode_number,episode_end,status,studios,countries,collection,external_ids,poster,backdrop,thumb,meta_source,added_at,updated_at,scan_signature,art_signature) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, values...)
+					if err != nil {
+						return err
+					}
+					itemID, err = result.LastInsertId()
+					if err != nil {
+						return err
+					}
+					desired[key] = itemID
+					report.Added++
+				} else if old.Signature != signature || full {
+					values = append(values, itemID)
+					if _, err := tx.ExecContext(ctx, `UPDATE items SET library_id=?,parent_id=?,series_id=?,type=?,path=?,title=?,sort_title=?,original_title=?,year=?,premiered=?,overview=?,tagline=?,rating=?,content_rating=?,runtime_ms=?,season_number=?,episode_number=?,episode_end=?,status=?,studios=?,countries=?,collection=?,external_ids=?,poster=?,backdrop=?,thumb=?,meta_source=?,added_at=?,updated_at=?,scan_signature=?,art_signature=?,missing_since=NULL WHERE id=? AND meta_locked=0`, values...); err != nil {
+						return err
+					}
+					report.Updated++
+				} else {
+					if _, err := tx.ExecContext(ctx, "UPDATE items SET missing_since=NULL WHERE id=?", itemID); err != nil {
+						return err
+					}
+				}
+				seenIDs[itemID] = true
+				if full {
+					if _, err := tx.ExecContext(ctx, "UPDATE items SET thumb_attempt='' WHERE id=?", itemID); err != nil {
+						return err
+					}
+				}
+				if old.ArtSignature != artSignature {
+					if _, err := tx.ExecContext(ctx, "UPDATE items SET art_version=art_version+1 WHERE id=?", itemID); err != nil {
+						return err
+					}
+				}
+				if old.Signature != signature || full {
+					if err := saveMetadata(ctx, tx, itemID, item); err != nil {
+						return err
+					}
+				}
+				for _, version := range item.Versions {
+					oldFile, exists := matched[version.Path]
+					entry := allEntries[version.Path]
+					changed := full || !exists || oldFile.Size != version.Size || oldFile.Mtime != version.Mtime
+					fileID := oldFile.ID
+					if !exists {
+						result, err := tx.ExecContext(ctx, `INSERT INTO media_files(item_id,path,size,mtime,mtime_ns,fingerprint,is_strm,target,target_kind,version_label,part_number,added_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), optionalNumber(version.PartNumber), addedAt)
+						if err != nil {
+							return err
+						}
+						fileID, err = result.LastInsertId()
+						if err != nil {
+							return err
+						}
+					} else {
+						if _, err := tx.ExecContext(ctx, `UPDATE media_files SET item_id=?,path=?,size=?,mtime=?,mtime_ns=?,fingerprint=?,is_strm=?,target=?,target_kind=?,version_label=?,part_number=?,missing_since=NULL WHERE id=?`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), optionalNumber(version.PartNumber), fileID); err != nil {
+							return err
+						}
+					}
+					if changed {
+						if _, err := tx.ExecContext(ctx, resetProbeSQL, fileID); err != nil {
+							return err
+						}
+						probeIDs = append(probeIDs, fileID)
+					}
+					if err := saveSubtitles(ctx, tx, fileID, version.Subtitles); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}()
+		if writeErr != nil {
+			_ = tx.Rollback()
+			return report, writeErr
+		}
+		if err = tx.Commit(); err != nil {
+			return report, err
+		}
+	}
+	// Files absent from accessible roots disappear immediately. Retain records
+	// for the later weekly maintenance task and restoration within thirty days.
+	for _, old := range oldFiles {
+		if usedFiles[old.ID] {
+			continue
+		}
+		if present[old.Path] {
+			continue
+		}
+		safe := true
+		for _, prefix := range protected {
+			if inside(prefix, old.Path) {
+				safe = false
+				break
+			}
+		}
+		if !safe {
+			continue
+		}
+		result, markErr := e.database.Write.ExecContext(ctx, "UPDATE media_files SET missing_since=? WHERE id=? AND missing_since IS NULL", now, old.ID)
+		if markErr != nil {
+			return report, markErr
+		}
+		n, _ := result.RowsAffected()
+		report.Removed += int(n)
+	}
+	for _, old := range oldItems {
+		if seenIDs[old.ID] {
+			continue
+		}
+		safe := true
+		for _, prefix := range protected {
+			if inside(prefix, old.Path) {
+				safe = false
+			}
+		}
+		if !safe {
+			continue
+		}
+		if _, err = e.database.Write.ExecContext(ctx, "UPDATE items SET missing_since=? WHERE id=? AND missing_since IS NULL AND NOT EXISTS(SELECT 1 FROM media_files WHERE item_id=? AND missing_since IS NULL)", now, old.ID, old.ID); err != nil {
+			return report, err
+		}
+	}
+	for root, inv := range inventories {
+		if err = e.persistInventory(ctx, id, root, inv); err != nil {
+			return report, err
+		}
+	}
+	if err = e.probeFiles(ctx, id, probeIDs, &report); err != nil {
+		return report, err
+	}
+	if err = e.refreshVersions(ctx, id, items, desired); err != nil {
+		return report, err
+	}
+	if err = e.thumbnails(ctx, id, &report); err != nil {
+		return report, err
+	}
+	if err = e.refreshCounts(ctx, id); err != nil {
+		return report, err
+	}
+	report.DurationMs = time.Since(start).Milliseconds()
+	raw := jsonText(report)
+	if _, err = e.database.Write.ExecContext(ctx, "UPDATE libraries SET last_scan_at=?,last_scan=?,scan_state='idle' WHERE id=?", now, raw, id); err != nil {
+		return report, err
+	}
+	if err = activity.New(e.database).Record(ctx, "info", "scan.done", map[string]any{"libraryId": id, "added": report.Added, "updated": report.Updated, "removed": report.Removed, "durationMs": report.DurationMs, "warningCount": len(report.Warnings)}, 0); err != nil {
+		return report, err
+	}
+	for _, warning := range report.Warnings {
+		if warning.Code == "folder_unavailable" {
+			_ = activity.New(e.database).Record(ctx, "warn", "scan.folder_unavailable", map[string]any{"libraryId": id, "path": warning.Path}, 0)
+		}
+	}
+	if e.options.Changed != nil {
+		e.options.Changed(id)
+	}
+	return report, nil
+}
+func nullableID(value int64) any {
+	if value == 0 {
+		return nil
+	}
+	return value
+}
+func nullableRating(value float64) any {
+	if value == 0 {
+		return nil
+	}
+	return value
+}
+func saveMetadata(ctx context.Context, tx *sql.Tx, id int64, item Item) error {
+	if item.Type != "movie" && item.Type != "series" && item.Type != "video" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM item_genres WHERE item_id=?", id); err != nil {
+		return err
+	}
+	genres := append(append([]string{}, item.Genres...), item.Metadata.Genres...)
+	sort.Strings(genres)
+	for _, genre := range genres {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO genres(name) VALUES(?)", genre); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO item_genres(item_id,genre_id) SELECT ?,id FROM genres WHERE name=?", id, genre); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM credits WHERE item_id=?", id); err != nil {
+		return err
+	}
+	for _, credit := range item.Metadata.Credits {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO people(name,image) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET image=coalesce(excluded.image,people.image)", credit.Name, optionalString(credit.Image)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO credits(item_id,person_id,kind,role,position) SELECT ?,id,?,?,? FROM people WHERE name=?", id, credit.Kind, optionalString(credit.Role), credit.Position, credit.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func saveSubtitles(ctx context.Context, tx *sql.Tx, id int64, subtitles []Subtitle) error {
+	keep := map[string]bool{}
+	for _, sub := range subtitles {
+		keep[sub.Path] = true
+		if _, err := tx.ExecContext(ctx, `INSERT INTO subtitles(media_file_id,path,format,language,title,is_default,is_forced,is_sdh) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(media_file_id,path) DO UPDATE SET format=excluded.format,language=excluded.language,title=excluded.title,is_default=excluded.is_default,is_forced=excluded.is_forced,is_sdh=excluded.is_sdh`, id, sub.Path, sub.Format, optionalString(sub.Language), optionalString(sub.Title), sub.IsDefault, sub.IsForced, sub.IsSDH); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,path FROM subtitles WHERE media_file_id=? AND source='local'", id)
+	if err != nil {
+		return err
+	}
+	remove := []int64{}
+	for rows.Next() {
+		var sid int64
+		var path string
+		if err = rows.Scan(&sid, &path); err != nil {
+			break
+		}
+		if !keep[path] {
+			remove = append(remove, sid)
+		}
+	}
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, sid := range remove {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM subtitles WHERE id=?", sid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (e *Engine) refreshCounts(ctx context.Context, id int64) error {
+	_, err := e.database.Write.ExecContext(ctx, `UPDATE items SET child_count=(SELECT count(*) FROM items child WHERE child.type='episode' AND child.missing_since IS NULL AND ((items.type='series' AND child.series_id=items.id) OR (items.type='season' AND child.parent_id=items.id))),season_count=(SELECT count(*) FROM items child WHERE child.type='season' AND child.parent_id=items.id AND child.missing_since IS NULL),added_at=coalesce((SELECT max(child.added_at) FROM items child WHERE child.type='episode' AND child.series_id=items.id AND child.missing_since IS NULL),added_at) WHERE library_id=? AND type IN ('series','season')`, id)
+	return err
+}
