@@ -1,0 +1,41 @@
+# 构建产物
+/dist/
+/bin/
+/cinesail
+/cinesail.exe
+*.test
+*.out
+
+# 前端构建产物（由 Go 内嵌；只保留占位文件）
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+
+# 依赖
+node_modules/
+
+# 运行数据与缓存
+/data/
+/cache/
+
+# 测试生成的媒体文件与报告
+/testdata/media/
+/web/test-results/
+/web/playwright-report/
+/web/coverage/
+
+# 设计原型只保留在本机，不随仓库公开
+/ui-reference/
+
+# 本机工具与编辑器文件
+/.claude/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 密钥与本地环境
+.env
+.env.*
+*.pem
+*.key
