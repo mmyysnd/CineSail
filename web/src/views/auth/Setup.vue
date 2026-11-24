@@ -194,7 +194,7 @@ async function skip() {
 </script>
 
 <template>
-  <AuthFrame wide>
+  <AuthFrame wide plain>
     <form class="auth-form" novalidate @submit.prevent="submit">
       <div v-if="step < 4" class="steps" role="list" :aria-label="t('setup.steps')">
         <span

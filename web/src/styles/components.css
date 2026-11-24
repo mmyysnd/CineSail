@@ -491,13 +491,9 @@ select.input option {
 }
 .seg button.on,
 .seg > a.on {
-  background: var(--surface);
+  background: var(--seg-on);
   color: var(--text);
   box-shadow: var(--seg-shadow);
-}
-[data-theme='dark'] .seg button.on,
-[data-theme='dark'] .seg > a.on {
-  background: var(--surface-3);
 }
 .seg button:focus-visible,
 .seg > a:focus-visible {

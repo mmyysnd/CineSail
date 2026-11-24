@@ -4,11 +4,15 @@ import Logo from '@/components/base/Logo.vue'
 import LangMenu from '@/components/shell/LangMenu.vue'
 import ThemeToggle from '@/components/shell/ThemeToggle.vue'
 
-defineProps<{ wide?: boolean }>()
+defineProps<{
+  wide?: boolean
+  /** 不要顶栏：初始化向导的第一步就是选语言和外观，不需要再放一份。 */
+  plain?: boolean
+}>()
 </script>
 
 <template>
-  <main class="auth">
+  <main class="auth" :class="{ plain }">
     <!-- 片库的海报要登录后才能读取，这里用抽象的渐变色块铺成海报墙。 -->
     <div class="wall" aria-hidden="true">
       <div
@@ -21,7 +25,7 @@ defineProps<{ wide?: boolean }>()
       </div>
     </div>
     <div class="wall-scrim" aria-hidden="true" />
-    <header class="auth-top">
+    <header v-if="!plain" class="auth-top">
       <RouterLink to="/" aria-label="CineSail"><Logo :size="24" /></RouterLink>
       <div class="auth-tools"><LangMenu /><ThemeToggle /></div>
     </header>
@@ -38,6 +42,10 @@ defineProps<{ wide?: boolean }>()
   place-items: center;
   padding: 96px 20px 48px;
   overflow: hidden;
+}
+/* 没有顶栏时上下留白相同，卡片落在正中。 */
+.auth.plain {
+  padding: 48px 20px;
 }
 .wall {
   position: absolute;
@@ -167,6 +175,9 @@ defineProps<{ wide?: boolean }>()
   .auth {
     padding: 84px 14px 30px;
     align-items: start;
+  }
+  .auth.plain {
+    padding: 30px 14px;
   }
   .auth-card,
   .auth-card.glass {
