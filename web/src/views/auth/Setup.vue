@@ -32,10 +32,15 @@ const values = reactive({
   username: 'admin',
   password: '',
   confirm: '',
-  name: t('kind.movie'),
+  name: t('setup.libName.movie'),
   kind: 'movie' as Kind,
   path: '',
   guest: false,
+})
+// 分类名称的默认值跟着语言和内容形态走；主人自己改过名称之后就不再替换。
+const defaultName = computed(() => t(`setup.libName.${values.kind}`))
+watch(defaultName, (next, previous) => {
+  if (values.name === previous) values.name = next
 })
 type FieldName = 'username' | 'password' | 'confirm' | 'name' | 'path'
 const fieldNames: FieldName[] = ['username', 'password', 'confirm', 'name', 'path']
@@ -551,6 +556,20 @@ async function skip() {
 }
 .auth-foot .grow {
   flex: 1;
+}
+@media (max-width: 480px) {
+  /* 手机上"返回 / 稍后再说 / 继续"三个按钮要排进一行：收窄按钮的左右留白。 */
+  .auth-foot {
+    gap: 6px;
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .auth-foot .btn {
+    padding: 0 16px;
+  }
+  .auth-foot .btn.ghost {
+    padding: 0 8px;
+  }
 }
 /* 完成页。选择器带上 .pane，免得和步骤指示里"已完成"的 .done 互相影响。 */
 .pane > .done {

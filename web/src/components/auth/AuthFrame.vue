@@ -117,6 +117,8 @@ defineProps<{
   position: relative;
   z-index: 2;
   width: min(100%, 420px);
+  /* 内容再宽也不把卡片撑出屏幕。 */
+  min-width: 0;
   padding: 40px 36px 30px;
   border-radius: var(--r-xl);
   display: grid;
@@ -130,6 +132,7 @@ defineProps<{
 .auth-form {
   display: grid;
   gap: 18px;
+  min-width: 0;
 }
 .auth-card h1 {
   font-size: var(--fs-32);

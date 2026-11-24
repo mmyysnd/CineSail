@@ -58,7 +58,12 @@ const subtitle = computed(() =>
 /** 某一项当前的出错原因；没有问题时为空。 */
 function fieldError(name: FieldName): string {
   const { mode } = props
-  if (name === 'username') return mode === 'password' ? '' : usernameError(values.username)
+  if (name === 'username') {
+    if (mode === 'password') return ''
+    // 登录时只要求填了；用户名的格式规则只在注册时提示。
+    if (mode === 'login') return values.username.trim() ? '' : t('fields.required')
+    return usernameError(values.username)
+  }
   if (name === 'displayName') {
     const length = [...values.displayName.trim()].length
     return mode !== 'register' || (length >= 1 && length <= 40) ? '' : t('fields.displayName')
