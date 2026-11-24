@@ -67,6 +67,13 @@ describe('reading messages', () => {
     expect(tn('n.seasons', 3)).toBe('3 seasons')
   })
 
+  it('tells people how long to wait without a wrong plural', async () => {
+    expect(tn('errors.wait', 1)).toBe('尝试过于频繁，请在 1 分钟后重试。')
+    await setLang('en', false)
+    expect(tn('errors.wait', 1)).toBe('Too many attempts. Please try again in 1 minute.')
+    expect(tn('errors.wait', 15)).toBe('Too many attempts. Please try again in 15 minutes.')
+  })
+
   it('returns the key itself when nothing matches', () => {
     expect(translate('no.such.key')).toBe('no.such.key')
   })

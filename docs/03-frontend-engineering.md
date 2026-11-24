@@ -33,10 +33,11 @@ web/
 │  ├─ components/
 │  │  ├─ base/                Icon（图标表在 icons.ts）、Logo、Btn、IconBtn、Popover、MenuItem、Dropdown、Field、TextInput、SelectInput、Switch、Seg、Chip、Tag、Banner、Drawer、Confirm、ToastHost（调用入口 toast.ts）
 │  │  ├─ media/               Poster、WideCard、RankedCard、Scroller、MediaGrid、Art（图片容器 + 缺图兜底）、Skeleton*、EmptyState、ErrorState
-│  │  └─ shell/               FrontShell、NavBar、SearchBox、SearchPopover、MobileSheet、LangMenu、ThemeToggle、UserMenu
+│  │  ├─ shell/               FrontShell、NavBar、SearchBox、SearchPopover、MobileSheet、LangMenu、ThemeToggle、UserMenu
+│  │  └─ auth/                AuthFrame（海报墙 + 玻璃卡片的页面框架）、AccountForm（登录、注册、修改密码共用的表单）、PasswordField（带强度条的新密码字段）、FolderBrowser（文件夹选择器）
 │  ├─ views/
 │  │  ├─ front/               Home、Library、Detail、Search、Me、NotFound
-│  │  ├─ auth/                Login、Register、Setup、PosterWall
+│  │  ├─ auth/                Login、Register、Password、Setup
 │  │  ├─ player/              PlayerView、artplayer 封装、TopBar、EpisodePanel、ErrorLayer、ResumeChip
 │  │  └─ console/             ConsoleShell、Overview、Libraries、Users、Plugins、Settings、ConsoleLogin、各抽屉
 │  ├─ composables/            useAsync、useInfiniteList、usePopover、useModal、useHotkeys、useScrollNav、useOnline、useCapabilities
@@ -48,7 +49,9 @@ web/
 
 上面是完整形态；各目录里的文件随所属阶段陆续加入（例如 RankedCard、MediaGrid、SearchPopover 属于首页、分类页与搜索的阶段）。
 
-**样式放在哪里**：沿用原型的类名。跨组件通用的类全部在 `styles/components.css`；只属于某一个部件的样式（对话框、抽屉、轻提示、导航栏、手机菜单、搜索框）写在该组件文件里。颜色、圆角、间距、动效一律引用 `tokens.css` 里的变量；原型里直接写出的颜色值（遮罩、开关圆钮、进度条等）也都在 `tokens.css` 里起了名字。
+**样式放在哪里**：沿用原型的类名。跨组件通用的类全部在 `styles/components.css`；只属于某一个部件的样式（对话框、抽屉、轻提示、导航栏、手机菜单、搜索框，以及登录 / 初始化的页面框架、向导、文件夹选择器）写在该组件文件里，随所在的包按需加载。颜色、圆角、间距、动效一律引用 `tokens.css` 里的变量；原型里直接写出的颜色值（遮罩、开关圆钮、进度条等）也都在 `tokens.css` 里起了名字。
+
+只在一个地方用到的尺寸（宽、高、内边距、间隔）照原型直接写数值，**不为它们另起变量**——变量只留给设计令牌。全局动画名（`rise`、`sk-sweep` 等）定义在 `components.css`，组件里不得再定义同名的 `@keyframes`：后加载的会覆盖全局的那一份。
 
 **主题与语言的状态**由 `theme/`、`i18n/` 两个模块自己持有并导出（`theme`、`themeChoice`、`lang`），不经过 Pinia：它们在界面挂载之前就要生效，组件直接引用即可。
 
@@ -109,7 +112,7 @@ web/
 
 ### 入口与页面同步出现
 
-外壳里的入口只在对应功能接通后才显示，界面上不留点了没反应的东西：`site` 状态里的 `features`（`search`、`account`）由各阶段在页面完成时打开——搜索框随搜索页（阶段 5），登录按钮与头像菜单随账户（阶段 2）。媒体分类的导航项来自 `site.libraries`，没有分类时只显示"首页"。
+外壳里的入口只在对应功能接通后才显示，界面上不留点了没反应的东西：`site` 状态里的 `features`（`search`、`account`、`library`、`personal`）由各阶段在页面完成时打开——搜索框随搜索页（阶段 5），登录按钮与头像菜单随账户（阶段 2，已打开），导航栏与手机菜单里的分类项随分类页（`library`，阶段 4），"我的收藏""观看历史"随"我的"页面（`personal`，阶段 4）。分类项的内容来自 `site.libraries`，没有分类时只显示"首页"。
 
 ## 3. 数据获取
 
@@ -213,7 +216,8 @@ web/
 
 ## 9. 表单与反馈
 
-- 字段校验在失焦与提交时进行；错误显示在字段下方（12px，`--bad`）。
+- 字段校验在失焦与提交时进行；错误显示在字段下方（12px，`--bad`）。失焦时只检查已经填了内容的字段，空着的留到提交时再提示；已经提示出错的字段在修改时即时重新检查，改对了提示立刻收起。提交没通过时，焦点落到第一个出错的输入框。
+- 服务端返回的错误能对应到某个字段的（用户名已被使用、当前密码不正确等），显示在该字段下方，不再重复一条总的提示；对应不到字段的（用户名或密码错误、尝试过于频繁等）显示在表单顶部的提示条里。
 - 提交按钮在请求期间显示加载态并禁用。
 - 抽屉内有未保存修改时，关闭前确认。
 - 危险操作使用 `Confirm` 组件，确认按钮为 `danger` 样式并写明动作。

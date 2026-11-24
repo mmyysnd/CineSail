@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ApiError, errorText, post } from '@/api/client'
 import type { SessionUser } from '@/api/types'
@@ -9,12 +9,12 @@ import Field from '@/components/base/Field.vue'
 import Icon from '@/components/base/Icon.vue'
 import TextInput from '@/components/base/TextInput.vue'
 import { toast } from '@/components/base/toast'
-import { t } from '@/i18n'
+import { t, tn } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { passwordError, safeNext, usernameError } from '@/utils/account'
 import AuthFrame from './AuthFrame.vue'
-import PasswordMeter from './PasswordMeter.vue'
+import PasswordField from './PasswordField.vue'
 
 const props = defineProps<{ mode: 'login' | 'register' | 'password' }>()
 const route = useRoute()
@@ -29,7 +29,10 @@ const values = reactive({
   current: '',
   remember: true,
 })
-const fields = reactive<Record<string, string>>({})
+type FieldName = 'username' | 'displayName' | 'current' | 'password' | 'confirm'
+const fieldNames: FieldName[] = ['username', 'displayName', 'current', 'password', 'confirm']
+const fields = reactive<Partial<Record<FieldName, string>>>({})
+const form = ref<HTMLFormElement | null>(null)
 const busy = ref(false)
 const error = ref('')
 const operationDone = ref(false)
@@ -52,23 +55,51 @@ const subtitle = computed(() =>
         : t('password.sub'),
 )
 
-function validate(): boolean {
-  Object.keys(fields).forEach((key) => delete fields[key])
-  if (props.mode !== 'password') fields.username = usernameError(values.username)
-  if (
-    props.mode === 'register' &&
-    (![...values.displayName.trim()].length || [...values.displayName.trim()].length > 40)
+/** 某一项当前的出错原因；没有问题时为空。 */
+function fieldError(name: FieldName): string {
+  const { mode } = props
+  if (name === 'username') return mode === 'password' ? '' : usernameError(values.username)
+  if (name === 'displayName') {
+    const length = [...values.displayName.trim()].length
+    return mode !== 'register' || (length >= 1 && length <= 40) ? '' : t('fields.displayName')
+  }
+  if (name === 'current') return mode !== 'password' || values.current ? '' : t('fields.required')
+  if (name === 'password')
+    return mode === 'login' ? (values.password ? '' : t('fields.required')) : passwordError(values.password)
+  return mode === 'login' || values.confirm === values.password ? '' : t('fields.mismatch')
+}
+
+/** 离开一项时就地检查；还没填的留到提交时再提示。 */
+function touch(name: FieldName) {
+  if (values[name]) fields[name] = fieldError(name)
+  if (name === 'password' && values.confirm) fields.confirm = fieldError('confirm')
+}
+// 已经提示出错的一项，改对了就立刻收起提示。
+for (const name of fieldNames)
+  watch(
+    () => values[name],
+    () => {
+      if (fields[name]) fields[name] = fieldError(name)
+    },
   )
-    fields.displayName = t('fields.displayName')
-  if (props.mode === 'password' && !values.current) fields.current = t('fields.required')
-  fields.password =
-    props.mode === 'login' ? (values.password ? '' : t('fields.required')) : passwordError(values.password)
-  if (props.mode !== 'login' && values.confirm !== values.password) fields.confirm = t('fields.mismatch')
+
+function validate(): boolean {
+  for (const name of fieldNames) fields[name] = fieldError(name)
   return !Object.values(fields).some(Boolean)
 }
 
+/** 把焦点放到第一个出错的输入框上。 */
+async function focusInvalid() {
+  await nextTick()
+  form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+}
+
 async function submit() {
-  if (busy.value || (!operationDone.value && !validate())) return
+  if (busy.value) return
+  if (!operationDone.value && !validate()) {
+    void focusInvalid()
+    return
+  }
   error.value = ''
   busy.value = true
   try {
@@ -109,16 +140,19 @@ async function submit() {
     if (controller.signal.aborted) return
     error.value = errorText(reason)
     if (reason instanceof ApiError) {
-      for (const [key, code] of Object.entries(reason.fields)) {
-        const target = key === 'next' ? 'password' : key
-        fields[target] =
-          code === 'too_short' || code === 'too_long'
-            ? t('fields.password')
-            : code === 'invalid' && key === 'username'
-              ? t('fields.username')
-              : errorText(reason)
+      // 能对应到某一项的原因写在那一项下面，不再重复一条总的提示。
+      if (reason.code === 'username_taken') fields.username = errorText(reason)
+      for (const key of Object.keys(reason.fields)) {
+        if (key === 'current') fields.current = t('fields.currentWrong')
+        else if (key === 'username') fields.username = t('fields.username')
+        else if (key === 'displayName') fields.displayName = t('fields.displayName')
+        else if (key === 'password' || key === 'next') fields.password = t('fields.password')
       }
-      if (reason.retryAfter) error.value = t('errors.wait', { n: Math.ceil(reason.retryAfter / 60) })
+      if (Object.values(fields).some(Boolean)) {
+        error.value = ''
+        void focusInvalid()
+      }
+      if (reason.retryAfter) error.value = tn('errors.wait', Math.ceil(reason.retryAfter / 60))
     }
   } finally {
     busy.value = false
@@ -132,7 +166,7 @@ async function signOut() {
 
 <template>
   <AuthFrame>
-    <form class="auth-form" novalidate @submit.prevent="submit">
+    <form ref="form" class="auth-form" novalidate @submit.prevent="submit">
       <h1>{{ title }}</h1>
       <p>{{ subtitle }}</p>
       <Banner v-if="error" tone="bad">{{ error }}</Banner>
@@ -147,8 +181,10 @@ async function signOut() {
             v-model="values.username"
             v-bind="attrs"
             autocomplete="username"
+            autocapitalize="none"
             maxlength="32"
             :disabled="busy || operationDone"
+            @blur="touch('username')"
           />
         </Field>
         <Field
@@ -163,6 +199,7 @@ async function signOut() {
             autocomplete="nickname"
             maxlength="40"
             :disabled="busy || operationDone"
+            @blur="touch('displayName')"
           />
         </Field>
       </template>
@@ -176,34 +213,37 @@ async function signOut() {
           :disabled="busy || operationDone"
         />
       </Field>
-      <div>
-        <Field
-          v-slot="attrs"
-          :label="mode === 'password' ? t('f.newPassword') : t('f.password')"
-          :error="fields.password"
-        >
-          <TextInput
-            v-model="values.password"
-            v-bind="attrs"
-            type="password"
-            :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
-            :placeholder="mode === 'login' ? undefined : t('setup.pwPh')"
-            maxlength="256"
-            :disabled="busy || operationDone"
-          />
-        </Field>
-        <PasswordMeter v-if="mode !== 'login'" :password="values.password" />
-      </div>
-      <Field v-if="mode !== 'login'" v-slot="attrs" :label="t('f.password2')" :error="fields.confirm">
+      <Field v-if="mode === 'login'" v-slot="attrs" :label="t('f.password')" :error="fields.password">
         <TextInput
-          v-model="values.confirm"
+          v-model="values.password"
           v-bind="attrs"
           type="password"
-          autocomplete="new-password"
+          autocomplete="current-password"
           maxlength="256"
           :disabled="busy || operationDone"
         />
       </Field>
+      <template v-else>
+        <PasswordField
+          v-model="values.password"
+          :label="mode === 'password' ? t('f.newPassword') : t('f.password')"
+          :error="fields.password"
+          :disabled="busy || operationDone"
+          @blur="touch('password')"
+        />
+        <Field v-slot="attrs" :label="t('f.password2')" :error="fields.confirm">
+          <TextInput
+            v-model="values.confirm"
+            v-bind="attrs"
+            type="password"
+            autocomplete="new-password"
+            :placeholder="t('setup.pw2Ph')"
+            maxlength="256"
+            :disabled="busy || operationDone"
+            @blur="touch('confirm')"
+          />
+        </Field>
+      </template>
       <label v-if="mode === 'login'" class="check">
         <input v-model="values.remember" type="checkbox" :disabled="busy || operationDone" /><i
           ><Icon name="check" :size="13" /></i
@@ -223,16 +263,55 @@ async function signOut() {
       <RouterLink v-else-if="mode === 'register'" class="auth-alt" to="/login">{{
         t('register.signIn')
       }}</RouterLink>
-      <template v-else>
-        <Btn
-          v-if="auth.user?.mustChangePassword"
-          :busy="auth.signingOut"
-          :disabled="busy || operationDone"
-          @click="signOut"
-          >{{ t('nav.logout') }}</Btn
-        >
-        <Btn v-else variant="ghost" to="/">{{ t('act.backHome') }}</Btn>
-      </template>
+      <!-- 临时密码必须先改掉：这时唯一的另一条路是退出登录。 -->
+      <button
+        v-else-if="auth.user?.mustChangePassword"
+        type="button"
+        class="auth-alt"
+        :disabled="busy || operationDone || auth.signingOut"
+        @click="signOut"
+      >
+        {{ t('nav.logout') }}
+      </button>
+      <RouterLink v-else class="auth-alt" to="/">{{ t('act.backHome') }}</RouterLink>
     </form>
   </AuthFrame>
 </template>
+
+<style>
+/* "保持登录"勾选框：数值取自原型。 */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.check input {
+  position: absolute;
+  opacity: 0;
+}
+.check i {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--fill);
+  display: grid;
+  place-items: center;
+  color: transparent;
+  transition: background var(--t-fast);
+}
+.check input:checked + i {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.check input:focus-visible + i {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.check:has(input:disabled) {
+  opacity: 0.4;
+  cursor: default;
+}
+</style>
