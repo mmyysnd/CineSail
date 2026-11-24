@@ -91,6 +91,9 @@ const messages: Messages<typeof base> = {
   'setup.pw4': 'Strong',
   'setup.libT': 'Add your first library',
   'setup.libD': 'Tell CineSail where your media lives. You can also do this later in the console.',
+  'setup.libName.movie': 'Movies',
+  'setup.libName.series': 'TV Shows',
+  'setup.libName.video': 'Videos',
   'setup.pathHint':
     'Use an absolute path on the server. With Docker, use the path mounted inside the container.',
   'setup.skip': 'Do this later',
