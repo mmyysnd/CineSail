@@ -2,18 +2,25 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/mmyysnd/CineSail/internal/app"
+	"github.com/mmyysnd/CineSail/internal/auth"
 	"github.com/mmyysnd/CineSail/internal/config"
+	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/media"
+	"github.com/mmyysnd/CineSail/internal/settings"
+	"golang.org/x/term"
 )
 
 const usage = `CineSail - lightweight self-hosted video streaming site
@@ -22,6 +29,9 @@ Usage:
   cinesail [serve] [options]   Start the server
   cinesail version             Print version information
   cinesail health [options]    Check the local server; exit code 0 when healthy
+  cinesail reset-password <username> [options]  Interactively set a new password
+  cinesail backup [target] [options]  Back up the database while serving
+  cinesail restore <backup> [options] Restore while the service is stopped
 
 Options (each also has an environment variable):
   --port <n>          CINESAIL_PORT       Listen port (default 7245)
@@ -47,7 +57,7 @@ func run(args []string) int {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return 0
-	case "serve", "version", "health":
+	case "serve", "version", "health", "reset-password", "backup", "restore":
 	default:
 		fmt.Fprintf(os.Stderr, "cinesail: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -59,6 +69,27 @@ func run(args []string) int {
 		}
 	}
 
+	positionals := []string{}
+	if cmd == "reset-password" || cmd == "backup" || cmd == "restore" {
+		var options []string
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if strings.HasPrefix(arg, "-") {
+				options = append(options, arg)
+				if !strings.Contains(arg, "=") && i+1 < len(args) {
+					i++
+					options = append(options, args[i])
+				}
+			} else {
+				positionals = append(positionals, arg)
+			}
+		}
+		args = options
+		if len(positionals) > 1 || (cmd != "backup" && len(positionals) != 1) {
+			fmt.Fprintln(os.Stderr, "cinesail: command requires exactly one argument (backup accepts an optional target)")
+			return 2
+		}
+	}
 	cfg, err := config.Load(args, os.Getenv)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cinesail: %v\n\n%s", err, usage)
@@ -70,9 +101,99 @@ func run(args []string) int {
 		return runVersion(cfg)
 	case "health":
 		return runHealth(cfg)
+	case "reset-password", "backup", "restore":
+		target := ""
+		if len(positionals) > 0 {
+			target = positionals[0]
+		}
+		return runMaintenance(cmd, target, cfg)
 	default:
 		return runServe(cfg)
 	}
+}
+
+func runMaintenance(command, target string, cfg config.Config) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if command == "restore" {
+		if err := db.Restore(ctx, cfg.DataDir, target); err != nil {
+			fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+			return 1
+		}
+		fmt.Println("Database restored. Start CineSail to use it.")
+		return 0
+	}
+	if _, err := os.Stat(filepath.Join(cfg.DataDir, "cinesail.db")); err != nil {
+		fmt.Fprintln(os.Stderr, "cinesail: database not found in the selected data directory")
+		return 1
+	}
+	maintenance, err := db.AcquireMaintenanceLock(cfg.DataDir, false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+		return 1
+	}
+	defer maintenance.Close()
+	database, err := db.Open(ctx, cfg.DataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+		return 1
+	}
+	defer database.Close()
+	if command == "backup" {
+		path, err := database.Backup(ctx, target, "manual")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+			return 1
+		}
+		fmt.Println(path)
+		return 0
+	}
+	store, err := settings.New(ctx, database)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+		return 1
+	}
+	password, err := readPassword()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+		return 1
+	}
+	if err := auth.New(database, store).ResetPassword(ctx, strings.TrimSpace(target), password, false); err != nil {
+		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+		return 1
+	}
+	fmt.Println("Password changed. All previous sessions have ended.")
+	return 0
+}
+
+func readPassword() (string, error) {
+	fd := int(os.Stdin.Fd())
+	reader := bufio.NewReader(os.Stdin)
+	read := func(prompt string) (string, error) {
+		fmt.Fprint(os.Stderr, prompt)
+		if term.IsTerminal(fd) {
+			value, err := term.ReadPassword(fd)
+			fmt.Fprintln(os.Stderr)
+			return string(value), err
+		}
+		value, err := reader.ReadString('\n')
+		if err != nil {
+			return "", fmt.Errorf("read password: %w", err)
+		}
+		return strings.TrimSuffix(strings.TrimSuffix(value, "\n"), "\r"), nil
+	}
+	first, err := read("New password (8–128 characters): ")
+	if err != nil {
+		return "", err
+	}
+	second, err := read("Confirm password: ")
+	if err != nil {
+		return "", err
+	}
+	if first != second {
+		return "", fmt.Errorf("passwords do not match")
+	}
+	return first, nil
 }
 
 func runServe(cfg config.Config) int {

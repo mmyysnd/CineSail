@@ -41,7 +41,7 @@
 
 ### 依赖清单（新增依赖必须登记在此）
 
-后端：`modernc.org/sqlite`、`github.com/dop251/goja`、`github.com/fsnotify/fsnotify`、`golang.org/x/crypto`、`golang.org/x/image`、`golang.org/x/text`（语言标签与 Unicode 归一化）。
+后端：`modernc.org/sqlite`、`github.com/dop251/goja`、`github.com/fsnotify/fsnotify`、`golang.org/x/crypto`、`golang.org/x/sys`（操作系统文件锁与内存检测）、`golang.org/x/term`（隐藏命令行密码输入）、`github.com/andybalholm/brotli`（文本 br 压缩）、`golang.org/x/image`、`golang.org/x/text`（语言标签与 Unicode 归一化）。
 
 前端运行时：`vue`、`vue-router`、`pinia`、`artplayer`、`hls.js`。
 前端开发时：`vite`、`@vitejs/plugin-vue`、`typescript`、`vue-tsc`、`vitest`、`@playwright/test`、`eslint` 及其 Vue / TypeScript 插件、`prettier`。
@@ -54,7 +54,11 @@
 |---|---|---|
 | 工具链 | Go | 1.27 |
 | 工具链 | Node.js（构建前端用，不随程序分发） | 24 LTS |
-| 后端 | 目前只用标准库，尚未引入第三方依赖 | — |
+| 后端（阶段 2） | `modernc.org/sqlite` | v1.63.0 |
+| 后端（阶段 2） | `golang.org/x/crypto` | v0.59.0 |
+| 后端（阶段 2） | `golang.org/x/sys` | v0.50.0 |
+| 后端（阶段 2） | `golang.org/x/term` | v0.48.0 |
+| 后端（阶段 2） | `github.com/andybalholm/brotli` | v1.3.0 |
 | 后端开发时 | `honnef.co/go/tools/cmd/staticcheck`（用 `go run …@版本` 调用，不写进 `go.mod`） | v0.8.2 |
 | 前端运行时 | `vue` | 3.5.46 |
 | 前端运行时 | `vue-router` | 5.5.1 |
@@ -76,6 +80,7 @@
 - **TypeScript 用 6.0 而不是最新的 7.0**：代码规范检查工具 `typescript-eslint` 8.74 只支持到 TypeScript 6.0。等它支持 7.x 后再升级。
 - `artplayer`、`hls.js`、`@playwright/test` 以及后端的各个依赖，在用到它们的阶段再引入并补记版本。
 - `go.mod` 里有一行 `ignore ./web/node_modules`：前端依赖里夹带了少量 Go 文件，这一行让 `go vet ./...`、`go test ./...` 不把它们当成本项目的代码。
+- 阶段 2 新增依赖的原因：标准库不提供 SQLite 驱动、Argon2id、跨平台操作系统文件锁与终端隐藏输入，也不提供 Brotli 编码器；其余路由、日志、JSON、随机数、gzip 均使用标准库。没有新增前端依赖。
 
 不使用：ORM、Web 框架、UI 组件库、CSS 框架、状态机库、日期库（用 `Intl`）、图标库（沿用原型的图标集）。
 
@@ -96,6 +101,7 @@ CineSail/
 │  ├─ db/                    连接、迁移、事务助手；migrations/*.sql
 │  ├─ settings/              站点设置：读写、内存缓存、变更通知
 │  ├─ auth/                  用户、密码、会话、播放设置、登录限流
+│  ├─ setup/                 一次性初始化事务、只读目录浏览与检查
 │  ├─ library/               分类、条目查询、进度与收藏
 │  ├─ scanner/               遍历、差异比对、命名识别、NFO、本地图片、文件监听
 │  ├─ media/                 ffprobe 封装、媒体信息模型、截图
@@ -149,6 +155,7 @@ scanner → media, library, plugin
 - 两个连接池：**写连接 1 个**（所有写操作串行，避免 "database is locked"），**读连接若干**（默认 4）。
 - 扫描入库使用批量事务（每 200 条或每 2 秒提交一次），不长时间占用写连接。
 - 迁移文件 `internal/db/migrations/0001_init.sql`、`0002_xxx.sql`…… 内嵌进程序，启动时按序号执行并记录在 `schema_migrations` 表。**已发布的迁移文件不得修改**，只能追加。迁移前自动备份一次数据库（见 `08-operations.md`）。
+- 启动时运行 `PRAGMA integrity_check`；不完整或版本高于当前程序的库拒绝启动。写事务采用 immediate 锁，初始化与账户保护规则在事务内复查。
 
 ## 5. 配置
 
@@ -193,6 +200,7 @@ cinesail plugin validate <包>   校验插件包
 - **真实 IP 与协议**：只有当直连对端地址落在「受信任的反向代理」列表内时，才采用 `X-Forwarded-For`（从右向左取第一个不受信任的地址）和 `X-Forwarded-Proto`；否则忽略这些头，使用直连地址，协议按 `http`。得到的协议决定 Cookie 是否带 `Secure`。
 - 所有对外链接使用相对路径，不依赖 `Host` 头拼接绝对地址。
 - 安全响应头：`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`X-Frame-Options: SAMEORIGIN`、`Content-Security-Policy`（`default-src 'self'`；`img-src 'self' data: blob:`；`media-src 'self' blob: https: http:`；`connect-src 'self' https: http:`；`style-src 'self' 'unsafe-inline'`；`script-src 'self'`）。`media-src` 与 `connect-src` 放开是因为"浏览器直连远端媒体"需要。
+- 首屏主题的内联脚本额外按内嵌 `index.html` 中精确内容的 SHA-256 放行；不启用脚本的 `unsafe-inline`。文本响应按 `Accept-Encoding` 的权重协商 br / gzip，设置 `Vary`；图片、视频、Range 与事件流不压缩。
 
 ## 7. 日志
 

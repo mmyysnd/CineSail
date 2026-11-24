@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import Btn from '@/components/base/Btn.vue'
 import Icon from '@/components/base/Icon.vue'
 import Seg from '@/components/base/Seg.vue'
@@ -13,6 +13,10 @@ import { setTheme, theme, themes, type ThemeId } from '@/theme'
 import { handle, initial } from '@/utils/format'
 
 const site = useSiteStore()
+const router = useRouter()
+async function signOut() {
+  if (await auth.signOut()) await router.replace(site.access.guest ? '/' : '/login')
+}
 const auth = useAuthStore()
 const { user } = storeToRefs(auth)
 const { menuOpen } = storeToRefs(useShellStore())
@@ -37,7 +41,7 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
           {{ t('nav.home') }}
         </RouterLink>
         <RouterLink
-          v-for="(l, i) in site.libraries"
+          v-for="(l, i) in site.features.library ? site.libraries : []"
           :key="l.id"
           :to="`/lib/${l.id}`"
           :style="{ '--i': i + 1 }"
@@ -48,8 +52,12 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
         </RouterLink>
       </nav>
       <div v-if="user" class="msheet-links">
-        <RouterLink to="/me/favorites"><Icon name="heart" :size="20" />{{ t('me.favs') }}</RouterLink>
-        <RouterLink to="/me/history"><Icon name="clock" :size="20" />{{ t('me.history') }}</RouterLink>
+        <RouterLink v-if="site.features.personal" to="/me/favorites"
+          ><Icon name="heart" :size="20" />{{ t('me.favs') }}</RouterLink
+        >
+        <RouterLink v-if="site.features.personal" to="/me/history"
+          ><Icon name="clock" :size="20" />{{ t('me.history') }}</RouterLink
+        >
         <RouterLink to="/me/password"><Icon name="key" :size="20" />{{ t('nav.changePassword') }}</RouterLink>
       </div>
       <div class="msheet-foot">
@@ -68,7 +76,7 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
               <b>{{ user.displayName }}</b>
               <small>{{ handle(user.username) }}</small>
             </div>
-            <Btn size="sm" @click="auth.signOut()">{{ t('nav.logout') }}</Btn>
+            <Btn size="sm" :busy="auth.signingOut" @click="signOut">{{ t('nav.logout') }}</Btn>
           </div>
           <Btn v-else variant="solid" block to="/login">{{ t('nav.login') }}</Btn>
         </template>

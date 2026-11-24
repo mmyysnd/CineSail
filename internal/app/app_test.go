@@ -7,6 +7,10 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/config"
+	"github.com/mmyysnd/CineSail/internal/db"
+	"github.com/mmyysnd/CineSail/internal/settings"
 )
 
 // 启动 → 健康检查可用 → 取消后在时限内干净退出。
@@ -17,7 +21,18 @@ func TestServeAndGracefulShutdown(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, Handler()) }()
+	database, err := db.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	store, err := settings.New(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		done <- serve(ctx, ln, Handler(database, store, config.Config{DataDir: database.DataDir, CacheDir: database.DataDir + "/cache"}))
+	}()
 
 	resp, err := http.Get("http://" + ln.Addr().String() + "/api/health")
 	if err != nil {

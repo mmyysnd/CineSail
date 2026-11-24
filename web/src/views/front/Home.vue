@@ -5,11 +5,9 @@ import Poster from '@/components/media/Poster.vue'
 import Scroller from '@/components/media/Scroller.vue'
 import WideCard from '@/components/media/WideCard.vue'
 import { t } from '@/i18n'
-import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 
 const site = useSiteStore()
-const auth = useAuthStore()
 
 function rowTitle(row: HomeRow): string {
   if (row.kind === 'resume') return t('home.continue')
@@ -43,7 +41,6 @@ function rowTitle(row: HomeRow): string {
     <EmptyState icon="film" heading="h1" :title="t('home.emptyT')">
       <template #text>
         {{ t('home.emptyD') }}
-        <template v-if="auth.isAdmin"><br />{{ t('home.emptyAdmin') }}</template>
       </template>
     </EmptyState>
   </div>

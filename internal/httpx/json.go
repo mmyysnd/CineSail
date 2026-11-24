@@ -3,9 +3,35 @@ package httpx
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 )
+
+// APIError 是可以安全公开的失败；底层数据库和文件错误不会进入响应。
+type APIError struct {
+	Status     int               `json:"-"`
+	Code       string            `json:"code"`
+	Message    string            `json:"message"`
+	Fields     map[string]string `json:"fields,omitempty"`
+	Detail     map[string]any    `json:"detail,omitempty"`
+	RetryAfter int               `json:"-"`
+}
+
+func (e *APIError) Error() string { return e.Code }
+
+// ErrorResponse 将领域错误输出，未预期的错误只返回通用说明。
+func ErrorResponse(w http.ResponseWriter, err error) {
+	var failure *APIError
+	if !errors.As(err, &failure) {
+		failure = &APIError{Status: 500, Code: "internal", Message: "internal server error"}
+	}
+	if failure.RetryAfter > 0 {
+		w.Header().Set("Retry-After", fmt.Sprint(failure.RetryAfter))
+	}
+	WriteJSON(w, failure.Status, map[string]any{"error": failure})
+}
 
 // WriteJSON 以给定状态码输出 JSON。接口响应不应被缓存。
 func WriteJSON(w http.ResponseWriter, status int, v any) {

@@ -3,16 +3,27 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"time"
 
+	"github.com/mmyysnd/CineSail/internal/activity"
 	"github.com/mmyysnd/CineSail/internal/api"
+	"github.com/mmyysnd/CineSail/internal/auth"
 	"github.com/mmyysnd/CineSail/internal/config"
+	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
+	"github.com/mmyysnd/CineSail/internal/settings"
+	"github.com/mmyysnd/CineSail/internal/setup"
 	"github.com/mmyysnd/CineSail/internal/webui"
 )
 
@@ -20,21 +31,71 @@ import (
 const shutdownTimeout = 10 * time.Second
 
 // Handler 返回完整的 HTTP 处理器：/api/* 走接口，其余路径交给前端页面。
-func Handler() http.Handler {
+func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Handler {
+	accounts := auth.New(database, store)
+	log := activity.New(database)
+	accounts.Activity = func(ctx context.Context, key string, params map[string]any) {
+		level := "info"
+		if key == "auth.locked" {
+			level = "warn"
+		}
+		if err := log.Record(ctx, level, key, params, 0); err != nil {
+			slog.Warn("record account activity", "err", err)
+		}
+	}
+	initialization := &setup.Service{Database: database, Settings: store, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}}
+	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version}
 	mux := http.NewServeMux()
-	api.Register(mux)
+	mux.Handle("/api/", server.Router())
 	mux.Handle("/", httpx.SPA(webui.FS()))
-	return mux
+	return httpx.Security(accounts.Middleware(mux), func() []string { return store.GetStrings("network.trusted_proxies") }, scriptHashes(webui.FS()))
+}
+
+// 首屏主题脚本只按内嵌文件的精确内容放行，不开放任意内联脚本。
+func scriptHashes(files fs.FS) []string {
+	index, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		return nil
+	}
+	pattern := regexp.MustCompile(`(?s)<script([^>]*)>(.*?)</script>`)
+	hashes := []string{}
+	for _, match := range pattern.FindAllSubmatch(index, -1) {
+		if regexp.MustCompile(`(?i)\bsrc\s*=`).Match(match[1]) {
+			continue
+		}
+		hash := sha256.Sum256(match[2])
+		hashes = append(hashes, base64.StdEncoding.EncodeToString(hash[:]))
+	}
+	return hashes
 }
 
 // Run 启动 HTTP 服务并阻塞，直到 ctx 被取消（收到退出信号）或服务出错。
 // ctx 取消后停止接收新请求，等待进行中的请求结束，最长 shutdownTimeout。
 func Run(ctx context.Context, cfg config.Config) error {
+	lock, err := db.AcquireServiceLock(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	database, err := db.Open(ctx, cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	store, err := settings.New(ctx, database)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"transcode", "images", "subtitles"} {
+		if err := os.MkdirAll(filepath.Join(cfg.CacheDir, name), 0700); err != nil {
+			return fmt.Errorf("create cache directory: %w", err)
+		}
+	}
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
-	return serve(ctx, ln, Handler())
+	return serve(ctx, ln, Handler(database, store, cfg))
 }
 
 func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {

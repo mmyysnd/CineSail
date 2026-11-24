@@ -1,18 +1,74 @@
-// Package api 包含 HTTP 处理器：解析与校验参数、检查权限、调用领域包并输出 JSON。
-// 业务规则不写在这里。
+// Package api 解析请求、调用领域服务并输出统一 JSON 响应。
 package api
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"strings"
+	"time"
 
+	"github.com/mmyysnd/CineSail/internal/auth"
+	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
+	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/settings"
+	"github.com/mmyysnd/CineSail/internal/setup"
 )
 
-// Register 把全部接口注册到 mux 上。未匹配的 /api/ 路径统一返回 JSON 格式的 404，
-// 不落到前端页面。
-func Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/health", health)
-	mux.HandleFunc("/api/", notFound)
+// Server 提供接口需要的领域服务。
+type Server struct {
+	Database   *db.DB
+	Settings   *settings.Store
+	Auth       *auth.Service
+	Setup      *setup.Service
+	Version    string
+	setupLimit *auth.Limiter
+}
+
+// Router 为每条接口强制指定级别，在任何业务入口前检查初始化标记。
+func (s *Server) Router() *httpx.Router {
+	s.setupLimit = auth.NewLimiter()
+	router := httpx.NewRouter(func(level httpx.Access, w http.ResponseWriter, r *http.Request) bool {
+		path := r.URL.Path
+		if path != "/api/health" {
+			done, err := s.Setup.Done(r.Context())
+			if err != nil {
+				httpx.ErrorResponse(w, err)
+				return false
+			}
+			isSetup := path == "/api/setup" || strings.HasPrefix(path, "/api/setup/")
+			if done && isSetup {
+				httpx.WriteError(w, 403, "setup_closed", "setup is permanently closed")
+				return false
+			}
+			if !done && path != "/api/bootstrap" && !isSetup {
+				httpx.WriteError(w, 403, "forbidden", "setup required")
+				return false
+			}
+			if isSetup {
+				if retry := s.setupLimit.Allow(httpx.Client(r).IP, 10, time.Minute); retry > 0 {
+					httpx.ErrorResponse(w, &httpx.APIError{Status: 429, Code: "rate_limited", Message: "too many setup requests", RetryAfter: retry})
+					return false
+				}
+			}
+		}
+		return httpx.Authorize(level, w, r)
+	})
+	router.Handle("GET /api/health", httpx.Public, health)
+	router.Handle("GET /api/bootstrap", httpx.Public, s.bootstrap)
+	router.Handle("GET /api/setup/browse", httpx.Public, s.browse)
+	router.Handle("POST /api/setup/check-path", httpx.Public, s.checkPath)
+	router.Handle("POST /api/setup", httpx.Public, s.completeSetup)
+	router.Handle("/api/setup", httpx.Public, notFound)
+	router.Handle("/api/setup/", httpx.Public, notFound)
+	router.Handle("POST /api/auth/login", httpx.Public, s.login)
+	router.Handle("POST /api/auth/register", httpx.Public, s.register)
+	router.Handle("POST /api/auth/logout", httpx.User, s.logout)
+	router.Handle("POST /api/auth/password", httpx.User, s.password)
+	router.Handle("/api/", httpx.Public, notFound)
+	return router
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {
@@ -21,4 +77,165 @@ func health(w http.ResponseWriter, _ *http.Request) {
 
 func notFound(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteError(w, http.StatusNotFound, "not_found", "not found")
+}
+
+func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	if mediaType := strings.Split(r.Header.Get("Content-Type"), ";")[0]; !strings.EqualFold(strings.TrimSpace(mediaType), "application/json") {
+		httpx.WriteError(w, 400, "bad_request", "JSON content type required")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(value)
+	if err == nil {
+		var extra any
+		err = decoder.Decode(&extra)
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		httpx.WriteError(w, 413, "too_large", "request too large")
+	} else {
+		httpx.WriteError(w, 400, "bad_request", "invalid JSON request")
+	}
+	return false
+}
+
+func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
+	done, err := s.Setup.Done(r.Context())
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	u := auth.UserFromRequest(r)
+	identity := httpx.RequestIdentity(r)
+	canBrowse := done && identity.CanBrowse && !identity.MustChangePassword
+	libraries := []library.Ref{}
+	if canBrowse {
+		policy := auth.DefaultPolicy()
+		if u != nil {
+			policy = u.Policy
+		} else {
+			if err = json.Unmarshal(s.Settings.Get("guest.policy"), &policy); err != nil {
+				httpx.ErrorResponse(w, err)
+				return
+			}
+		}
+		libraries, err = library.References(r.Context(), s.Database, policy, u != nil && u.Role == "admin")
+		if err != nil {
+			httpx.ErrorResponse(w, err)
+			return
+		}
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"setupDone": done, "site": map[string]any{"name": s.Settings.GetString("site.name"), "language": s.Settings.GetString("site.language"), "theme": s.Settings.GetString("site.theme"), "version": s.Version}, "access": map[string]bool{"guest": s.Settings.GetBool("access.guest"), "registration": s.Settings.GetBool("access.registration")}, "user": u, "canBrowse": canBrowse, "libraries": libraries, "plugins": []any{}})
+}
+
+func (s *Server) browse(w http.ResponseWriter, r *http.Request) {
+	result, err := setup.Browse(r.Context(), r.URL.Query().Get("path"))
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, result)
+}
+func (s *Server) checkPath(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	result, err := setup.CheckPath(r.Context(), req.Path)
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, result)
+}
+func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
+	var req setup.Request
+	if !decode(w, r, &req) {
+		return
+	}
+	session, err := s.Setup.Complete(r.Context(), req, httpx.Client(r).IP, r.UserAgent())
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	auth.SetSessionCookie(w, r, session)
+	user, err := s.Auth.User(r.Context(), session.UserID)
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"setupDone": true, "user": user})
+}
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Remember bool   `json:"remember"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	u, session, err := s.Auth.Login(r.Context(), strings.TrimSpace(req.Username), req.Password, req.Remember, httpx.Client(r).IP, r.UserAgent())
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	auth.SetSessionCookie(w, r, session)
+	httpx.WriteJSON(w, 200, map[string]any{"user": u})
+}
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username    string `json:"username"`
+		DisplayName string `json:"displayName"`
+		Password    string `json:"password"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	u, session, err := s.Auth.Register(r.Context(), strings.TrimSpace(req.Username), strings.TrimSpace(req.DisplayName), req.Password, httpx.Client(r).IP, r.UserAgent())
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	auth.SetSessionCookie(w, r, session)
+	httpx.WriteJSON(w, 200, map[string]any{"user": u})
+}
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	session := auth.SessionFromRequest(r)
+	if session == nil {
+		httpx.WriteError(w, 401, "unauthorized", "authentication required")
+		return
+	}
+	if err := s.Auth.Logout(r.Context(), session.ID); err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	auth.ClearSessionCookie(w, r)
+	w.WriteHeader(204)
+}
+func (s *Server) password(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Current string `json:"current"`
+		Next    string `json:"next"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	session := auth.SessionFromRequest(r)
+	if session == nil {
+		httpx.WriteError(w, 401, "unauthorized", "authentication required")
+		return
+	}
+	if err := s.Auth.ChangePassword(r.Context(), session.UserID, session.ID, req.Current, req.Next); err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
+	w.WriteHeader(204)
 }

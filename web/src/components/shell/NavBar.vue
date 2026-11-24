@@ -35,7 +35,7 @@ useHotkeys({
       <nav class="nav-tabs" :aria-label="t('nav.main')">
         <RouterLink to="/" active-class="" exact-active-class="on">{{ t('nav.home') }}</RouterLink>
         <RouterLink
-          v-for="l in site.libraries"
+          v-for="l in site.features.library ? site.libraries : []"
           :key="l.id"
           :to="`/lib/${l.id}`"
           active-class="on"

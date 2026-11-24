@@ -1,0 +1,103 @@
+package activity
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/mmyysnd/CineSail/internal/db"
+)
+
+// Store is the shared entry point for administrator-facing business events.
+type Store struct{ database *db.DB }
+
+// New binds activity writes to the serialized database pool.
+func New(database *db.DB) *Store { return &Store{database: database} }
+
+var eventPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$`)
+
+// Record stores an event and keeps the most recent 1000. Sensitive parameter
+// names are rejected recursively; URLs have credentials and query data removed.
+func (s *Store) Record(ctx context.Context, level, eventType string, params map[string]any, userID int64) error {
+	if level != "info" && level != "warn" && level != "error" {
+		return errors.New("invalid activity level")
+	}
+	if len(eventType) > 100 || !eventPattern.MatchString(eventType) {
+		return errors.New("invalid activity type")
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	var decoded any
+	if err = json.Unmarshal(raw, &decoded); err != nil {
+		return err
+	}
+	clean, err := sanitize(decoded)
+	if err != nil {
+		return err
+	}
+	raw, err = json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	if len(raw) > 16384 {
+		return errors.New("activity parameters exceed limit")
+	}
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var user any
+	if userID > 0 {
+		user = userID
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO activity(ts,level,type,params,user_id) VALUES (?,?,?,?,?)", time.Now().UTC().Unix(), level, eventType, string(raw), user); err != nil {
+		return fmt.Errorf("write activity: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 1000)"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func sanitize(value any) (any, error) {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			lower := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
+			for _, secret := range []string{"password", "passwd", "token", "secret", "credential", "authorization", "cookie", "apikey"} {
+				if strings.Contains(lower, secret) {
+					return nil, errors.New("sensitive activity parameter rejected")
+				}
+			}
+			clean, err := sanitize(item)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = clean
+		}
+	case []any:
+		for i, item := range v {
+			clean, err := sanitize(item)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = clean
+		}
+	case string:
+		if u, err := url.Parse(v); err == nil && u.Host != "" {
+			u.User = nil
+			u.RawQuery = ""
+			u.Fragment = ""
+			return u.String(), nil
+		}
+	}
+	return value, nil
+}
