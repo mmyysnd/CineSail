@@ -75,6 +75,9 @@
 - `scripts/dev.sh` 启动后，修改前端源码页面即时更新。
 - `scripts/test.sh` 通过（此时测试很少）。
 - 交叉编译 `linux/amd64`、`linux/arm64` 成功。
+- `scripts/dev.sh` 启动后，前端地址能把 `/api/health` 转给后端，页面带热更新。
+- 首次推送到 GitHub 后，自动检查（后端、前端、Linux 两个架构的构建、Windows 与 macOS 上的编译和测试）全部通过。
+- 页面的实际观感只通过命令行确认了内容，还没有在浏览器里看过（当时预览工具不可用），留给主人验证时确认。
 
 **主人如何验证**：在项目文件夹里运行 `scripts/build.sh`，再运行生成的程序（Windows 上是 `dist/cinesail.exe`），用浏览器打开 `http://localhost:7245`，能看到带有 CineSail 标志的页面。
 
