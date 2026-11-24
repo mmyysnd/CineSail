@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 运行全部测试：后端静态检查与测试 → 前端类型检查、代码规范、单元测试。
+# 运行全部测试：后端静态检查与测试 → 前端类型检查、代码规范、文案检查、单元测试。
 # 在 Git Bash、WSL、Linux、macOS 中都可运行。端到端测试不在这里（需要先构建并启动程序）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -36,6 +36,9 @@ npm run --silent typecheck
 echo "==> 前端：代码规范"
 npm run --silent lint
 npm run --silent format:check
+
+echo "==> 前端：文案检查"
+npm run --silent i18n:check
 
 echo "==> 前端：单元测试"
 npm run --silent test

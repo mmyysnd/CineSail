@@ -9,16 +9,18 @@ web/
 ├─ index.html                 含主题预设的内联脚本、favicon、theme-color
 ├─ package.json  vite.config.ts  tsconfig.json  eslint.config.js
 ├─ public/                    不经构建处理的静态文件（尽量为空）
+├─ scripts/check-i18n.mjs     文案检查：各语言的键与参数是否一致（npm run i18n:check）
 ├─ src/
 │  ├─ main.ts                 创建应用、安装路由与状态、启动
 │  ├─ App.vue                 根组件：按路由选择前台外壳 / 后台外壳 / 无外壳（播放、登录、向导）
 │  ├─ styles/
 │  │  ├─ tokens.css           设计令牌与主题变量（自原型 tokens.css 移植）
 │  │  ├─ base.css             重置、排版、焦点、滚动条、选区
-│  │  └─ components.css       全局基础类：btn / ibtn / glass / pop / menu / input / switch / seg / chip / tag / sk / ph / noart / empty
+│  │  └─ components.css       全局基础类：btn / ibtn / glass / pop / menu / field / input / switch / seg / chip / tag / avatar / sk / ph / noart / empty / page / row / scroller / card / scrim / banner
 │  ├─ theme/                  主题注册表、切换（含 View Transitions）、跟随系统
 │  ├─ i18n/
-│  │  ├─ index.ts             t()、语言注册表、切换、按需加载
+│  │  ├─ index.ts             t()、tn()、语言注册表、切换、按需加载
+│  │  ├─ types.ts             语言包的类型：其他语言必须实现基准语言的全部键
 │  │  └─ locales/
 │  │     ├─ zh-CN/{common,front,player,console}.ts
 │  │     └─ en/{common,front,player,console}.ts
@@ -26,22 +28,29 @@ web/
 │  │  ├─ client.ts            fetch 封装：错误归一化、401 处理、取消
 │  │  ├─ types.ts             接口类型（与 05-api.md 一致）
 │  │  └─ *.ts                 按领域分的调用函数：auth / library / items / search / me / playback / console*
-│  ├─ stores/                 Pinia：site（站点信息与分类）、auth（当前用户）、prefs（主题、语言、播放器偏好）
+│  ├─ stores/                 Pinia：site（站点信息、可见分类、已接通的入口）、auth（当前用户）、shell（外壳的界面状态）、prefs（播放器偏好，阶段 6 加入）
 │  ├─ router/                 路由表与守卫
 │  ├─ components/
-│  │  ├─ base/                Icon、Logo、Btn、Popover、Menu、Switch、Seg、Chip、Tag、Field、Drawer、Toast、Confirm
+│  │  ├─ base/                Icon（图标表在 icons.ts）、Logo、Btn、IconBtn、Popover、MenuItem、Dropdown、Field、TextInput、SelectInput、Switch、Seg、Chip、Tag、Banner、Drawer、Confirm、ToastHost（调用入口 toast.ts）
 │  │  ├─ media/               Poster、WideCard、RankedCard、Scroller、MediaGrid、Art（图片容器 + 缺图兜底）、Skeleton*、EmptyState、ErrorState
-│  │  └─ shell/               NavBar、SearchBox、SearchPopover、MobileSheet、LangMenu、ThemeToggle、UserMenu
+│  │  └─ shell/               FrontShell、NavBar、SearchBox、SearchPopover、MobileSheet、LangMenu、ThemeToggle、UserMenu
 │  ├─ views/
 │  │  ├─ front/               Home、Library、Detail、Search、Me、NotFound
 │  │  ├─ auth/                Login、Register、Setup、PosterWall
 │  │  ├─ player/              PlayerView、artplayer 封装、TopBar、EpisodePanel、ErrorLayer、ResumeChip
 │  │  └─ console/             ConsoleShell、Overview、Libraries、Users、Plugins、Settings、ConsoleLogin、各抽屉
-│  ├─ composables/            useAsync、useInfiniteList、usePopover、useHotkeys、useScrollNav、useOnline、useCapabilities
+│  ├─ composables/            useAsync、useInfiniteList、usePopover、useModal、useHotkeys、useScrollNav、useOnline、useCapabilities
+│  ├─ dev/                    开发期工具：组件陈列页、模拟数据、陈列页自己的文案（见第 12 节，不进入正式构建）
 │  ├─ plugins-host/           浏览器端插件加载与接口（见 plugin-spec.md 第 9 节）
-│  └─ utils/                  format（时长、体积、码率、日期）、debounce、高亮
+│  └─ utils/                  format（时长、体积、码率、日期）、storage（本地偏好读写）、debounce、高亮
 └─ tests/                     单元测试（vitest）与端到端测试（playwright）
 ```
+
+上面是完整形态；各目录里的文件随所属阶段陆续加入（例如 RankedCard、MediaGrid、SearchPopover 属于首页、分类页与搜索的阶段）。
+
+**样式放在哪里**：沿用原型的类名。跨组件通用的类全部在 `styles/components.css`；只属于某一个部件的样式（对话框、抽屉、轻提示、导航栏、手机菜单、搜索框）写在该组件文件里。颜色、圆角、间距、动效一律引用 `tokens.css` 里的变量；原型里直接写出的颜色值（遮罩、开关圆钮、进度条等）也都在 `tokens.css` 里起了名字。
+
+**主题与语言的状态**由 `theme/`、`i18n/` 两个模块自己持有并导出（`theme`、`themeChoice`、`lang`），不经过 Pinia：它们在界面挂载之前就要生效，组件直接引用即可。
 
 构建产物输出到 `internal/webui/dist/`（由 Go 内嵌）。`vite.config.ts` 中开发服务器把 `/api` 与 `/plugins` 代理到后端 `http://localhost:7245`。
 
@@ -74,7 +83,8 @@ web/
 | `/console` | 概览 | 后台 | 管理员 |
 | `/console/libraries`、`/console/users`、`/console/plugins`、`/console/settings` | 后台各页 | 后台 | 管理员 |
 | `/console/login` | 控制台登录 | 无 | — |
-| 其他 | 找不到页面 | 前台 | — |
+| 其他 | 找不到页面（地址保持不变） | 前台 | — |
+| `/dev/gallery` | 组件陈列页（只在开发模式下存在，见第 12 节） | 前台 | — |
 
 **"可浏览者"** = 已登录用户，或在允许访客观看时的未登录访问者。
 
@@ -88,6 +98,15 @@ web/
 6. 任意接口返回 401（会话过期）→ 清除本地用户状态，按第 3、4 条处理，并提示原因。
 
 `next` 参数只接受以 `/` 开头的站内路径。
+
+### 滚动位置与页面过渡
+
+- 后退、前进时回到离开时的位置；同一页面只变查询参数时不滚动；进入新页面时直接回到顶部（不做滚动动画）。
+- 每进入一个页面，主体淡入并上移 8px（透明度 0.42s `--ease`，位移 0.5s `--ease-out`），由前台外壳统一完成。
+
+### 入口与页面同步出现
+
+外壳里的入口只在对应功能接通后才显示，界面上不留点了没反应的东西：`site` 状态里的 `features`（`search`、`account`）由各阶段在页面完成时打开——搜索框随搜索页（阶段 5），登录按钮与头像菜单随账户（阶段 2）。媒体分类的导航项来自 `site.libraries`，没有分类时只显示"首页"。
 
 ## 3. 数据获取
 
@@ -111,15 +130,19 @@ web/
 
   ```ts
   export const languages = [
-    { id: 'zh-CN', name: '简体中文', hint: 'Chinese (Simplified)', load: () => import('./locales/zh-CN') },
-    { id: 'en',    name: 'English',  hint: 'English',              load: () => import('./locales/en') },
-  ]
+    { id: 'zh-CN', name: '简体中文', hint: 'Chinese (Simplified)' },
+    { id: 'en', name: 'English', hint: 'English' },
+  ] as const
   ```
 
-  **新增语言 = 新增一个目录 + 在注册表加一行**，语言菜单自动出现新语言。
+  **新增语言 = 在 `locales/` 下新增一个同名目录 + 在注册表加一行**，语言菜单自动出现新语言。语言包文件由构建工具按目录自动发现（`import.meta.glob`），每种语言每个命名空间各自成为一个按需加载的文件，注册表里不用写加载函数。
 - 文案按命名空间分文件：`common`（通用、导航、类别、操作、错误）、`front`（前台各页）、`player`、`console`。键为扁平的点分字符串（`detail.resume`），值支持 `{name}` 插值。
 - 中文是基准语言：`zh-CN` 的键集合导出为 TypeScript 类型，其他语言必须实现同样的键（缺键时类型检查失败）。运行时取不到键时回退到中文，再回退到键名。
-- 复数：英文用 `Intl.PluralRules`，键写作 `search.count.one` / `search.count.other`；中文只需 `other`。
+- 取文案用 `t(key, params?)`，键必须是语言包里存在的键（写错时类型检查失败）。界面启动时先加载好当前语言的 `common` 与 `front` 再显示，避免先闪一下键名；`player`、`console` 在进入对应页面前用 `ensureNamespace()` 加载。
+- 复数：用 `tn(key, n)`，按 `Intl.PluralRules` 选用形式。键写作 `n.seasons.one` / `n.seasons.other`，调用时只写 `n.seasons`；中文只需 `other`，其他语言可以额外提供 `one` 等形式。
+- 时长按设计原型的写法输出（"1 小时 52 分钟" / "1 h 52 min"），用文案键 `dur.hm`、`dur.m` 实现，不用 `Intl` 的单位格式（它的英文缩写与设计不一致）。
+- **文案检查** `npm run i18n:check`（已接入 `scripts/test.sh` 与持续集成）：各语言的命名空间文件一一对应、键集合一致、`{参数}` 一致、没有空文案、语言目录与注册表一一对应。开发期陈列页的文案（`src/dev/locales/`）同样接受检查。
+- 额外文案（插件、开发工具）通过 `addMessages(语言, 文案)` 合并，不能改写内置的键。
 - 当前语言是一个响应式状态，切换后所有界面即时更新，不刷新页面；同时更新 `<html lang>`。
 - 语言选择顺序：本地保存的选择（键 `cs_lang`）→ 浏览器语言能匹配的已注册语言 → 站点默认语言。
 - 服务端内容（标题、简介）不翻译，按元数据原样显示。类型名称等来自元数据的词也按原样显示。
@@ -129,8 +152,10 @@ web/
 
 ## 5. 主题
 
-- `theme/index.ts` 维护主题注册表 `[{ id: 'dark', … }, { id: 'light', … }]`、当前选择（`dark` / `light` / `auto`）、实际生效的主题。
-- `setTheme(id, event?)`：有点击事件且浏览器支持 View Transitions 时，把点击坐标写入 `--vx` / `--vy` 后以圆形展开切换；否则直接切换。
+- `theme/index.ts` 维护主题注册表 `[{ id: 'dark', … }, { id: 'light', … }]`、当前选择 `themeChoice`（`dark` / `light` / `auto`）、实际生效的主题 `theme`。
+- `setTheme(id, event?)`：有点击事件且浏览器支持 View Transitions 时，把点击坐标写入 `--vx` / `--vy` 后以圆形展开切换；否则直接切换。用键盘触发时从按钮中心展开；系统设置了"减少动态效果"时不做展开。
+- 导航栏的主题按钮在深色与浅色之间一键切换（与原型一致）；`auto`（跟随系统）来自站点默认值，或访问者从未自己选过时的初始状态。
+- 切换后同步更新 `<meta name="theme-color">`，颜色取自当前主题的 `--bg`。
 - `auto` 时监听 `prefers-color-scheme` 变化。
 - `index.html` 内联脚本在首帧前设置 `data-theme`（读取 `cs_theme`；没有则 `dark`，待 bootstrap 返回站点默认值后再校正，校正不做动画）。
 - 新增主题：在 `tokens.css` 增加一个 `[data-theme="xxx"]` 变量块，并在注册表登记。
@@ -210,5 +235,7 @@ web/
 
 ## 12. 开发期工具（不进入正式构建）
 
-- `/dev/gallery`：仅在开发模式下存在的组件陈列页，展示全部基础组件在两套主题下的各种状态，用于与原型对照。通过 `import.meta.env.DEV` 条件注册路由，生产构建中不存在。
-- 开发模式下可以用 `?mock=1` 启用本地模拟数据（阶段 1 在后端尚未就绪时使用），模拟层同样不进入生产构建。
+全部放在 `src/dev/`，只通过 `import.meta.env.DEV` 条件引用（`main.ts` 里动态加载、路由表里条件注册），正式构建时这个条件恒为假，整个目录不会进入产物。`scripts/build.sh` 之后可以在 `internal/webui/dist/` 里搜索 `dev/gallery`、`cs_mock` 确认。
+
+- `/dev/gallery`：组件陈列页，展示令牌（颜色、字号、圆角）、全部图标、每个基础组件的各种状态（默认、禁用、处理中、出错；悬停与聚焦用鼠标和 Tab 键实际操作来看），用于与原型对照。页面顶部有一组开关：外观（含"跟随系统"）、语言、导航栏压在大图上、显示媒体分类 / 搜索框 / 账户入口、已登录、管理员身份。陈列页自己的文案在 `src/dev/locales/<语言>/gallery.ts`，不进入正式语言包。
+- `?mock=1`：启用本地模拟数据（本次浏览器会话内保持，`?mock=0` 关闭）。打开后站点信息、登录用户、首页各行由 `src/dev/mock.ts` 填充；海报是运行时生成的渐变图，其中特意留了一张没有图的和一张地址打不开的，用来看缺图兜底。模拟数据里的链接指向尚未实现的页面时，会到"找不到页面"。

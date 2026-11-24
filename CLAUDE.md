@@ -57,7 +57,7 @@
 
 ```
 scripts/dev.sh        # 启动开发环境：后端 http://localhost:7245 + 前端热更新 http://localhost:5173（开发时打开后者）
-scripts/test.sh       # 运行全部测试：gofmt、go vet、staticcheck、go test → 前端类型检查、lint、格式检查、单元测试
+scripts/test.sh       # 运行全部测试：gofmt、go vet、staticcheck、go test → 前端类型检查、lint、格式检查、文案检查、单元测试
 scripts/build.sh      # 构建单文件程序（含内嵌前端）→ dist/cinesail（Windows 上是 dist/cinesail.exe）
 
 GOOS=linux GOARCH=amd64 scripts/build.sh   # 交叉编译 → dist/cinesail-linux-amd64
@@ -70,6 +70,7 @@ dist/cinesail.exe version        # 打印版本、插件接口版本、FFmpeg �
 dist/cinesail.exe health         # 检查本机服务是否正常（正常时退出码 0）
 
 cd web && npm run format         # 自动整理前端代码格式（format:check 不通过时用）
+cd web && npm run i18n:check     # 文案检查：中英文语言包的键、参数是否一致（已包含在 scripts/test.sh 里）
 ```
 
 `ui-reference/` 不在 Git 仓库里（主人决定不公开），只存在于主人的电脑上。

@@ -6,6 +6,20 @@
     <meta name="theme-color" content="#000000" />
     <title>CineSail · 影帆</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- 首屏主题：在画出第一帧之前按上次的选择设好深浅色，避免先闪一下另一套颜色。
+         这段脚本要保持短小稳定（内容安全策略按它的内容放行）；认识的主题名单与 src/theme 的注册表一致。 -->
+    <script>
+      ;(function () {
+        var t = 'dark'
+        try {
+          t = localStorage.getItem('cs_theme') || 'dark'
+        } catch (e) {}
+        if (t === 'auto') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        if (t !== 'light') t = 'dark'
+        document.documentElement.dataset.theme = t
+        if (t === 'light') document.querySelector('meta[name="theme-color"]').content = '#f5f5f7'
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

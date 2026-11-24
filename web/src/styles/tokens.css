@@ -1,10 +1,13 @@
 /* CineSail 设计令牌：所有颜色、圆角、间距、动效均通过 CSS 变量驱动。
-   数值取自设计原型；新增主题只需追加一个 [data-theme="xxx"] 选择器并覆盖颜色变量。 */
+   数值逐项取自设计原型（ui-reference/css/tokens.css 与 app.css）。
+   新增主题只需追加一个 [data-theme="xxx"] 选择器并覆盖颜色变量，再到 src/theme 的注册表登记。
+   组件里不写死颜色：凡是原型里直接写出的颜色，都在这里起了名字。 */
 
 :root {
   --font:
     -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable Display',
     'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Noto Sans SC', sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
 
   /* 字号阶梯 */
   --fs-11: 11px;
@@ -30,12 +33,50 @@
   --gutter: clamp(18px, 4.2vw, 64px);
   --nav-h: 64px;
 
+  /* 大图与下方内容的叠压几何：深浅主题共用同一套数值，切换主题时布局不位移 */
+  --hero-lap: clamp(60px, 9vh, 96px);
+  --hero-base: clamp(120px, 17vh, 170px);
+  --d-lap: 56px;
+  --d-base: 120px;
+
   /* 动效 */
   --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --t-fast: 160ms;
   --t-mid: 280ms;
   --t-slow: 520ms;
+
+  /* 不随主题变化的颜色：压在图片或遮罩之上的元素 */
+  --scrim: rgba(0, 0, 0, 0.5);
+  --nav-shade: linear-gradient(to bottom, rgba(0, 0, 0, 0.5), transparent);
+  --knob: #fff;
+  --knob-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  --seg-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  --avatar-bg: linear-gradient(140deg, #d9a35a, #8c5a1e);
+  --avatar-ink: #fff;
+  --progress: #f0c588;
+  --progress-track: rgba(255, 255, 255, 0.3);
+  --float: rgba(40, 40, 44, 0.72);
+  --float-soft: rgba(30, 30, 34, 0.55);
+  --float-ink: #fff;
+  --float-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  --glassy: rgba(120, 120, 128, 0.32);
+  --glassy-hover: rgba(140, 140, 148, 0.46);
+  --sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.22), transparent 42%);
+  --sheen-ring: inset 0 0 0 1.5px rgba(255, 255, 255, 0.5);
+  --bad-tint: rgba(255, 107, 96, 0.16);
+  --bad-tint-ink: #ff8a80;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+}
+
+@media (max-width: 820px) {
+  :root {
+    --nav-h: 54px;
+    --hero-lap: 44px;
+    --hero-base: 96px;
+    --d-lap: 44px;
+    --d-base: 96px;
+  }
 }
 
 [data-theme='dark'] {
@@ -52,9 +93,103 @@
   --text-3: rgba(235, 235, 245, 0.38);
   --fill: rgba(255, 255, 255, 0.09);
   --fill-hover: rgba(255, 255, 255, 0.16);
-  --solid: #f5f5f7;
+  --solid: #f5f5f7; /* 主按钮底色 */
   --solid-ink: #0b0b0c;
-  --accent: #e9b872;
+  --accent: #e9b872; /* 帆布金：进度、选中、焦点 */
   --accent-soft: rgba(233, 184, 114, 0.16);
   --accent-ink: #1c1407;
+  --good: #5fd08a;
+  --warn: #f0b24a;
+  --bad: #ff6b60;
+  --info: #6fb1ff;
+  --glass: rgba(24, 25, 28, 0.62);
+  --glass-strong: rgba(28, 29, 33, 0.82);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --shadow-card: 0 18px 40px -18px rgba(0, 0, 0, 0.9);
+  --shadow-pop: 0 24px 70px -12px rgba(0, 0, 0, 0.75), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --well: rgba(0, 0, 0, 0.3); /* 填充底上的输入框 */
+  --sk-a: #17181b;
+  --sk-b: #26282d;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f5f5f7;
+  --bg-2: #ececef;
+  --surface: #ffffff;
+  --surface-2: #f0f0f3;
+  --surface-3: #e4e4e9;
+  --hairline: rgba(0, 0, 0, 0.08);
+  --hairline-strong: rgba(0, 0, 0, 0.16);
+  --text: #1d1d1f;
+  --text-2: rgba(60, 60, 67, 0.72);
+  --text-3: rgba(60, 60, 67, 0.44);
+  --fill: rgba(0, 0, 0, 0.055);
+  --fill-hover: rgba(0, 0, 0, 0.1);
+  --solid: #1d1d1f;
+  --solid-ink: #ffffff;
+  --accent: #a2701c;
+  --accent-soft: rgba(162, 112, 28, 0.13);
+  --accent-ink: #ffffff;
+  --good: #1f9d57;
+  --warn: #b97708;
+  --bad: #d93a30;
+  --info: #2a74d8;
+  --glass: rgba(255, 255, 255, 0.7);
+  --glass-strong: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(0, 0, 0, 0.07);
+  --shadow-card: 0 16px 34px -18px rgba(20, 20, 40, 0.38);
+  --shadow-pop: 0 24px 60px -16px rgba(20, 20, 40, 0.3), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --well: #ffffff;
+  --sk-a: #e6e6ea;
+  --sk-b: #f3f3f6;
+}
+
+/* 置于深色画面之上的内容使用浅色文字：未吸顶的导航始终如此；
+   大图上的标题区（.on-img）仅在深色主题下如此，浅色主题下大图融入页面背景并使用墨色。 */
+[data-theme='dark'] .on-img,
+.nav:not(.solid) {
+  --text: #f5f5f7;
+  --text-2: rgba(245, 245, 247, 0.78);
+  --text-3: rgba(245, 245, 247, 0.52);
+  --fill: rgba(255, 255, 255, 0.16);
+  --fill-hover: rgba(255, 255, 255, 0.26);
+  --solid: #f5f5f7;
+  --solid-ink: #0b0b0c;
+  --hairline-strong: rgba(255, 255, 255, 0.28);
+  --accent: #f0c588;
+  color: var(--text);
+}
+
+/* 浅色主题下大图融入页面背景，压在上面的玻璃按钮相应调淡。 */
+[data-theme='light'] .on-img {
+  --glassy: rgba(120, 120, 128, 0.2);
+  --glassy-hover: rgba(120, 120, 128, 0.32);
+}
+
+/* 从导航栏里弹出的浮层有自己的玻璃底，回到主题自身的颜色。 */
+.search-pop,
+.nav .menu {
+  --text: initial;
+}
+[data-theme='dark'] .search-pop,
+[data-theme='dark'] .nav .menu {
+  --text: #f5f5f7;
+  --text-2: rgba(235, 235, 245, 0.64);
+  --text-3: rgba(235, 235, 245, 0.38);
+  --fill: rgba(255, 255, 255, 0.09);
+  --hairline-strong: rgba(255, 255, 255, 0.16);
+  --accent: #e9b872;
+  color: var(--text);
+}
+[data-theme='light'] .search-pop,
+[data-theme='light'] .nav .menu {
+  --text: #1d1d1f;
+  --text-2: rgba(60, 60, 67, 0.72);
+  --text-3: rgba(60, 60, 67, 0.44);
+  --fill: rgba(0, 0, 0, 0.055);
+  --fill-hover: rgba(0, 0, 0, 0.1);
+  --hairline-strong: rgba(0, 0, 0, 0.16);
+  --accent: #a2701c;
+  color: var(--text);
 }
