@@ -60,3 +60,34 @@ export interface SessionUser {
   role: 'admin' | 'user'
   mustChangePassword: boolean
 }
+
+export interface Bootstrap {
+  setupDone: boolean
+  site: { name: string; language: string; theme: 'auto' | 'dark' | 'light'; version: string }
+  access: { guest: boolean; registration: boolean }
+  user: SessionUser | null
+  canBrowse: boolean
+  libraries: LibraryRef[]
+  plugins: { id: string; version: string; entry: string; scopes: string[] }[]
+}
+
+export interface SetupRequest {
+  language: string
+  theme: 'auto' | 'dark' | 'light'
+  admin: { username: string; password: string }
+  library?: { name: string; kind: Kind; folders: string[] }
+  guest: boolean
+}
+
+export interface PathCheck {
+  exists: boolean
+  readable: boolean
+  isDir: boolean
+  sample: { videos: number; folders: number }
+}
+
+export interface DirectoryListing {
+  path: string
+  parent: string
+  dirs: { name: string; path: string }[]
+}

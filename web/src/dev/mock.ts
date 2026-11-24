@@ -350,6 +350,11 @@ export function installMock(): void {
   const auth = useAuthStore()
   site.features.search = true
   site.features.account = true
+  site.features.library = true
+  site.features.personal = true
+  site.ready = true
+  site.setupDone = true
+  site.canBrowse = true
   auth.user = mockUser(lang.value)
   watch(
     lang,
