@@ -108,6 +108,7 @@
   --shadow-card: 0 18px 40px -18px rgba(0, 0, 0, 0.9);
   --shadow-pop: 0 24px 70px -12px rgba(0, 0, 0, 0.75), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
   --well: rgba(0, 0, 0, 0.3); /* 填充底上的输入框 */
+  --seg-on: rgba(255, 255, 255, 0.16); /* 分段控件的选中块：叠在槽上，始终比槽亮 */
   --sk-a: #17181b;
   --sk-b: #26282d;
 }
@@ -141,6 +142,7 @@
   --shadow-card: 0 16px 34px -18px rgba(20, 20, 40, 0.38);
   --shadow-pop: 0 24px 60px -16px rgba(20, 20, 40, 0.3), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
   --well: #ffffff;
+  --seg-on: #ffffff;
   --sk-a: #e6e6ea;
   --sk-b: #f3f3f6;
 }
