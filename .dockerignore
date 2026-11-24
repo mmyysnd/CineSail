@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+node_modules
+web/node_modules
+web/dist
+internal/webui/dist
+dist
+bin
+data
+cache
+testdata/media
+ui-reference
+docs
+*.md

@@ -1,0 +1,434 @@
+# 05 · API 约定与接口清单
+
+## 1. 通用约定
+
+- 所有接口位于 `/api` 下，请求与响应均为 JSON（`Content-Type: application/json; charset=utf-8`），媒体流、图片与文件上传除外。
+- 字段名使用小驼峰。时间为 Unix 秒。时长为毫秒（字段名以 `Ms` 结尾）。码率为 bit/s（设置项里的上限除外，单位写在字段名里）。
+- 资源 id 为整数。播放会话 id 为随机字符串。
+- 列表分页：请求 `?offset=0&limit=60`（`limit` 最大 200）；响应 `{ "items": [...], "total": 123 }`。
+- 成功：`200`（有内容）或 `204`（无内容）。创建资源返回 `200` 与新资源。
+- 接口不做版本前缀。接口只做向后兼容的修改；前端与后端同包发布，不存在版本错配。
+
+### 1.1 认证
+
+- 登录后服务端下发 Cookie `cs_session`：`HttpOnly`、`SameSite=Lax`、`Path=/`；请求协议为 HTTPS（见 `01-architecture.md` 第 6 节）时带 `Secure`。"保持登录"时带过期时间，否则为会话 Cookie。
+- 所有会改变状态的请求（`POST` / `PUT` / `PATCH` / `DELETE`）必须带请求头 `X-Requested-With: CineSail`，且 `Origin`（若存在）必须与请求的主机一致，否则返回 `403 csrf`。
+- 访问级别：
+
+  | 级别 | 含义 |
+  |---|---|
+  | 公开 | 无需登录 |
+  | 浏览 | 已登录用户；或访客观看开启时的未登录访问者 |
+  | 用户 | 已登录用户 |
+  | 管理员 | 角色为管理员的已登录用户 |
+
+- 未达到级别：未登录返回 `401 unauthorized`；已登录但权限不足返回 `403 forbidden`。
+- 条目级隔离：访问者不可见的分类及其条目，一律按不存在处理，返回 `404 not_found`。
+
+### 1.2 错误格式
+
+```json
+{ "error": { "code": "invalid_credentials", "message": "invalid username or password", "fields": { "password": "too_short" } } }
+```
+
+- `code`：稳定的机器可读代码，前端据此取多语言文案。
+- `message`：英文说明，仅用于日志与调试，**不展示给用户**。
+- `fields`：可选，字段级错误（字段名 → 错误代码）。
+- `detail`：可选，对象，给前端的补充信息。目前用到的：播放错误 `transcode_required` 带 `detail.need`（见 `07-playback.md`）；`forbidden` 带 `detail.reason = "must_change_password"`（见 `08-operations.md` 1.4）。
+
+| HTTP | code | 含义 |
+|---|---|---|
+| 400 | `bad_request` / `validation` | 参数错误 / 字段校验失败（带 `fields`） |
+| 401 | `unauthorized` / `invalid_credentials` / `account_disabled` | 未登录或会话失效 / 用户名或密码错误 / 账户已停用 |
+| 403 | `forbidden` / `csrf` / `setup_closed` / `registration_closed` | |
+| 404 | `not_found` | 不存在或不可见 |
+| 409 | `conflict` / `username_taken` / `last_admin` / `scan_running` | |
+| 413 | `too_large` | 上传过大 |
+| 429 | `rate_limited` | 尝试过于频繁（带 `Retry-After`） |
+| 500 | `internal` | 未预期的错误 |
+| 503 | `ffmpeg_missing` / `busy` | |
+
+播放相关的错误代码见 `07-playback.md` 第 9 节。
+
+## 2. 公共数据结构
+
+```ts
+type Kind = 'movie' | 'series' | 'video'
+type ItemType = 'movie' | 'series' | 'season' | 'episode' | 'video'
+
+interface LibraryRef { id: number; name: string; kind: Kind }
+
+/** 列表里的条目（卡片） */
+interface ItemCard {
+  id: number
+  type: ItemType
+  libraryId: number
+  title: string
+  year?: number
+  rating?: number
+  runtimeMs?: number
+  seasonCount?: number          // 剧集
+  episodeCount?: number         // 剧集
+  genres?: string[]             // 最多 3 个
+  badges: Badge[]               // 规格标签
+  art: Art
+  series?: { id: number; title: string; season: number; episode: number; episodeTitle?: string }  // 分集卡片
+  user?: UserState              // 仅登录用户
+}
+
+type Badge = 'dv' | 'hdr10' | 'hdr10plus' | 'hlg' | '4k' | 'hd' | 'atmos' | '5.1' | '7.1'
+
+interface Art {                  // 值为图片接口地址（不含宽度参数），无图则缺省
+  poster?: string
+  backdrop?: string
+  thumb?: string
+}
+
+interface UserState {
+  favorite: boolean
+  played: boolean
+  positionMs: number
+  durationMs: number
+  lastPlayedAt?: number
+}
+
+interface Person { id: number; name: string; role?: string; image?: string }
+```
+
+图片地址形如 `/api/images/items/123/poster?v=4`，前端追加 `&w=<宽度>`。
+
+## 3. 启动与初始化
+
+| 方法与路径 | 级别 | 说明 |
+|---|---|---|
+| `GET /api/health` | 公开 | `{ "status": "ok" }`，供容器健康检查 |
+| `GET /api/bootstrap` | 公开 | 前端启动所需的一切，见下 |
+| `POST /api/setup/check-path` | 公开（仅未初始化） | `{ path }` → `{ exists, readable, isDir, sample: { videos, folders } }` |
+| `GET /api/setup/browse?path=` | 公开（仅未初始化） | 列出子目录，供向导选择文件夹：`{ path, parent, dirs: [{ name, path }] }` |
+| `POST /api/setup` | 公开（仅未初始化） | 完成初始化并登录为管理员 |
+
+```ts
+// GET /api/bootstrap
+interface Bootstrap {
+  setupDone: boolean
+  site: { name: string; language: string; theme: 'auto' | 'dark' | 'light'; version: string }
+  access: { guest: boolean; registration: boolean }
+  user: null | { id: number; username: string; displayName: string; role: 'admin' | 'user'; mustChangePassword: boolean }
+  canBrowse: boolean                 // 当前访问者是否可浏览
+  libraries: LibraryRef[]            // 当前访问者可见的分类，按排序；不可浏览时为空
+  plugins: { id: string; version: string; entry: string; scopes: string[] }[]   // 需要在浏览器加载的插件
+}
+
+// POST /api/setup
+interface SetupRequest {
+  language: string
+  theme: 'auto' | 'dark' | 'light'
+  admin: { username: string; password: string }
+  library?: { name: string; kind: Kind; folders: string[] }   // 可省略（"稍后再说"）
+  guest: boolean
+}
+```
+
+`/api/setup*` 在初始化完成后永久返回 `403 setup_closed`。`POST /api/setup` 在一个数据库事务里完成"检查未初始化 → 创建管理员 → 写入设置 → 标记完成"，并发请求只有一个成功。
+
+## 4. 账户
+
+| 方法与路径 | 级别 | 说明 |
+|---|---|---|
+| `POST /api/auth/login` | 公开 | `{ username, password, remember }` → `{ user }` |
+| `POST /api/auth/logout` | 用户 | 结束当前会话 |
+| `POST /api/auth/register` | 公开（需开放注册） | `{ username, displayName, password }` → `{ user }`，并登录 |
+| `POST /api/auth/password` | 用户 | `{ current, next }`；成功后其他设备的会话全部失效 |
+
+校验：用户名 3–32 位，仅字母、数字、`.`、`_`、`-`，不区分大小写唯一；密码至少 8 位，最长 128 位；显示名称 1–40 字符。
+
+登录失败统一返回 `invalid_credentials`，不区分"用户不存在"与"密码错误"。
+
+## 5. 浏览
+
+| 方法与路径 | 级别 | 说明 |
+|---|---|---|
+| `GET /api/home` | 浏览 | 首页数据 |
+| `GET /api/libraries/:id` | 浏览 | 分类信息与可用筛选项 |
+| `GET /api/libraries/:id/items` | 浏览 | 分类内条目（分页） |
+| `GET /api/items/:id` | 浏览 | 条目详情 |
+| `GET /api/items/:id/episodes?season=N` | 浏览 | 某季的分集 |
+| `GET /api/items/:id/related` | 浏览 | 相关推荐（最多 12 个 `ItemCard`） |
+
+```ts
+// GET /api/home
+interface Home {
+  hero: HeroItem[]                    // 最多 6 个：有背景图的近期内容与高分内容混合
+  rows: HomeRow[]                     // 已按展示顺序排好；空行不返回
+}
+interface HeroItem extends ItemCard { overview?: string; resume?: { itemId: number; label?: string } }
+interface HomeRow {
+  key: string                         // resume / recent / library:<id> / top
+  kind: 'resume' | 'recent' | 'library' | 'top'
+  style: 'poster' | 'wide' | 'ranked'
+  library?: LibraryRef                // kind = library 时
+  items: ItemCard[]                   // 每行最多 20 个；top 为 10 个
+}
+
+// GET /api/libraries/:id
+interface LibraryInfo extends LibraryRef {
+  total: number
+  genres: { name: string; count: number }[]   // 普通视频分类为一级子文件夹
+  hasUhd: boolean
+}
+
+// GET /api/libraries/:id/items
+//   ?genre=剧情 &uhd=1 &sort=added|year|rating|name &order=asc|desc &offset= &limit=
+//   默认：sort=added, order=desc；name 默认 asc
+```
+
+首页规则：
+
+- `resume`（仅登录用户）：有未看完进度的电影、普通视频；每部剧集只出现一次——有未看完的分集则取最近观看的那一集，否则取最近看完一集之后的下一集。按最近观看时间倒序，最多 20 个。
+- `recent`：全部可见分类中最近入库的电影与剧集（剧集按最新一集的入库时间），最多 20 个。
+- `library:<id>`：该分类最近入库的 20 个。普通视频分类 `style = wide`，并排在 `top` 之后。
+- `top`：全部可见电影与剧集中评分最高的 10 个（要求有评分）；不足 5 个时不返回。
+
+```ts
+// GET /api/items/:id
+interface ItemDetail extends ItemCard {
+  originalTitle?: string
+  overview?: string
+  tagline?: string
+  contentRating?: string
+  premiered?: string
+  studios?: string[]
+  genres: string[]                    // 全部
+  cast: Person[]                      // 演员，最多 30
+  directors: Person[]
+  seasons?: { number: number; title: string; episodeCount: number; art: Art }[]   // 剧集
+  versions?: Version[]                // 电影、分集、普通视频
+  resume?: { itemId: number; positionMs: number; durationMs: number; label?: string }  // 播放按钮指向哪里
+  next?: { itemId: number }           // 分集：下一集
+  path?: string                       // 仅管理员可见
+}
+
+interface Version {
+  id: number                          // media_files.id
+  label: string                       // "4K HDR"、"1080p"、文件名标注
+  isDefault: boolean
+  remote: boolean                     // .strm 指向网络地址
+  probed: boolean                     // 远端片源首次播放前为 false，下列技术字段缺省
+  container?: string
+  sizeBytes?: number
+  durationMs?: number
+  bitrate?: number
+  video?: { codec: string; width: number; height: number; hdr: string; bitDepth?: number; fps?: number }
+  audio: AudioTrack[]
+  subtitles: SubtitleTrack[]          // 内嵌与外挂合并
+}
+interface AudioTrack { index: number; codec: string; channels: number; language?: string; title?: string; isDefault: boolean; atmos?: boolean }
+interface SubtitleTrack { ref: string; language?: string; title?: string; format: string; text: boolean; isDefault: boolean; forced: boolean; external: boolean }
+
+// GET /api/items/:id/episodes?season=1
+interface Episode {
+  id: number; season: number; episode: number; episodeEnd?: number
+  title: string; overview?: string; runtimeMs?: number; premiered?: string
+  art: Art; user?: UserState
+}
+```
+
+## 6. 搜索
+
+| 方法与路径 | 级别 | 说明 |
+|---|---|---|
+| `GET /api/search/suggest?q=` | 浏览 | 下拉预览 |
+| `GET /api/search?q=&type=&sort=&offset=&limit=` | 浏览 | 结果页 |
+| `GET /api/search/trending` | 浏览 | "大家在搜"，最多 8 个标题 |
+| `POST /api/search/hit` | 浏览 | `{ itemId }`，从搜索结果点进条目时上报 |
+
+```ts
+// suggest
+interface Suggest {
+  items: (ItemCard & { via?: { person: string } })[]   // 最多 5；via 表示因演员匹配
+  people: { id: number; name: string; count: number; image?: string }[]   // 最多 3
+  total: number
+}
+// search：type = all | movie | series | video | person；sort = relevance | year | rating | name
+interface SearchResult {
+  counts: { all: number; movie: number; series: number; video: number; person: number }
+  people: { id: number; name: string; count: number; image?: string }[]
+  items: (ItemCard & { via?: { person: string } })[]
+  total: number
+}
+```
+
+匹配规则（`internal/search`，内存索引，片库变化后增量更新）：
+
+- 归一化：小写、全角转半角、去除空白与标点、去变音符号。
+- 评分：标题前缀匹配 100；标题包含 80；标题字符按顺序出现（子序列）40；原始标题同样参与，取最高分。演员姓名按同样规则匹配，命中演员的作品以一半分数加入结果并带 `via`。
+- 同分时按评分、年份倒序。
+- 只搜索电影、剧集、普通视频（不含季与分集），且只在访问者可见的分类内。
+- 查询长度上限 64 字符；空查询返回空结果。
+
+## 7. 我的
+
+| 方法与路径 | 级别 | 说明 |
+|---|---|---|
+| `GET /api/me/favorites?offset=&limit=` | 用户 | 收藏列表（`ItemCard`，按收藏时间倒序） |
+| `PUT /api/me/favorites/:itemId` | 用户 | 加入收藏 |
+| `DELETE /api/me/favorites/:itemId` | 用户 | 取消收藏 |
+| `GET /api/me/history?offset=&limit=` | 用户 | 观看历史（`ItemCard`，带 `user.lastPlayedAt`，倒序）；前端按天分组 |
+| `DELETE /api/me/history/:itemId` | 用户 | 移除一条（同时清除进度） |
+| `DELETE /api/me/history` | 用户 | 清空 |
+| `PUT /api/me/played/:itemId` | 用户 | `{ played: boolean }`；对剧集或季操作时作用于其下全部分集 |
+
+## 8. 图片
+
+| 方法与路径 | 级别 | 说明 |
+|---|---|---|
+| `GET /api/images/items/:id/:kind?w=&v=` | 浏览 | `kind` = `poster` / `backdrop` / `thumb` |
+| `GET /api/images/people/:id?w=&v=` | 浏览 | 人物头像 |
+
+- `w` 归并到固定档位：`160`、`320`、`480`、`780`、`1280`、`1920`（向上取最近档，不超过原图宽度）；缺省为原图。
+- 输出 JPEG（质量 82）；带透明通道的原图输出 PNG；无法解码的格式原样返回。
+- 响应头 `Cache-Control: public, max-age=31536000, immutable`（地址里的 `v` 随图片变化而变化）。访客关闭时为 `private`。
+- 条目不可见或无图返回 `404`，前端显示缺图占位。
+- 分集没有缩略图时回退到所属剧集的背景图。
+
+## 9. 播放
+
+详细语义见 `07-playback.md`。
+
+| 方法与路径 | 级别 | 说明 |
+|---|---|---|
+| `POST /api/playback/start` | 浏览 | 建立播放会话，返回流地址 |
+| `POST /api/playback/:sid/switch` | 浏览 | 切换音轨、画质、字幕烧录或版本，返回新的流地址 |
+| `POST /api/playback/:sid/progress` | 浏览 | 上报进度并维持会话 |
+| `POST /api/playback/:sid/stop` | 浏览 | 结束会话 |
+| `GET /api/stream/:sid/file` | 会话 | 本地文件直出（支持 Range） |
+| `GET /api/stream/:sid/proxy` | 会话 | 远端文件中继（支持 Range） |
+| `GET /api/stream/:sid/proxy/hls/*` | 会话 | 远端 HLS 的中继（播放列表改写 + 分段） |
+| `GET /api/stream/:sid/hls/index.m3u8` | 会话 | 转封装 / 转码的播放列表 |
+| `GET /api/stream/:sid/hls/init.mp4`、`/hls/:n.m4s` | 会话 | 初始化段与媒体分段 |
+| `GET /api/stream/:sid/subtitles/:ref.vtt` | 会话 | 文本字幕（WebVTT） |
+| `POST /api/playback/:sid/subtitles/search` | 用户 | 在线搜索字幕（由字幕插件提供），返回候选列表 `{ results: { key, plugin, language, title, format, score? }[] }` |
+| `POST /api/playback/:sid/subtitles/download` | 用户 | `{ key }`：下载选中的字幕并登记为该视频的外挂字幕，返回新的 `SubtitleTrack`（带 `url`） |
+
+在线搜索字幕只在至少有一个字幕插件处于运行中时可用（`PlaybackInfo.subtitleSearch` 为 `true`），访客不可用。`key` 是服务端生成的不透明标识，只在该播放会话内有效；候选内容与插件自用数据保存在服务端，不经过浏览器。详见 `plugin-spec.md` 8.5。
+
+"会话"级别：`sid` 有效，且请求者就是建立该会话的用户（访客会话校验同一个访客 Cookie `cs_guest`，见 `08-operations.md` 1.5）。
+
+```ts
+// POST /api/playback/start
+interface PlaybackStart {
+  itemId: number
+  versionId?: number                 // 缺省：上次使用的版本，否则默认版本
+  startMs?: number                   // 缺省：续播位置
+  audioIndex?: number                // 缺省：按偏好语言与默认轨选择
+  subtitle?: string                  // 字幕 ref 或 "off"；缺省按偏好
+  quality?: 'auto' | 'original' | '1080p' | '720p' | '480p'
+  failedMode?: 'direct' | 'remux' | 'audio'   // 自动降级时带上：上一次失败的方式
+  prefs?: { audioLang?: string; subtitleLang?: string }
+  caps: Capabilities
+}
+interface Capabilities {
+  containers: string[]               // 'mp4' | 'webm' | 'hls-native' | 'mse'
+  video: { codec: string; maxBitDepth: 8 | 10; hdr: boolean; dv: boolean }[]
+  audio: string[]                    // 'aac' | 'mp3' | 'opus' | 'flac' | 'ac3' | 'eac3'
+  maxWidth: number; maxHeight: number
+}
+
+interface PlaybackInfo {
+  sessionId: string
+  mode: 'direct' | 'remux' | 'audio' | 'video'
+  remote: boolean
+  proxied: boolean
+  live: boolean
+  stream: { type: 'file' | 'hls'; url: string }      // url 为站内相对地址；浏览器直连远端时为远端地址
+  durationMs?: number
+  startMs: number
+  item: { id: number; title: string; subtitle?: string; art: Art; seriesId?: number; next?: { itemId: number; title: string } }
+  video?: { codec: string; width: number; height: number; hdr: string }      // 实际送达浏览器的画面
+  source?: { codec: string; width: number; height: number; hdr: string }     // 源文件的画面
+  audio: { index: number; tracks: AudioTrack[] }
+  subtitles: { selected: string; burned: boolean; tracks: (SubtitleTrack & { url?: string })[] }
+  subtitleSearch: boolean                            // 当前访问者能否在线搜索字幕
+  versions: { id: number; label: string }[]
+  qualities: { id: string; available: boolean }[]    // 无视频转码权限时仅 original
+  heartbeatSec: number
+}
+```
+
+`progress` 请求体：`{ positionMs, paused, ended? }`，返回 `204`。`stop` 请求体：`{ positionMs }`。两者都接受 `navigator.sendBeacon` 发出的请求（`Content-Type: text/plain`，内容为 JSON；此时以 Cookie + `sid` 校验，不要求 `X-Requested-With`）。
+
+## 10. 管理后台
+
+全部为管理员级别，前缀 `/api/console`。
+
+### 10.1 概览
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /overview` | 统计、分类扫描状态、维护任务、最近活动（20 条）、最近入库（12 个） |
+| `GET /overview/live` | 实时部分：正在播放的会话、CPU、内存、上行速率、转码任务数、缓存占用、扫描进度。供每 3 秒轮询 |
+| `GET /activity?offset=&limit=` | 活动日志分页 |
+| `DELETE /playback/:sid` | 终止一个播放会话 |
+| `POST /tasks/:name/run` | 立即执行一个维护任务 |
+
+### 10.2 媒体分类
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /libraries` | 全部分类（含文件夹、统计、扫描状态、三张代表海报） |
+| `POST /libraries` | 新建：`{ name, kind, folders, watch, dailyScan, localMeta }`，创建后立即扫描 |
+| `PUT /libraries/:id` | 修改（`kind` 不可改）；文件夹有变化时触发扫描 |
+| `DELETE /libraries/:id` | 移除分类及其数据库记录与进度；不触碰文件 |
+| `PUT /libraries/order` | `{ ids: number[] }` |
+| `POST /libraries/:id/scan` | 触发扫描；`{ full?: boolean }`，`full` 时忽略缓存重新读取全部元数据 |
+| `POST /scan` | 扫描全部分类 |
+| `GET /fs?path=` | 浏览服务器目录（仅列出子目录），供选择文件夹 |
+| `POST /fs/check` | `{ path }` → 同 `setup/check-path` |
+
+### 10.3 用户与访客
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /users` | 用户列表（含播放设置、最近活动、在线状态） |
+| `POST /users` | 新建：`{ username, displayName, password, role, policy }` |
+| `PUT /users/:id` | 修改显示名称、用户名、角色、播放设置、停用状态 |
+| `DELETE /users/:id` | 删除用户及其全部个人数据 |
+| `POST /users/:id/reset-password` | 生成临时密码并返回一次；该用户全部会话失效，下次登录必须改密 |
+| `GET /guest`、`PUT /guest` | 访客开关与访客播放设置 |
+
+保护规则：不能删除、停用或降级自己；不能使系统失去最后一个可用的管理员（返回 `409 last_admin`）。
+
+### 10.4 插件
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /plugins` | 已安装插件列表 |
+| `POST /plugins` | 上传安装（`multipart/form-data`，字段 `file`，上限 20 MB）；同标识已存在时为升级 |
+| `GET /plugins/:id` | 详情：清单、状态、配置结构、当前配置（机密字段以占位符返回） |
+| `PUT /plugins/:id/enabled` | `{ enabled }` |
+| `PUT /plugins/:id/config` | 保存配置（机密字段传占位符表示不修改） |
+| `POST /plugins/:id/test` | 用请求体里的配置（未保存也可以）调用插件的配置校验钩子，返回 `{ ok, message?, fields? }` |
+| `POST /plugins/:id/tasks/:taskId/run` | 立即执行插件声明的一个定时任务 |
+| `PUT /plugins/order` | `{ ids: string[] }` |
+| `DELETE /plugins/:id` | 卸载 |
+
+另有：`POST /api/plugins/:id/rpc/:method`（浏览级别）——浏览器端插件调用自己的服务端方法，见 `plugin-spec.md`。
+
+### 10.5 设置与维护
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /settings` | 全部可编辑设置，以及只读信息（端口、数据目录、缓存目录、硬件加速检测结果、本次请求识别出的客户端 IP 与协议） |
+| `PATCH /settings` | 部分更新：`{ "site.name": "…", … }`；逐项校验，全部通过才写入 |
+| `GET /about` | 版本、插件接口版本、FFmpeg 版本、目录、平台 |
+| `POST /update-check` | 查询 GitHub 上的最新发行版：`{ current, latest, hasUpdate, url }` |
+| `GET /backups` | 备份文件列表 |
+| `POST /backups` | 立即备份 |
+
+## 11. 实现要求
+
+- 每个处理器开头声明访问级别（通过路由注册时的包装函数），**没有声明级别的路由不得注册**。
+- 所有输入都做长度与取值校验；字符串去除首尾空白；路径参数做规范化。
+- 列表接口的排序字段使用白名单，不拼接来自请求的 SQL 片段；所有查询使用参数绑定。
+- 响应里不出现密码散列、会话令牌、远端媒体地址中的凭据（代理开启时浏览器完全不接触远端地址）、其他用户的个人数据。
+- 接口变更时同步更新本文与 `web/src/api/types.ts`。

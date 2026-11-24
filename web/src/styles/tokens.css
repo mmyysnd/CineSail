@@ -1,0 +1,60 @@
+/* CineSail 设计令牌：所有颜色、圆角、间距、动效均通过 CSS 变量驱动。
+   数值取自设计原型；新增主题只需追加一个 [data-theme="xxx"] 选择器并覆盖颜色变量。 */
+
+:root {
+  --font:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable Display',
+    'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Noto Sans SC', sans-serif;
+
+  /* 字号阶梯 */
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-15: 15px;
+  --fs-17: 17px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+  --fs-32: 32px;
+  --fs-44: 44px;
+  --fs-60: 60px;
+
+  /* 圆角 */
+  --r-xs: 8px;
+  --r-s: 12px;
+  --r-m: 16px;
+  --r-l: 22px;
+  --r-xl: 30px;
+  --r-pill: 999px;
+
+  /* 间距 */
+  --gutter: clamp(18px, 4.2vw, 64px);
+  --nav-h: 64px;
+
+  /* 动效 */
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 160ms;
+  --t-mid: 280ms;
+  --t-slow: 520ms;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-2: #0d0e10;
+  --surface: #16171a;
+  --surface-2: #1f2125;
+  --surface-3: #2a2c31;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.16);
+  --text: #f5f5f7;
+  --text-2: rgba(235, 235, 245, 0.64);
+  --text-3: rgba(235, 235, 245, 0.38);
+  --fill: rgba(255, 255, 255, 0.09);
+  --fill-hover: rgba(255, 255, 255, 0.16);
+  --solid: #f5f5f7;
+  --solid-ink: #0b0b0c;
+  --accent: #e9b872;
+  --accent-soft: rgba(233, 184, 114, 0.16);
+  --accent-ink: #1c1407;
+}

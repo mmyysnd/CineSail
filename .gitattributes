@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.zip binary
+*.mp4 binary
+*.mkv binary

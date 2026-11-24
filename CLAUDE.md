@@ -1,0 +1,75 @@
+# CineSail · 影帆
+
+轻量、美观、播放体验优先的自托管在线视频网站。单个 Go 程序 + 内嵌 Vue 前端 + SQLite + FFmpeg，部署在 Linux 服务器上（Docker 或源码安装）。
+
+> 本文件是每个新会话的入口。动手之前先读完本文件，再按「开工流程」读对应文档。
+
+## 与项目主人协作
+
+- 项目主人没有编程和建站经验。**始终用中文交流**，用平实的话解释做了什么、为什么、怎么验证，不堆术语。
+- 需要主人决定的事情，只问真正属于产品取舍的问题，并给出推荐选项；技术细节自行按规范决定。
+- 任何会**明显改变使用体验或功能范围**的调整，必须明确告诉主人，并同步更新 `docs/00-overview.md` 的「调整记录」。
+- 提交（commit）在每个阶段验收通过后进行；**推送（push）、发布镜像、打 tag 只在主人明确要求时进行**。
+
+## 文档地图
+
+| 文档 | 内容 |
+|---|---|
+| [docs/00-overview.md](docs/00-overview.md) | 产品定义、功能范围、取舍与调整记录（需求基线） |
+| [docs/01-architecture.md](docs/01-architecture.md) | 技术栈、总体架构、目录结构、工程约定 |
+| [docs/02-frontend-design.md](docs/02-frontend-design.md) | 前端设计规范（从 `ui-reference/` 提取的视觉与交互基准） |
+| [docs/03-frontend-engineering.md](docs/03-frontend-engineering.md) | 前端工程结构、页面清单、状态闭环、多语言与主题实现 |
+| [docs/04-data-model.md](docs/04-data-model.md) | 数据库表结构与数据目录 |
+| [docs/05-api.md](docs/05-api.md) | HTTP API 约定与接口清单 |
+| [docs/06-media-library.md](docs/06-media-library.md) | 媒体分类、扫描与识别规则（命名、多版本、字幕、NFO、图片、.strm） |
+| [docs/07-playback.md](docs/07-playback.md) | 播放决策、直接播放、转封装与转码、远端代理、字幕 |
+| [docs/08-operations.md](docs/08-operations.md) | 账户与安全、资源管理、自动维护、故障处理 |
+| [docs/09-deployment.md](docs/09-deployment.md) | Docker / GHCR / 安装脚本 / 反向代理 / 发布流程 / README 要求 |
+| [docs/10-testing.md](docs/10-testing.md) | 测试策略、测试素材、各阶段验收方式 |
+| [docs/plugin-spec.md](docs/plugin-spec.md) | 《CineSail 插件开发规范与接口协议》 |
+| [docs/roadmap.md](docs/roadmap.md) | **分阶段实施计划与进度**（每个会话从这里领任务） |
+
+`ui-reference/` 是已定稿的纯前端交互原型，是视觉风格、布局比例和交互质感的**最高基准**。它只读：不要修改，不要把它的代码结构当作正式实现的约束。预览方式：`node ui-reference/serve.mjs` → http://localhost:4173 （后台在 `/console`）。
+
+## 开工流程（每个新会话）
+
+1. 读 `docs/roadmap.md`，找到状态为「进行中」或第一个「未开始」的阶段，确认它的前置阶段已完成。
+2. 读该阶段「必读文档」列出的章节；涉及界面时同时打开 `ui-reference/` 对应页面和源码对照。
+3. 只做该阶段范围内的事。发现规范有缺漏或矛盾时：先按「总体原则」做出合理决定，把决定写回对应文档，再实现；属于产品取舍的，停下来问主人。
+4. 完成后逐条对照该阶段「验收标准」自测，运行全部测试。
+5. 收尾：更新 `docs/roadmap.md` 的阶段状态与「完成记录」；让文档与实现保持一致；更新 `CHANGELOG.md`；向主人汇报并给出亲自验证的步骤。
+
+## 不可违反的规则
+
+1. **界面文案是最终上线文案**。不出现开发说明、占位文字、内部思考、"TODO"、"示例数据"。所有可见文字走多语言模块，中文和英文同时提供。
+2. **前台不展示任何管理入口**。后台只在 `/console`，管理员登录后可用。
+3. **初始化完成后永久关闭初始化入口**，不提供任何重新打开的界面或接口。
+4. **网站从不写入、移动、删除媒体文件夹里的任何文件**（包括 `.strm`、NFO、图片）。所有生成物只写数据目录。
+5. **代理只转发服务端已知的地址**（来自 `.strm` 或插件解析结果），绝不接受浏览器传来的任意地址。
+6. 视觉实现以 `ui-reference/` 为准：颜色、圆角、间距、动效时长直接取原型的 CSS 变量和数值，不凭感觉重写。
+7. 所有颜色、圆角、间距、动效都通过 CSS 变量使用，不在组件里写死颜色值。
+8. 依赖从简：新增第三方依赖前先确认标准库或现有依赖做不到，并记录在 `docs/01-architecture.md` 的依赖清单里。
+9. 代码保持跨平台可编译运行（Windows / macOS / Linux），正式支持的部署目标是 Linux amd64 与 arm64。
+
+## 常用命令
+
+在项目根目录、Git Bash（或 WSL）里运行：
+
+```
+scripts/dev.sh        # 启动开发环境：后端 http://localhost:7245 + 前端热更新 http://localhost:5173（开发时打开后者）
+scripts/test.sh       # 运行全部测试：gofmt、go vet、staticcheck、go test → 前端类型检查、lint、格式检查、单元测试
+scripts/build.sh      # 构建单文件程序（含内嵌前端）→ dist/cinesail（Windows 上是 dist/cinesail.exe）
+
+GOOS=linux GOARCH=amd64 scripts/build.sh   # 交叉编译 → dist/cinesail-linux-amd64
+GOOS=linux GOARCH=arm64 scripts/build.sh   # 交叉编译 → dist/cinesail-linux-arm64
+SKIP_WEB=1 scripts/build.sh                # 跳过前端构建，直接用已有产物
+VERSION=0.1.0 scripts/build.sh             # 指定版本号（默认取自 Git）
+
+dist/cinesail.exe                # 启动服务（等同于 serve），默认 http://localhost:7245
+dist/cinesail.exe version        # 打印版本、插件接口版本、FFmpeg 版本
+dist/cinesail.exe health         # 检查本机服务是否正常（正常时退出码 0）
+
+cd web && npm run format         # 自动整理前端代码格式（format:check 不通过时用）
+```
+
+`ui-reference/` 不在 Git 仓库里（主人决定不公开），只存在于主人的电脑上。
