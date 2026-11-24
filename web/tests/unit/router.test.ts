@@ -8,10 +8,10 @@ describe('router', () => {
     expect(router.resolve('/').name).toBe('home')
   })
 
-  it('sends unknown addresses back to the home page', async () => {
+  it('shows the not-found page for unknown addresses and keeps the address', async () => {
     const router = createAppRouter(createMemoryHistory())
     await router.push('/no/such/page')
-    expect(router.currentRoute.value.name).toBe('home')
-    expect(router.currentRoute.value.path).toBe('/')
+    expect(router.currentRoute.value.name).toBe('not-found')
+    expect(router.currentRoute.value.path).toBe('/no/such/page')
   })
 })

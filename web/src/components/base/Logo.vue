@@ -44,4 +44,9 @@ withDefaults(defineProps<{ size?: number }>(), { size: 22 })
   letter-spacing: 0.14em;
   color: var(--text-3);
 }
+@media (max-width: 420px) {
+  .logo-word i {
+    display: none;
+  }
+}
 </style>

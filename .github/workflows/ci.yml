@@ -55,6 +55,8 @@ jobs:
         run: npm run lint
       - name: Format check
         run: npm run format:check
+      - name: Copy check
+        run: npm run i18n:check
       - name: Unit tests
         run: npm test
       - name: Build

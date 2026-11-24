@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { RouterView } from 'vue-router'
+import ToastHost from '@/components/base/ToastHost.vue'
+import FrontShell from '@/components/shell/FrontShell.vue'
 </script>
 
 <template>
-  <RouterView />
+  <FrontShell />
+  <ToastHost />
 </template>
