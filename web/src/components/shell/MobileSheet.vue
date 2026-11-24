@@ -14,12 +14,13 @@ import { handle, initial } from '@/utils/format'
 
 const site = useSiteStore()
 const router = useRouter()
-async function signOut() {
-  if (await auth.signOut()) await router.replace(site.access.guest ? '/' : '/login')
-}
 const auth = useAuthStore()
 const { user } = storeToRefs(auth)
 const { menuOpen } = storeToRefs(useShellStore())
+
+async function signOut() {
+  if (await auth.signOut()) await router.replace(site.access.guest ? '/' : '/login')
+}
 
 const langOptions = languages.map((l) => ({ value: l.id, label: l.name }))
 const themeOptions = computed(() => themes.map((x) => ({ value: x.id, label: t(x.label), icon: x.icon })))

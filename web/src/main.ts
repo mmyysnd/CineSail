@@ -12,7 +12,6 @@ import { t } from './i18n'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/components.css'
-import './styles/auth.css'
 
 async function boot() {
   initTheme()

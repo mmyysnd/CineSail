@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError, errorText, post } from '@/api/client'
 import type { Kind, PathCheck, SessionUser, SetupRequest } from '@/api/types'
 import AuthFrame from '@/components/auth/AuthFrame.vue'
 import FolderBrowser from '@/components/auth/FolderBrowser.vue'
-import PasswordMeter from '@/components/auth/PasswordMeter.vue'
+import PasswordField from '@/components/auth/PasswordField.vue'
 import Banner from '@/components/base/Banner.vue'
 import Btn from '@/components/base/Btn.vue'
 import Field from '@/components/base/Field.vue'
@@ -37,7 +37,9 @@ const values = reactive({
   path: '',
   guest: false,
 })
-const fields = reactive<Record<string, string>>({})
+type FieldName = 'username' | 'password' | 'confirm' | 'name' | 'path'
+const fieldNames: FieldName[] = ['username', 'password', 'confirm', 'name', 'path']
+const fields = reactive<Partial<Record<FieldName, string>>>({})
 const pane = ref<HTMLElement | null>(null)
 const controller = new AbortController()
 onBeforeUnmount(() => controller.abort())
@@ -64,26 +66,52 @@ async function go(next: number) {
   step.value = next
   error.value = ''
   await nextTick()
-  ;(pane.value?.querySelector('input, button, h1') as HTMLElement | null)?.focus()
+  // 焦点落在新一步的标题上，读屏接着往下读。
+  pane.value?.querySelector('h1')?.focus()
 }
+
+/** 某一项当前的出错原因；没有问题时为空。 */
+function fieldError(name: FieldName): string {
+  if (name === 'username') return usernameError(values.username)
+  if (name === 'password') return passwordError(values.password)
+  if (name === 'confirm') return values.confirm === values.password ? '' : t('fields.mismatch')
+  if (name === 'name') {
+    const length = [...values.name.trim()].length
+    return length >= 1 && length <= 80 ? '' : t('fields.libraryName')
+  }
+  return values.path.trim() ? '' : t('fields.required')
+}
+/** 离开一项时就地检查；还没填的留到点"继续"时再提示。 */
+function touch(name: FieldName) {
+  if (values[name]) fields[name] = fieldError(name)
+  if (name === 'password' && values.confirm) fields.confirm = fieldError('confirm')
+}
+// 已经提示出错的一项，改对了就立刻收起提示。
+for (const name of fieldNames)
+  watch(
+    () => values[name],
+    () => {
+      if (fields[name]) fields[name] = fieldError(name)
+    },
+  )
+function validate(names: FieldName[]): boolean {
+  for (const name of names) fields[name] = fieldError(name)
+  if (!names.some((name) => fields[name])) return true
+  void nextTick(() => pane.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+  return false
+}
+
 function selectFolder(path: string) {
   values.path = path
-  delete fields.path
+  fields.path = ''
 }
 async function submit() {
   if (busy.value) return
   error.value = ''
-  Object.keys(fields).forEach((key) => delete fields[key])
-  if (step.value === 1) {
-    fields.username = usernameError(values.username)
-    fields.password = passwordError(values.password)
-    if (values.password !== values.confirm) fields.confirm = t('fields.mismatch')
-    if (Object.values(fields).some(Boolean)) return
-  }
+  for (const name of fieldNames) fields[name] = ''
+  if (step.value === 1 && !validate(['username', 'password', 'confirm'])) return
   if (step.value === 2) {
-    if (!values.name.trim() || [...values.name.trim()].length > 80) fields.name = t('fields.libraryName')
-    if (!values.path.trim()) fields.path = t('fields.required')
-    if (Object.values(fields).some(Boolean)) return
+    if (!validate(['name', 'path'])) return
     busy.value = true
     try {
       const checked = await post<PathCheck>(
@@ -93,6 +121,7 @@ async function submit() {
       )
       if (!checked.exists || !checked.isDir || !checked.readable) {
         fields.path = t('fields.path')
+        void nextTick(() => pane.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
         return
       }
       skipped.value = false
@@ -144,7 +173,8 @@ async function submit() {
       for (const [key, code] of Object.entries(reason.fields)) {
         if (key.startsWith('admin.')) {
           step.value = 1
-          fields[key.slice(6)] = code === 'invalid' ? t('fields.username') : t('fields.password')
+          fields[key.endsWith('username') ? 'username' : 'password'] =
+            code === 'invalid' ? t('fields.username') : t('fields.password')
         } else if (key.startsWith('library.')) {
           step.value = 2
           fields[key.endsWith('name') ? 'name' : 'path'] =
@@ -166,10 +196,11 @@ async function skip() {
 <template>
   <AuthFrame wide>
     <form class="auth-form" novalidate @submit.prevent="submit">
-      <div v-if="step < 4" class="steps" :aria-label="t('setup.steps')">
+      <div v-if="step < 4" class="steps" role="list" :aria-label="t('setup.steps')">
         <span
           v-for="(label, index) in steps"
           :key="index"
+          role="listitem"
           :class="{ on: step === index, done: step > index }"
           :aria-current="step === index ? 'step' : undefined"
           ><i
@@ -180,7 +211,7 @@ async function skip() {
         >
       </div>
       <Banner v-if="error" tone="bad">{{ error }}</Banner>
-      <div :key="step" ref="pane" class="pane" :class="{ done: step === 4 }">
+      <div :key="step" ref="pane" class="pane">
         <template v-if="step === 0">
           <h1 tabindex="-1">{{ t('setup.langT') }}</h1>
           <p>{{ t('setup.langD') }}</p>
@@ -221,21 +252,18 @@ async function skip() {
               v-model="values.username"
               v-bind="attrs"
               autocomplete="username"
+              autocapitalize="none"
               maxlength="32"
               :disabled="busy || setupCreated"
+              @blur="touch('username')"
           /></Field>
-          <div>
-            <Field v-slot="attrs" :label="t('f.password')" :error="fields.password"
-              ><TextInput
-                v-model="values.password"
-                v-bind="attrs"
-                type="password"
-                autocomplete="new-password"
-                :placeholder="t('setup.pwPh')"
-                maxlength="256"
-                :disabled="busy || setupCreated" /></Field
-            ><PasswordMeter :password="values.password" />
-          </div>
+          <PasswordField
+            v-model="values.password"
+            :label="t('f.password')"
+            :error="fields.password"
+            :disabled="busy || setupCreated"
+            @blur="touch('password')"
+          />
           <Field v-slot="attrs" :label="t('f.password2')" :error="fields.confirm"
             ><TextInput
               v-model="values.confirm"
@@ -245,13 +273,19 @@ async function skip() {
               :placeholder="t('setup.pw2Ph')"
               maxlength="256"
               :disabled="busy || setupCreated"
+              @blur="touch('confirm')"
           /></Field>
         </template>
         <template v-else-if="step === 2">
           <h1 tabindex="-1">{{ t('setup.libT') }}</h1>
           <p>{{ t('setup.libD') }}</p>
           <Field v-slot="attrs" :label="t('f.libName')" :error="fields.name"
-            ><TextInput v-model="values.name" v-bind="attrs" maxlength="80" :disabled="busy || setupCreated"
+            ><TextInput
+              v-model="values.name"
+              v-bind="attrs"
+              maxlength="80"
+              :disabled="busy || setupCreated"
+              @blur="touch('name')"
           /></Field>
           <div class="field">
             <span>{{ t('f.kind') }}</span><Seg
@@ -261,18 +295,25 @@ async function skip() {
               :disabled="busy || setupCreated"
             />
           </div>
-          <Field v-slot="attrs" :label="t('f.folder')" :hint="t('setup.pathHint')" :error="fields.path"
-            ><TextInput
-              v-model="values.path"
-              v-bind="attrs"
-              class="mono"
-              autocomplete="off"
-              maxlength="4096"
-              :disabled="busy || setupCreated"
-          /></Field>
-          <Btn icon="folder" :disabled="busy || setupCreated" @click="browserOpen = true">{{
-            t('setup.browse')
-          }}</Btn>
+          <Field v-slot="attrs" :label="t('f.folder')" :hint="t('setup.pathHint')" :error="fields.path">
+            <!-- 路径可以直接填，也可以点旁边的按钮在服务器上挑一个文件夹。 -->
+            <div class="path-row">
+              <TextInput
+                v-model="values.path"
+                v-bind="attrs"
+                class="mono"
+                autocomplete="off"
+                maxlength="4096"
+                :disabled="busy || setupCreated"
+              /><Btn
+                icon="folder"
+                :aria-label="t('setup.browse')"
+                :disabled="busy || setupCreated"
+                @click="browserOpen = true"
+                >{{ t('setup.pick') }}</Btn
+              >
+            </div>
+          </Field>
         </template>
         <template v-else-if="step === 3">
           <h1 tabindex="-1">{{ t('setup.guestT') }}</h1>
@@ -302,12 +343,12 @@ async function skip() {
             </div>
           </div>
         </template>
-        <template v-else>
+        <div v-else class="done">
           <div class="done-ic" aria-hidden="true"><Icon name="check" :size="34" /></div>
           <h1 tabindex="-1">{{ t('setup.doneT') }}</h1>
-          <p>{{ t('setup.doneD') }}</p>
+          <p>{{ t(skipped ? 'setup.doneSkip' : 'setup.doneD') }}</p>
           <Btn variant="solid" size="lg" block to="/">{{ t('setup.enter') }}</Btn>
-        </template>
+        </div>
       </div>
       <div v-if="step < 4" class="auth-foot">
         <Btn v-if="step && !setupCreated" :disabled="busy || setupCreated" @click="go(step - 1)">{{
@@ -326,3 +367,230 @@ async function skip() {
     <FolderBrowser v-model:open="browserOpen" @select="selectFolder" />
   </AuthFrame>
 </template>
+
+<style>
+/* 初始化向导：数值逐项取自原型 app.css 的「登录 / 初始化」一段。 */
+.steps {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.steps span {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-3);
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--hairline-strong);
+  transition:
+    color var(--t-mid),
+    border-color var(--t-mid);
+}
+.steps i {
+  font-style: normal;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  font-size: 11px;
+}
+.steps .on {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.steps .on i {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.steps .done {
+  color: var(--text-2);
+  border-color: var(--accent);
+}
+.steps .done i {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* 每一步的内容：换步骤时沿用全局的 rise 上移淡入。 */
+.pane {
+  display: grid;
+  gap: 18px;
+  animation: rise 0.5s var(--ease-out) both;
+  min-height: 300px;
+  align-content: start;
+}
+.pane h1 + p {
+  margin-top: -10px;
+}
+.opt-list {
+  display: grid;
+  gap: 10px;
+}
+.opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-radius: var(--r-m);
+  background: var(--fill);
+  border: 1.5px solid transparent;
+  text-align: left;
+  transition:
+    border-color var(--t-fast),
+    background var(--t-fast);
+}
+.opt:focus-visible {
+  border-radius: var(--r-m);
+}
+.opt b {
+  display: block;
+  font-size: var(--fs-17);
+  font-weight: 600;
+}
+.opt small {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+.opt i {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--hairline-strong);
+  color: transparent;
+}
+.opt.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.opt.on i {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+/* 路径输入框与"浏览"按钮并排，按钮与输入框等高、同圆角。 */
+.path-row {
+  display: flex;
+  gap: 8px;
+}
+.path-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.path-row .btn {
+  flex: none;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: var(--r-s);
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+}
+.set-row > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.set-row b {
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.set-row span {
+  font-size: var(--fs-13);
+  color: var(--text-3);
+  line-height: 1.5;
+}
+.sum {
+  display: grid;
+  gap: 0;
+  border-radius: var(--r-m);
+  background: var(--fill);
+  padding: 4px 18px;
+}
+.sum div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 0;
+  font-size: var(--fs-13);
+}
+.sum div + div {
+  border-top: 0.5px solid var(--hairline-strong);
+}
+.sum span {
+  flex: none;
+  color: var(--text-3);
+}
+.sum b {
+  min-width: 0;
+  font-weight: 550;
+  text-align: right;
+}
+/* 真实的文件夹路径可能很长：单独占一行，放不下时在任意位置折行。 */
+.sum code {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-2);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.auth-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.auth-foot .grow {
+  flex: 1;
+}
+/* 完成页。选择器带上 .pane，免得和步骤指示里"已完成"的 .done 互相影响。 */
+.pane > .done {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 18px 0 6px;
+}
+.pane > .done p {
+  color: var(--text-2);
+  margin-bottom: 12px;
+  max-width: 26em;
+}
+.done-ic {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  animation: pop 0.7s var(--ease-out) both;
+  box-shadow: 0 0 0 12px var(--accent-soft);
+}
+@keyframes pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+@media (max-width: 820px) {
+  /* 窄屏只留步骤序号。 */
+  .steps span {
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .steps i {
+    font-size: 11px;
+  }
+}
+</style>
