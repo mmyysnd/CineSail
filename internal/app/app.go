@@ -22,6 +22,9 @@ import (
 	"github.com/mmyysnd/CineSail/internal/config"
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
+	"github.com/mmyysnd/CineSail/internal/images"
+	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/scanner"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
 	"github.com/mmyysnd/CineSail/internal/webui"
@@ -32,6 +35,10 @@ const shutdownTimeout = 10 * time.Second
 
 // Handler 返回完整的 HTTP 处理器：/api/* 走接口，其余路径交给前端页面。
 func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Handler {
+	return handler(database, store, cfg, nil)
+}
+
+func handler(database *db.DB, store *settings.Store, cfg config.Config, engine *scanner.Engine) http.Handler {
 	accounts := auth.New(database, store)
 	log := activity.New(database)
 	accounts.Activity = func(ctx context.Context, key string, params map[string]any) {
@@ -44,7 +51,17 @@ func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Han
 		}
 	}
 	initialization := &setup.Service{Database: database, Settings: store, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}}
-	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version}
+	imageService := images.New(filepath.Join(cfg.CacheDir, "images"))
+	libraries := &library.Service{Database: database, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}, CacheDir: cfg.CacheDir, InvalidateImage: imageService.Invalidate}
+	if engine != nil {
+		libraries.Scanner = engine
+		initialization.AfterComplete = func(ctx context.Context) {
+			if err := engine.QueueAll(ctx); err != nil {
+				slog.Warn("queue initial library scan", "err", err)
+			}
+		}
+	}
+	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", server.Router())
 	mux.Handle("/", httpx.SPA(webui.FS()))
@@ -95,7 +112,13 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
-	return serve(ctx, ln, Handler(database, store, cfg))
+	engine := scanner.NewEngine(database, store, scanner.Options{FFmpeg: cfg.FFmpeg, ProtectedDirs: []string{cfg.CacheDir}})
+	if err = engine.Start(ctx); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	defer engine.Close()
+	return serve(ctx, ln, handler(database, store, cfg, engine))
 }
 
 func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {

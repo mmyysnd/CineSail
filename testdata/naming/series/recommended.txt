@@ -1,0 +1,23 @@
+三体 (2023)/tvshow.nfo
+三体 (2023)/poster.jpg
+三体 (2023)/fanart.jpg
+三体 (2023)/season01-poster.jpg
+三体 (2023)/Season 1/三体 - S01E01 - 倒计时.mkv
+三体 (2023)/Season 1/三体 - S01E01 - 倒计时.zh.ass
+三体 (2023)/Season 1/三体 - S01E01 - 倒计时-thumb.jpg
+三体 (2023)/Season 1/三体 - S01E02.mkv
+三体 (2023)/Specials/三体 - S00E01 - 幕后.mkv
+Breaking Bad/Season 01/Breaking.Bad.S01E01E02.1080p.mkv
+Breaking Bad/S02/03.mkv
+-- EXPECT --
+series|Breaking Bad|0|0
+season|Season 1|0|0
+episode||0|1
+season|Season 2|0|0
+episode||0|1
+series|三体|2023|0
+season|Season 0|0|0
+episode|幕后|0|1
+season|Season 1|0|0
+episode|倒计时|0|1
+episode||0|1

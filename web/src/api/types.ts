@@ -91,3 +91,51 @@ export interface DirectoryListing {
   parent: string
   dirs: { name: string; path: string }[]
 }
+
+export interface ScanReport {
+  durationMs: number
+  added: number
+  updated: number
+  removed: number
+  warnings: { code: string; path: string }[]
+}
+
+export interface ScanProgress {
+  phase: 'idle' | 'traverse' | 'persist' | 'probe' | 'thumbnail'
+  completed: number
+  total: number
+}
+
+export interface Library extends LibraryRef {
+  position: number
+  folders: string[]
+  watch: boolean
+  dailyScan: boolean
+  localMeta: boolean
+  scanState: 'idle' | 'queued' | 'scanning'
+  lastScanAt?: number
+  lastScan?: ScanReport
+  createdAt: number
+  itemCount: number
+  episodeCount: number
+  fileCount: number
+  posters: string[]
+  progress?: ScanProgress
+}
+
+export interface LibraryInput {
+  name: string
+  kind?: Kind
+  folders: string[]
+  watch?: boolean
+  dailyScan?: boolean
+  localMeta?: boolean
+}
+
+export interface LibraryScanState {
+  libraryId: number
+  state: Library['scanState']
+  lastScanAt?: number
+  lastScan?: ScanReport
+  progress?: ScanProgress
+}

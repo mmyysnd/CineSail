@@ -198,7 +198,7 @@ CREATE INDEX idx_credits_person ON credits(person_id);
 CREATE TABLE media_files (
   id             INTEGER PRIMARY KEY,
   item_id        INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,  -- 电影 / 分集 / 普通视频
-  path           TEXT NOT NULL UNIQUE,   -- 视频文件或 .strm 文件的绝对路径
+  path           TEXT NOT NULL,          -- 视频文件或 .strm 文件的绝对路径；同一条目内唯一
   size           INTEGER NOT NULL,
   mtime          INTEGER NOT NULL,
   fingerprint    TEXT NOT NULL,          -- 快速指纹：大小 + 首尾各 64 KB 的 SHA-1；.strm 为内容的 SHA-1
@@ -230,6 +230,8 @@ CREATE TABLE media_files (
   missing_since  INTEGER
 );
 CREATE INDEX idx_media_files_item ON media_files(item_id);
+CREATE UNIQUE INDEX idx_media_files_identity ON media_files(item_id, path);
+CREATE INDEX idx_media_files_path ON media_files(path);
 CREATE INDEX idx_media_files_fp ON media_files(fingerprint);
 
 CREATE TABLE subtitles (                 -- 外挂字幕（内嵌字幕记录在 media_files.streams 里）
@@ -261,6 +263,8 @@ CREATE TABLE subtitles (                 -- 外挂字幕（内嵌字幕记录在
 ```
 
 `index` 是 ffprobe 给出的轨道序号，在接口与播放请求中用来指代轨道。
+
+阶段 3 的迁移保留原有文件、字幕 id 与用户数据，取消文件路径的全库唯一限制，使同一根文件夹加入多个分类时独立入库。内部 `scan_inventory` 表按分类、根路径、文件路径缓存大小、纳秒修改时间、指纹和已读的 NFO / STRM 内容；`media_files.mtime_ns` 用于防止同一秒内的改动被漏掉，公开时间字段仍为 Unix 秒。库存表只存扫描缓存，可由完全扫描重建。
 
 ### 2.6 用户数据
 

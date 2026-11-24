@@ -217,6 +217,7 @@ interface ItemDetail extends ItemCard {
 interface Version {
   id: number                          // media_files.id
   label: string                       // "4K HDR"、"1080p"、文件名标注
+  partNumber?: number                  // 分段影片；界面据此翻译为“第 N 段” / “Part N”
   isDefault: boolean
   remote: boolean                     // .strm 指向网络地址
   probed: boolean                     // 远端片源首次播放前为 false，下列技术字段缺省
@@ -387,9 +388,25 @@ interface PlaybackInfo {
 | `DELETE /libraries/:id` | 移除分类及其数据库记录与进度；不触碰文件 |
 | `PUT /libraries/order` | `{ ids: number[] }` |
 | `POST /libraries/:id/scan` | 触发扫描；`{ full?: boolean }`，`full` 时忽略缓存重新读取全部元数据 |
+| `GET /libraries/:id/scan` | 读取该分类的扫描状态、实时进度与上次扫描结果 |
 | `POST /scan` | 扫描全部分类 |
 | `GET /fs?path=` | 浏览服务器目录（仅列出子目录），供选择文件夹 |
 | `POST /fs/check` | `{ path }` → 同 `setup/check-path` |
+
+阶段 3：分类列表响应 `{ items: Library[], total }`；创建与修改返回完整 `Library`；排序、删除和扫描全部成功返回 `204`。单分类扫描触发返回当前 `LibraryScanState`，重复触发合并，不报冲突。修改可省略 `kind`，其余名称和文件夹必须完整提交；省略扫描开关时保留原值，新建默认 `watch=true`、`dailyScan=false`、`localMeta=true`。路径校验与初始化相同，同一分类的根文件夹不能重复或互相包含。
+
+```ts
+interface ScanReport { durationMs: number; added: number; updated: number; removed: number; warnings: { code: string; path: string }[] }
+interface ScanProgress { phase: 'idle' | 'traverse' | 'persist' | 'probe' | 'thumbnail'; completed: number; total: number }
+interface Library extends LibraryRef {
+  position: number; folders: string[]; watch: boolean; dailyScan: boolean; localMeta: boolean
+  scanState: 'idle' | 'queued' | 'scanning'; lastScanAt?: number; lastScan?: ScanReport; createdAt: number
+  itemCount: number; episodeCount: number; fileCount: number; posters: string[]; progress?: ScanProgress
+}
+interface LibraryScanState { libraryId: number; state: Library['scanState']; lastScanAt?: number; lastScan?: ScanReport; progress?: ScanProgress }
+```
+
+`itemCount` 只统计可见的电影、剧集、普通视频，分集另计 `episodeCount`；`fileCount` 是未失效的版本数。`posters` 最多三张图片接口地址。扫描警告与路径只由管理员接口返回。阶段 3 提供接口，后台页面在阶段 8 接入。
 
 ### 10.3 用户与访客
 

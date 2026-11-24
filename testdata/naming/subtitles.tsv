@@ -1,0 +1,8 @@
+# video	subtitle	match	language	default	forced	sdh	title
+Movie (2010).mkv	Movie (2010).zh.srt	true	zh-Hans	false	false	false	
+Movie (2010).mkv	Movie (2010).chs&eng.ass	true	zh-Hans	false	false	false	中英双语
+Movie (2010).mkv	Movie (2010).en.forced.srt	true	en	false	true	false	
+Movie (2010).mkv	Movie (2010).导演评论.zh.srt	true	zh-Hans	false	false	false	导演评论
+Movie.mkv	Movie.zh-hant.default.sdh.srt	true	zh-Hant	true	false	true	
+Movie.mkv	Movie2.en.srt	false		false	false	false	
+Movie.mkv	movie.EN.cc.srt	true	en	false	false	true	
