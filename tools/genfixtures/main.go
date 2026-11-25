@@ -33,6 +33,7 @@ type generator struct {
 func run() error {
 	output := flag.String("output", "testdata", "generated testdata directory")
 	quick := flag.Bool("quick", false, "generate the short stage-3 demo set (skip 4K and long/GOP samples)")
+	showcase := flag.Bool("showcase", false, "generate only the showcase library used to look at the browsing pages")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected arguments")
@@ -63,6 +64,9 @@ func run() error {
 	}
 	if err = g.writeSubtitles(); err != nil {
 		return err
+	}
+	if *showcase {
+		return g.showcase()
 	}
 	if err = g.generate(); err != nil {
 		return err

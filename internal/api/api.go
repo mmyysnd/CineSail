@@ -28,11 +28,17 @@ type Server struct {
 	Libraries  *library.Service
 	Images     *images.Service
 	setupLimit *auth.Limiter
+	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
+	catalog *library.Service
 }
 
 // Router 为每条接口强制指定级别，在任何业务入口前检查初始化标记。
 func (s *Server) Router() *httpx.Router {
 	s.setupLimit = auth.NewLimiter()
+	s.catalog = s.Libraries
+	if s.catalog == nil {
+		s.catalog = &library.Service{Database: s.Database}
+	}
 	router := httpx.NewRouter(func(level httpx.Access, w http.ResponseWriter, r *http.Request) bool {
 		path := r.URL.Path
 		if path != "/api/health" {
@@ -71,6 +77,7 @@ func (s *Server) Router() *httpx.Router {
 	router.Handle("POST /api/auth/logout", httpx.User, s.logout)
 	router.Handle("POST /api/auth/password", httpx.User, s.password)
 	s.registerLibraries(router)
+	s.registerBrowse(router)
 	s.registerImages(router)
 	router.Handle("/api/", httpx.Public, notFound)
 	return router
@@ -120,20 +127,12 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	canBrowse := done && identity.CanBrowse && !identity.MustChangePassword
 	libraries := []library.Ref{}
 	if canBrowse {
-		policy := auth.DefaultPolicy()
-		if u != nil {
-			policy = u.Policy
-		} else {
-			if err = json.Unmarshal(s.Settings.Get("guest.policy"), &policy); err != nil {
-				httpx.ErrorResponse(w, err)
-				return
-			}
-		}
-		libraries, err = library.References(r.Context(), s.Database, policy, u != nil && u.Role == "admin")
+		viewer, err := s.viewer(r)
 		if err != nil {
 			httpx.ErrorResponse(w, err)
 			return
 		}
+		libraries = viewer.Libraries
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"setupDone": done, "site": map[string]any{"name": s.Settings.GetString("site.name"), "language": s.Settings.GetString("site.language"), "theme": s.Settings.GetString("site.theme"), "version": s.Version}, "access": map[string]bool{"guest": s.Settings.GetBool("access.guest"), "registration": s.Settings.GetBool("access.registration")}, "user": u, "canBrowse": canBrowse, "libraries": libraries, "plugins": []any{}})
 }

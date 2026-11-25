@@ -26,6 +26,7 @@ import Art from '@/components/media/Art.vue'
 import EmptyState from '@/components/media/EmptyState.vue'
 import ErrorState from '@/components/media/ErrorState.vue'
 import Poster from '@/components/media/Poster.vue'
+import RankedCard from '@/components/media/RankedCard.vue'
 import Scroller from '@/components/media/Scroller.vue'
 import SkeletonCard from '@/components/media/SkeletonCard.vue'
 import WideCard from '@/components/media/WideCard.vue'
@@ -153,6 +154,7 @@ function retry() {
 const rows = computed(() => mockRows(lang.value))
 const resumeRow = computed(() => rows.value.find((r) => r.kind === 'resume'))
 const posterRow = computed(() => rows.value.find((r) => r.kind === 'recent'))
+const rankedItems = computed(() => posterRow.value?.items.slice(0, 6) ?? [])
 const backdrop = `url("${mockArt(212, 'wide')}")`
 </script>
 
@@ -542,6 +544,9 @@ const backdrop = `url("${mockArt(212, 'wide')}")`
       </Scroller>
       <Scroller v-if="posterRow" :title="t('home.recent')" to="/">
         <Poster v-for="item in posterRow.items" :key="item.id" :item="item" to="/" />
+      </Scroller>
+      <Scroller v-if="rankedItems.length" :title="t('home.top')" ranked>
+        <RankedCard v-for="(item, n) in rankedItems" :key="item.id" :item="item" :rank="n + 1" to="/" />
       </Scroller>
     </section>
   </div>

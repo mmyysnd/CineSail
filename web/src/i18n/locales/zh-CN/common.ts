@@ -31,6 +31,7 @@ const messages = {
   'act.fav': '收藏',
   'act.unfav': '取消收藏',
   'act.markSeen': '标记为已看',
+  'act.markUnseen': '标记为未看',
   'act.backHome': '回到首页',
   'act.browse': '去逛逛',
   'act.back': '返回',

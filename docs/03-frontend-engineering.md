@@ -28,11 +28,11 @@ web/
 │  │  ├─ client.ts            fetch 封装：错误归一化、401 处理、取消
 │  │  ├─ types.ts             接口类型（与 05-api.md 一致）
 │  │  └─ *.ts                 按领域分的调用函数：auth / library / items / search / me / playback / console*
-│  ├─ stores/                 Pinia：site（站点信息、可见分类、已接通的入口）、auth（当前用户）、shell（外壳的界面状态）、prefs（播放器偏好，阶段 6 加入）
+│  ├─ stores/                 Pinia：site（站点信息、可见分类、已接通的入口）、auth（当前用户）、shell（外壳的界面状态）、home（首页内容的短时缓存）、prefs（播放器偏好，阶段 6 加入）
 │  ├─ router/                 路由表与守卫
 │  ├─ components/
 │  │  ├─ base/                Icon（图标表在 icons.ts）、Logo、Btn、IconBtn、Popover、MenuItem、Dropdown、Field、TextInput、SelectInput、Switch、Seg、Chip、Tag、Banner、Drawer、Confirm、ToastHost（调用入口 toast.ts）
-│  │  ├─ media/               Poster、WideCard、RankedCard、Scroller、MediaGrid、Art（图片容器 + 缺图兜底）、Skeleton*、EmptyState、ErrorState
+│  │  ├─ media/               Poster、WideCard、RankedCard、Scroller、MediaGrid、Art（图片容器 + 缺图兜底）、HeroCarousel、ItemMeta（信息行与规格标签）、FavButton、EpisodeList、MediaInfo（版本与音轨字幕）、CastStrip、PersonAvatar、Skeleton*、EmptyState、ErrorState
 │  │  ├─ shell/               FrontShell、NavBar、SearchBox、SearchPopover、MobileSheet、LangMenu、ThemeToggle、UserMenu
 │  │  └─ auth/                AuthFrame（海报墙 + 玻璃卡片的页面框架）、AccountForm（登录、注册、修改密码共用的表单）、PasswordField（带强度条的新密码字段）、FolderBrowser（文件夹选择器）
 │  ├─ views/
@@ -40,10 +40,10 @@ web/
 │  │  ├─ auth/                Login、Register、Password、Setup
 │  │  ├─ player/              PlayerView、artplayer 封装、TopBar、EpisodePanel、ErrorLayer、ResumeChip
 │  │  └─ console/             ConsoleShell、Overview、Libraries、Users、Plugins、Settings、ConsoleLogin、各抽屉
-│  ├─ composables/            useAsync、useInfiniteList、usePopover、useModal、useHotkeys、useScrollNav、useOnline、useCapabilities
+│  ├─ composables/            useAsync、useInfiniteList、useItemActions（收藏与已看）、usePopover、useModal、useHotkeys、useScrollNav、useOnline、useCapabilities
 │  ├─ dev/                    开发期工具：组件陈列页、模拟数据、陈列页自己的文案（见第 12 节，不进入正式构建）
 │  ├─ plugins-host/           浏览器端插件加载与接口（见 plugin-spec.md 第 9 节）
-│  └─ utils/                  format（时长、体积、码率、日期）、storage（本地偏好读写）、debounce、高亮
+│  └─ utils/                  format（时长、体积、码率、编码与音轨字幕的写法）、image（图片宽度档位与 srcset）、libraryFilter（分类页筛选条件的读写）、storage（本地偏好读写）、debounce、高亮
 └─ tests/                     单元测试（vitest）与端到端测试（playwright）
 ```
 
@@ -53,9 +53,11 @@ web/
 
 只在一个地方用到的尺寸（宽、高、内边距、间隔）照原型直接写数值，**不为它们另起变量**——变量只留给设计令牌。全局动画名（`rise`、`sk-sweep` 等）定义在 `components.css`，组件里不得再定义同名的 `@keyframes`：后加载的会覆盖全局的那一份。
 
+**样式的先后顺序**：`main.ts` 最先引入三份全局样式（`tokens.css` → `base.css` → `components.css`），然后才引入任何组件。样式按引入顺序进页面，同等优先级的规则后面的盖前面的；组件里的样式要能盖住全局的基础类（例如导航栏里"只在手机上显示"的菜单按钮，在桌面上要盖得住 `.ibtn` 的 `display`）。全局样式排在组件后面时，开发环境和正式构建都会出错：那个按钮在桌面上会变成一个看不见却能用键盘聚焦、还占着 44px 位置的按钮（阶段 4 核对时发现并修正）。**不要把全局样式的引入挪到组件之后**，也不要靠提高选择器优先级去绕过它。
+
 **主题与语言的状态**由 `theme/`、`i18n/` 两个模块自己持有并导出（`theme`、`themeChoice`、`lang`），不经过 Pinia：它们在界面挂载之前就要生效，组件直接引用即可。
 
-构建产物输出到 `internal/webui/dist/`（由 Go 内嵌）。`vite.config.ts` 中开发服务器把 `/api` 与 `/plugins` 代理到后端 `http://localhost:7245`。
+构建产物输出到 `internal/webui/dist/`（由 Go 内嵌）。`vite.config.ts` 中开发服务器把 `/api` 与 `/plugins` 代理到后端 `http://127.0.0.1:7245`，并**保留浏览器看到的主机名**（`changeOrigin: false`）：服务端会核对写操作的来源与主机名是否一致（`05-api.md` 1.1），代理把主机名改成后端的，开发环境里登录、收藏等所有写操作都会被当成跨站请求拒绝（阶段 4 发现并修正）。
 
 ### 代码分割
 
@@ -77,7 +79,7 @@ web/
 |---|---|---|---|
 | `/` | 首页 | 前台 | 可浏览者 |
 | `/lib/:id` | 分类页（查询参数：`genre`、`uhd`、`sort`） | 前台 | 可浏览者，且该分类对其可见 |
-| `/item/:id` | 详情页（电影、剧集、普通视频；季与分集的 id 跳转到所属剧集并定位） | 前台 | 同上 |
+| `/item/:id` | 详情页（电影、剧集、普通视频；季与分集的 id 跳转到所属剧集并定位；剧集可带 `season=N` 与 `#ep-<分集 id>`） | 前台 | 同上 |
 | `/search` | 搜索结果（`q`、`type`、`sort`） | 前台 | 可浏览者 |
 | `/me/favorites`、`/me/history` | 我的 | 前台 | 可浏览者（未登录显示引导） |
 | `/play/:id` | 播放（`id` 为电影、分集或普通视频；可选 `v` 指定版本、`t` 指定起始秒） | 无 | 可浏览者 |
@@ -112,15 +114,21 @@ web/
 
 ### 入口与页面同步出现
 
-外壳里的入口只在对应功能接通后才显示，界面上不留点了没反应的东西：`site` 状态里的 `features`（`search`、`account`、`library`、`personal`）由各阶段在页面完成时打开——搜索框随搜索页（阶段 5），登录按钮与头像菜单随账户（阶段 2，已打开），导航栏与手机菜单里的分类项随分类页（`library`，阶段 4），"我的收藏""观看历史"随"我的"页面（`personal`，阶段 4）。分类项的内容来自 `site.libraries`，没有分类时只显示"首页"。
+外壳里的入口只在对应功能接通后才显示，界面上不留点了没反应的东西：`site` 状态里的 `features`（`search`、`account`、`library`、`personal`）由各阶段在页面完成时打开——搜索框随搜索页（阶段 5），登录按钮与头像菜单随账户（阶段 2，已打开），导航栏与手机菜单里的分类项随分类页（`library`，阶段 4，已打开），"我的收藏""观看历史"随"我的"页面（`personal`，阶段 5）。分类项的内容来自 `site.libraries`，没有分类时只显示"首页"。
+
+页面里的入口同理：播放按钮随播放器（阶段 6）；详情页的演员在 `features.search` 打开后才是链接（见 `02-frontend-design.md` 7.5）；收藏与"已看"按钮只在有登录用户时渲染。
+
+导航里哪个分类标成选中：分类页按地址判断；详情页把条目所属的分类写进 `shell.activeLibrary`（离开时清掉），导航据此标出"电影""剧集"等，与原型一致。
 
 ## 3. 数据获取
 
-- 不引入数据请求库。用一个小的组合函数 `useAsync(fn)` 统一产出 `{ data, loading, error, reload }`，页面据此渲染 加载 / 内容 / 空 / 错误 四态。
-- `useInfiniteList` 负责分页列表：首屏骨架、触底加载、追加骨架、到底标记、出错重试。
-- 路由离开时取消未完成的请求（`AbortController`）。
-- 轻量缓存：`site` 状态保存分类列表与站点信息；首页各行数据在内存中保留 60 秒，返回首页时先显示旧数据再静默刷新，避免每次回首页都闪骨架。
-- 改变服务端状态的操作（收藏、标记已看）采用乐观更新，失败时回滚并提示。
+- 不引入数据请求库。用一个小的组合函数 `useAsync(fn)` 统一产出 `{ data, loading, error, reload }`，页面据此渲染 加载 / 内容 / 空 / 错误 四态。后发的请求总是赢：再次 `reload` 会取消上一次，晚到的旧结果不采用。
+- `useInfiniteList` 负责分页列表：首屏骨架、触底加载、追加骨架、到底标记、出错重试。条件变了调用 `reset()` 从头再来（旧请求随即取消）；第一页失败整块显示错误状态，后面某一页失败只在底部给出重试、已有内容保留；某一页回来是空的就当作到底，避免总数与内容对不上时没完没了地请求；内容来得快（140ms 内）且有旧内容垫着时不换成骨架。
+- 路由离开时取消未完成的请求（`AbortController`）：这两个组合函数在所属组件卸载时自动取消；页面里自己发的请求在 `onBeforeUnmount` 里取消。
+- 轻量缓存：`site` 状态保存分类列表与站点信息；首页内容放在 `home` 状态里，在内存中保留 60 秒，返回首页时先显示旧数据再静默刷新，避免每次回首页都闪骨架。换了账户或可见分类变了，这份缓存立即作废。
+- 改变服务端状态的操作（收藏、标记已看）采用乐观更新，失败时回滚并提示，集中在 `useItemActions`：同一个条目的请求没回来时再点不重复提交；改动同时同步到首页缓存里的同一个条目。
+- 分类页的筛选条件以地址参数为唯一依据（解析与写回在 `utils/libraryFilter.ts`）：换条件用 `router.replace`，不往历史里加记录；没带参数进入时取 `cs_lib_<id>` 里上次的选择并写回地址。认不出的参数值按默认处理，不报错。
+- 详情页的季同样以地址参数 `season` 为依据：只认纯数字（没写时是空字符串，直接转成数字会变成 0，正好撞上特别篇的季号），认不出时显示第一个正片季。取过的季留在内存里，来回切换不重复请求。
 - 后台概览的实时数据通过轮询获取：页面可见时每 3 秒请求一次 `GET /api/console/overview/live`；页面不可见时暂停。扫描进度同理。
 
 ### API 客户端约定
@@ -226,9 +234,9 @@ web/
 
 ## 10. 性能要求
 
-- 图片：所有海报、剧照、背景图通过图片接口按需取对应宽度（`?w=`），并使用 `srcset`；首屏之外的图片 `loading="lazy"`，`decoding="async"`。
+- 图片：所有海报、剧照、背景图通过图片接口按需取对应宽度（`?w=`），并使用 `srcset`；首屏之外的图片 `loading="lazy"`，`decoding="async"`。宽度档位与各个位置的 `sizes` 写法集中在 `utils/image.ts`，与样式里的尺寸一一对应；改了卡片或海报的尺寸要同步改那里。图片容器在图片到达前后尺寸相同（按比例占位），加载完成只是淡入，不引起布局跳动。
 - 大图轮播只预加载当前与下一张背景图。
-- 网格与长列表：使用 `content-visibility: auto` 与分页加载；不引入虚拟滚动库。
+- 网格与长列表：使用 `content-visibility: auto` 与分页加载；不引入虚拟滚动库。分类页网格的每一格按量到的卡片高度预留位置（`contain-intrinsic-block-size`），滚动条长度才准；格子四周留一圈与外边距相抵的内边距，卡片悬停时上浮、放大的部分和投影才不会被裁掉。
 - 搜索输入防抖 150ms，并取消过期请求。
 - 动画只使用 `transform` 与 `opacity`；`backdrop-filter` 只用在浮层上，不用在滚动列表的每个子项上。
 - 首屏脚本体积目标见 `01-architecture.md` 第 9 节；用 `vite build` 的体积报告检查。
@@ -236,7 +244,7 @@ web/
 ## 11. 质量门槛
 
 - `vue-tsc --noEmit`、`eslint`、`prettier --check` 全部通过。
-- 单元测试覆盖：`i18n`、`utils/format`、搜索高亮、路由守卫、`useAsync` / `useInfiniteList`、播放方式标签的文案生成。
+- 单元测试覆盖：`i18n`、`utils/format`、`utils/image`、`utils/libraryFilter`、搜索高亮、路由守卫、`useAsync` / `useInfiniteList`、播放方式标签的文案生成。
 - 端到端测试覆盖关键路径（见 `10-testing.md`）。
 - 构建时检查：`en` 与 `zh-CN` 的键完全一致；源码里不出现未经 `t()` 的中文或英文界面字符串（用 ESLint 规则检查模板中的裸文本）。
 
@@ -244,5 +252,9 @@ web/
 
 全部放在 `src/dev/`，只通过 `import.meta.env.DEV` 条件引用（`main.ts` 里动态加载、路由表里条件注册），正式构建时这个条件恒为假，整个目录不会进入产物。`scripts/build.sh` 之后可以在 `internal/webui/dist/` 里搜索 `dev/gallery`、`cs_mock` 确认。
 
-- `/dev/gallery`：组件陈列页，展示令牌（颜色、字号、圆角）、全部图标、每个基础组件的各种状态（默认、禁用、处理中、出错；悬停与聚焦用鼠标和 Tab 键实际操作来看），用于与原型对照。页面顶部有一组开关：外观（含"跟随系统"）、语言、导航栏压在大图上、显示媒体分类 / 搜索框 / 账户入口、已登录、管理员身份。陈列页自己的文案在 `src/dev/locales/<语言>/gallery.ts`，不进入正式语言包。
-- `?mock=1`：启用本地模拟数据（本次浏览器会话内保持，`?mock=0` 关闭）。打开后站点信息、登录用户、首页各行由 `src/dev/mock.ts` 填充；海报是运行时生成的渐变图，其中特意留了一张没有图的和一张地址打不开的，用来看缺图兜底。模拟数据里的链接指向尚未实现的页面时，会到"找不到页面"。
+- `/dev/gallery`：组件陈列页，展示令牌（颜色、字号、圆角）、全部图标、每个基础组件的各种状态（默认、禁用、处理中、出错；悬停与聚焦用鼠标和 Tab 键实际操作来看），以及图片容器的四种样子（加载中、已加载、没有图、地址打不开）和三种卡片行（宽卡带进度、海报卡、带名次的 Top 10），用于与原型对照。页面顶部有一组开关：外观（含"跟随系统"）、语言、导航栏压在大图上、显示媒体分类 / 搜索框 / 账户入口、已登录、管理员身份。陈列页自己的文案在 `src/dev/locales/<语言>/gallery.ts`，不进入正式语言包。
+- `?mock=1`：启用本地模拟数据（本次浏览器会话内保持，`?mock=0` 关闭），不需要后端和片库就能看到首页、分类页、详情页的各种形态。分两层：
+  - `src/dev/mock.ts` 提供数据并填充站点信息与登录用户：四个分类、一批条目（电影分类有 152 部，分类页会连着加载三次：60 → 120 → 152）。海报是运行时生成的渐变图，其中特意留了没有图的和一张地址打不开的，用来看缺图兜底。
+  - `src/dev/mockApi.ts` 接管 `fetch`：浏览用到的接口（`/api/home`、`/api/libraries/:id` 及其 `items`、`/api/items/:id` 及其 `episodes`、`related`）和收藏、已看三个写入接口由它按 `05-api.md` 的形状回答，类型直接用 `api/types.ts`，所以接口类型一改，这里对不上就过不了类型检查；没有列出的接口照常发给服务端。每个回答故意晚 260ms，好看清加载中的样子；收藏与已看只记在内存里，刷新后复原；没登录时不带个人状态、写入接口回 `401`，与真实接口一致。
+  - 特意留的几种情况：带特别篇的剧（202）、没有分集标题的剧（204）、有 8 季的剧（205，看季选择放不下时怎样改成下拉）、一部电影两个版本（101）、还没读到媒体信息的远端片源（102）与本地文件（103）、没有缩略图的分集、没有简介的视频、演员有头像与没头像的各一些。
+  - 模拟数据里还有真实接口要到后面阶段才给的东西（首页的"继续观看"行）：这是为了提前看卡片的样子，正式页面不依赖它。

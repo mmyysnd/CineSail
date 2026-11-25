@@ -31,6 +31,8 @@ INSERT INTO library_folders(library_id,path) VALUES(10,'/media');
 INSERT INTO items(id,library_id,type,path,title,sort_title,poster,art_version,added_at,updated_at) VALUES(20,10,'movie','/media/Movie (2010)','Movie','movie','/media/Movie (2010)/poster.jpg',5,100,100);
 INSERT INTO media_files(id,item_id,path,size,mtime,fingerprint,version_label,is_default,container,duration_ms,width,height,video_codec,hdr,streams,added_at) VALUES(30,20,'/media/Movie (2010)/Movie.mkv',12345,100,'known-fingerprint','4K HDR',1,'mkv',20000,3840,2160,'hevc','hdr10','[{"index":0,"type":"video","codec":"hevc"}]',100);
 INSERT INTO subtitles(id,media_file_id,path,format,language,title,is_default) VALUES(40,30,'/media/Movie (2010)/Movie.zh.srt','srt','zh-Hans','Chinese',1);
+INSERT INTO genres(id,name) VALUES(50,'Drama');
+INSERT INTO item_genres(item_id,genre_id) VALUES(20,50);
 INSERT INTO user_data(user_id,item_id,position_ms,duration_ms,media_file_id,subtitle_ref,favorite,favorited_at) VALUES(4,20,9000,20000,30,'x:40',1,105);`); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +45,7 @@ INSERT INTO user_data(user_id,item_id,position_ms,duration_ms,media_file_id,subt
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	var version int
-	if err = d.Read.QueryRowContext(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != 2 {
+	if err = d.Read.QueryRowContext(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != 3 {
 		t.Fatalf("version=%d %v", version, err)
 	}
 	var itemID, fileID, subID, userID, position, duration, versionID, artVersion int64
@@ -55,6 +57,12 @@ INSERT INTO user_data(user_id,item_id,position_ms,duration_ms,media_file_id,subt
 	}
 	if itemID != 20 || fileID != 30 || subID != 40 || userID != 4 || position != 9000 || duration != 20000 || versionID != 30 || subtitleRef != "x:40" || !favorite || artVersion != 5 || title != "Movie" || label != "4K HDR" || language != "zh-Hans" || fingerprint != "known-fingerprint" || hdr != "hdr10" {
 		t.Fatalf("migration changed existing records: ids=%d,%d,%d,%d progress=%d/%d version=%d ref=%s favorite=%v art=%d title=%s label=%s language=%s", itemID, fileID, subID, userID, position, duration, versionID, subtitleRef, favorite, artVersion, title, label, language)
+	}
+	// 0003 给类型关联加上先后顺序；已有的关联保留，顺序从 0 起。
+	var genre string
+	var genrePosition int
+	if err = d.Read.QueryRowContext(ctx, "SELECT g.name,ig.position FROM item_genres ig JOIN genres g ON g.id=ig.genre_id WHERE ig.item_id=20").Scan(&genre, &genrePosition); err != nil || genre != "Drama" || genrePosition != 0 {
+		t.Fatalf("genre link=%s position=%d %v", genre, genrePosition, err)
 	}
 	var mtimeNS int64
 	var signature string

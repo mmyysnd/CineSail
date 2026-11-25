@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import type { Bootstrap, HomeRow, LibraryRef } from '@/api/types'
+import type { Bootstrap, LibraryRef } from '@/api/types'
 import { request } from '@/api/client'
 import { applySiteLanguage } from '@/i18n'
 import { applySiteTheme } from '@/theme'
@@ -14,9 +14,7 @@ export const useSiteStore = defineStore('site', () => {
    * 哪些入口已经可用。外壳据此决定显示什么：对应的页面还没有接通时，入口不出现，
    * 界面上不留点了没反应的东西。
    */
-  const features = reactive({ search: false, account: true, library: false, personal: false })
-  /** 首页的各行内容；空数组表示片库里还没有可展示的内容。 */
-  const homeRows = ref<HomeRow[]>([])
+  const features = reactive({ search: false, account: true, library: true, personal: false })
   const ready = ref(false)
   const loading = ref(false)
   const error = ref<unknown>(null)
@@ -65,7 +63,6 @@ export const useSiteStore = defineStore('site', () => {
   return {
     libraries,
     features,
-    homeRows,
     ready,
     loading,
     error,
