@@ -79,6 +79,7 @@ func (s *Server) Router() *httpx.Router {
 	s.registerLibraries(router)
 	s.registerBrowse(router)
 	s.registerImages(router)
+	s.registerWall(router)
 	router.Handle("/api/", httpx.Public, notFound)
 	return router
 }

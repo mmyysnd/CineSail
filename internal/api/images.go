@@ -42,7 +42,7 @@ func (s *Server) itemImage(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorResponse(w, err)
 		return
 	}
-	s.serveImage(w, r, source, version)
+	s.serveImage(w, r, source, version, s.Settings.GetBool("access.guest"))
 }
 func (s *Server) personImage(w http.ResponseWriter, r *http.Request) {
 	id, ok := imageID(w, r)
@@ -59,14 +59,16 @@ func (s *Server) personImage(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorResponse(w, err)
 		return
 	}
-	s.serveImage(w, r, source, 0)
+	s.serveImage(w, r, source, 0, s.Settings.GetBool("access.guest"))
 }
-func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, source string, version int64) {
+
+// serveImage 输出一张服务端已知的图片。public 表示不登录也读得到它，可以被共享缓存保存。
+func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, source string, version int64, public bool) {
 	if source == "" {
 		notFound(w, r)
 		return
 	}
-	err := s.Images.Serve(r.Context(), w, r, source, version, s.Settings.GetBool("access.guest"))
+	err := s.Images.Serve(r.Context(), w, r, source, version, public)
 	if err == nil {
 		return
 	}

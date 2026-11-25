@@ -15,6 +15,7 @@ import type {
   Season,
   UserState,
   Version,
+  Wall,
 } from '@/api/types'
 import { lang, type LangId } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -463,6 +464,17 @@ type Handler = (id: number, url: URL, init: RequestInit) => Response
 
 const routes: [method: string, pattern: RegExp, run: Handler][] = [
   ['GET', /^\/api\/home$/, () => json(home())],
+  // 登录页海报墙：与真实接口一样只给图片地址，取最近加入、带海报的电影与剧集，最多 24 张。
+  [
+    'GET',
+    /^\/api\/wall$/,
+    () => {
+      const posters = mockCatalog(lang.value).flatMap((item) =>
+        item.type !== 'video' && item.art.poster?.startsWith('data:') ? [item.art.poster] : [],
+      )
+      return json({ posters: posters.slice(0, 24) } satisfies Wall)
+    },
+  ],
   [
     'GET',
     /^\/api\/libraries\/(\d+)$/,
