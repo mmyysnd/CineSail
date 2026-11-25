@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
 import { fetchLibrary, fetchLibraryItems, type LibraryFilter } from '@/api/library'
@@ -10,6 +10,7 @@ import Dropdown from '@/components/base/Dropdown.vue'
 import EmptyState from '@/components/media/EmptyState.vue'
 import ErrorState from '@/components/media/ErrorState.vue'
 import MediaGrid from '@/components/media/MediaGrid.vue'
+import { useAutoMore } from '@/composables/useAutoMore'
 import { useInfiniteList } from '@/composables/useInfiniteList'
 import { useOnline } from '@/composables/useOnline'
 import { t } from '@/i18n'
@@ -153,32 +154,8 @@ const countText = computed(() => {
 })
 
 // ── 滚动到底部自动取下一页
-const NEAR_PX = 800
 const sentinel = ref<HTMLElement | null>(null)
-let watcher: IntersectionObserver | undefined
-
-function nearEnd(): boolean {
-  const el = sentinel.value
-  return el !== null && el.getBoundingClientRect().top < window.innerHeight + NEAR_PX
-}
-
-async function pull() {
-  if (list.loading.value || loadingMore.value || list.done.value || error.value || moreError.value) return
-  await list.more()
-  await nextTick()
-  // 一页没有铺满屏幕时接着取，直到铺满或者到底。
-  if (nearEnd()) void pull()
-}
-
-watch(round, async () => {
-  await nextTick()
-  if (nearEnd()) void pull()
-})
-
-async function retryMore() {
-  moreError.value = null
-  await pull()
-}
+const { retryMore } = useAutoMore(list, sentinel)
 
 function retry() {
   if (!info.value) void loadInfo()
@@ -201,24 +178,12 @@ onMounted(() => {
   if (restored && !isDefaultFilter(filter.value)) void router.replace({ query: filterQuery(filter.value) })
   void loadInfo()
   void list.reset()
-  if (typeof IntersectionObserver === 'function' && sentinel.value) {
-    watcher = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void pull()
-      },
-      { rootMargin: `${NEAR_PX}px 0px` },
-    )
-    watcher.observe(sentinel.value)
-  }
   // 手机上的分类切换条：分类多时把当前这个滚到看得见的位置。
   const row = switcher.value
   const on = row?.querySelector<HTMLElement>('.on')
   if (row && on) row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2
 })
-onBeforeUnmount(() => {
-  watcher?.disconnect()
-  infoRequest?.abort()
-})
+onBeforeUnmount(() => infoRequest?.abort())
 
 function pickSort(sort: LibrarySort) {
   apply({ sort })
@@ -309,34 +274,10 @@ function pickSort(sort: LibrarySort) {
   overflow-x: auto;
   scrollbar-width: none;
 }
-/* 吸顶的筛选条 */
-.fbar {
-  position: sticky;
-  top: var(--nav-h);
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px var(--gutter);
-  margin: 0 calc(-1 * var(--gutter)) 22px;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-}
-.chips {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  flex: 1;
-  min-width: 0;
-}
-.chips::-webkit-scrollbar,
 .lib-switch::-webkit-scrollbar {
   display: none;
 }
-/* 这两排会裁掉溢出的内容，聚焦环画在里面才看得全。 */
-.chips .chip:focus-visible,
+/* 这一排会裁掉溢出的内容，聚焦环画在里面才看得全。 */
 .lib-switch .chip:focus-visible {
   outline-offset: -2px;
 }
@@ -346,28 +287,10 @@ function pickSort(sort: LibrarySort) {
   height: 36px;
   border-radius: var(--r-pill);
 }
-.fb-right {
-  display: flex;
-  gap: 8px;
-  flex: none;
-}
-/* 后面的某一页没取到：已有内容保留，底部给一个重试。 */
-.more-fail {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  margin-top: 34px;
-  font-size: var(--fs-13);
-  color: var(--text-3);
-}
 @media (max-width: 820px) {
   .lib-switch {
     display: flex;
     width: 100%;
-  }
-  .fbar {
-    gap: 8px;
   }
 }
 @media (max-width: 420px) {

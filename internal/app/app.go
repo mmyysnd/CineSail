@@ -35,10 +35,26 @@ const shutdownTimeout = 10 * time.Second
 
 // Handler 返回完整的 HTTP 处理器：/api/* 走接口，其余路径交给前端页面。
 func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Handler {
-	return handler(database, store, cfg, nil)
+	return handler(database, store, cfg, newCatalog(database, cfg), nil)
 }
 
-func handler(database *db.DB, store *settings.Store, cfg config.Config, engine *scanner.Engine) http.Handler {
+// catalog 是片库服务与它用到的图片缓存。它先于扫描器创建：扫描器写入条目后要通知它刷新搜索索引。
+type catalog struct {
+	libraries *library.Service
+	images    *images.Service
+}
+
+func newCatalog(database *db.DB, cfg config.Config) catalog {
+	imageService := images.New(filepath.Join(cfg.CacheDir, "images"))
+	return catalog{images: imageService, libraries: &library.Service{Database: database, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}, CacheDir: cfg.CacheDir, InvalidateImage: imageService.Invalidate}}
+}
+
+// scanOptions 是扫描器的配置：分类的内容一有变化就通知片库服务，搜索随之更新。
+func scanOptions(cfg config.Config, c catalog) scanner.Options {
+	return scanner.Options{FFmpeg: cfg.FFmpeg, ProtectedDirs: []string{cfg.CacheDir}, Changed: c.libraries.RefreshSearch}
+}
+
+func handler(database *db.DB, store *settings.Store, cfg config.Config, c catalog, engine *scanner.Engine) http.Handler {
 	accounts := auth.New(database, store)
 	log := activity.New(database)
 	accounts.Activity = func(ctx context.Context, key string, params map[string]any) {
@@ -51,8 +67,7 @@ func handler(database *db.DB, store *settings.Store, cfg config.Config, engine *
 		}
 	}
 	initialization := &setup.Service{Database: database, Settings: store, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}}
-	imageService := images.New(filepath.Join(cfg.CacheDir, "images"))
-	libraries := &library.Service{Database: database, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}, CacheDir: cfg.CacheDir, InvalidateImage: imageService.Invalidate}
+	libraries, imageService := c.libraries, c.images
 	if engine != nil {
 		libraries.Scanner = engine
 		initialization.AfterComplete = func(ctx context.Context) {
@@ -112,13 +127,20 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
-	engine := scanner.NewEngine(database, store, scanner.Options{FFmpeg: cfg.FFmpeg, ProtectedDirs: []string{cfg.CacheDir}})
+	shelf := newCatalog(database, cfg)
+	engine := scanner.NewEngine(database, store, scanOptions(cfg, shelf))
 	if err = engine.Start(ctx); err != nil {
 		_ = ln.Close()
 		return err
 	}
 	defer engine.Close()
-	return serve(ctx, ln, handler(database, store, cfg, engine))
+	// 搜索索引在后台读进内存；读不成也不要紧，第一次搜索时会再读。
+	go func() {
+		if err := shelf.libraries.WarmSearch(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("build search index", "err", err)
+		}
+	}()
+	return serve(ctx, ln, handler(database, store, cfg, shelf, engine))
 }
 
 func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {

@@ -41,7 +41,7 @@
 
 ### 依赖清单（新增依赖必须登记在此）
 
-后端：`modernc.org/sqlite`、`github.com/dop251/goja`、`github.com/fsnotify/fsnotify`、`golang.org/x/crypto`、`golang.org/x/sys`（操作系统文件锁与内存检测）、`golang.org/x/term`（隐藏命令行密码输入）、`github.com/andybalholm/brotli`（文本 br 压缩）、`golang.org/x/image`、`golang.org/x/text`（语言标签与 Unicode 归一化）。
+后端：`modernc.org/sqlite`、`github.com/dop251/goja`、`github.com/fsnotify/fsnotify`、`golang.org/x/crypto`、`golang.org/x/sys`（操作系统文件锁与内存检测）、`golang.org/x/term`（隐藏命令行密码输入）、`github.com/andybalholm/brotli`（文本 br 压缩）、`golang.org/x/image`、`golang.org/x/text`（语言标签与 Unicode 归一化；阶段 5 的搜索用它做兼容分解，标准库没有 Unicode 归一化）。
 
 前端运行时：`vue`、`vue-router`、`pinia`、`artplayer`、`hls.js`。
 前端开发时：`vite`、`@vitejs/plugin-vue`、`typescript`、`vue-tsc`、`vitest`、`@playwright/test`、`eslint` 及其 Vue / TypeScript 插件、`prettier`。
@@ -60,6 +60,7 @@
 | 后端（阶段 2） | `golang.org/x/term` | v0.48.0 |
 | 后端（阶段 2） | `github.com/andybalholm/brotli` | v1.3.0 |
 | 后端（阶段 3） | `github.com/fsnotify/fsnotify` | v1.10.1 |
+| 后端（阶段 5） | `golang.org/x/text` | v0.44.0 |
 | 后端开发时 | `honnef.co/go/tools/cmd/staticcheck`（用 `go run …@版本` 调用，不写进 `go.mod`） | v0.8.2 |
 | 前端运行时 | `vue` | 3.5.46 |
 | 前端运行时 | `vue-router` | 5.5.1 |
@@ -149,10 +150,11 @@ scanner → media, library, plugin
 "谁能看到哪些分类里的内容"只在一个地方决定：`internal/library` 的 `Viewer`。
 
 - 每个请求在 `api` 层用 `Server.viewer(r)` 取一次访问者：登录用户用自己的播放设置，未登录用访客设置；管理员看得到全部分类。
-- `Viewer` 带着可见分类的列表，并生成唯一的一段查询条件（文件仍在，且所属分类可见）。**所有返回条目的查询**——首页、分类列表、详情、分集、相关推荐、图片、人物头像、收藏与已看的写入，以及之后的搜索、个人页、播放——都必须接收 `Viewer` 并使用这段条件，不得自己另写可见性判断，也不得绕过它直接按 id 取条目。
+- `Viewer` 带着可见分类的列表，并生成唯一的一段查询条件（文件仍在，且所属分类可见）。**所有返回条目的查询**——首页、分类列表、详情、分集、相关推荐、图片、人物头像、收藏与已看的写入、搜索（预览、结果页、"大家在搜"、点击上报）、收藏列表与观看历史，以及之后的播放——都必须接收 `Viewer` 并使用这段条件，不得自己另写可见性判断，也不得绕过它直接按 id 取条目。
 - 不可见与不存在不作区分：一律 `404 not_found`，不泄露"这个条目存在但你看不到"。
 - `Viewer` 的零值不含任何可见分类，查询一律查不到内容：忘记初始化只会少给，不会多给。
 - 装配卡片的公共出口（`cards`）对传入的 id 再过一遍这段条件，上游查询即使有疏漏也不会把不可见的条目带出去。
+- 搜索索引（`internal/search`）在内存里按媒体分类分片，自己不认识访问者：每次搜索只把 `Viewer` 里可见的分类交给它，命中的条目再经 `cards` 装配。演员的作品数也只算访问者看得到的条目，一部都看不到的演员不返回。规则见 `05-api.md` 第 6 节。
 - 不登录也能读到的内容（目前只有登录页海报墙）用"所有人"这个访问者：`PublicViewer` 只包含访客设置和每一个普通账户都看得到的分类，查询照样使用上面那段条件。
 
 新增任何返回条目或其图片的接口时，照此接入，并在 `internal/api/browse_test.go` 的隔离测试里补上这条路径（海报墙的边界在 `internal/api/wall_test.go`）。
@@ -265,7 +267,7 @@ cinesail plugin validate <包>   校验插件包
 | 空闲 CPU | ≈ 0%（无轮询式忙等） |
 | 冷启动到可访问 | ≤ 2 秒 |
 | 首页接口响应（1 万条目） | ≤ 100 ms |
-| 搜索下拉响应 | ≤ 50 ms |
+| 搜索下拉响应 | ≤ 50 ms（1 万条目的片库有自动测试守着，见 `10-testing.md`） |
 | 直接播放起播（本地文件，局域网） | ≤ 1 秒 |
 | 转封装起播 | ≤ 3 秒 |
 | 视频转码起播（软件编码 1080p，参考机器） | ≤ 6 秒 |

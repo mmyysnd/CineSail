@@ -1025,6 +1025,104 @@ a.card.ranked:focus-visible .rank {
   margin: 0;
 }
 
+/* ───────── 吸顶的筛选条：分类页与搜索结果页共用 ───────── */
+.fbar {
+  position: sticky;
+  top: var(--nav-h);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px var(--gutter);
+  margin: 0 calc(-1 * var(--gutter)) 22px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+.chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+  min-width: 0;
+}
+.chips::-webkit-scrollbar {
+  display: none;
+}
+/* 这一排会裁掉溢出的内容，聚焦环画在里面才看得全。 */
+.chips .chip:focus-visible {
+  outline-offset: -2px;
+}
+.fb-right {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+/* 后面的某一页没取到：已有内容保留，底部给一个重试。 */
+.more-fail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 34px;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+@media (max-width: 820px) {
+  .fbar {
+    gap: 8px;
+  }
+}
+
+/* ───────── 一排人物：详情页的演职员与搜索结果里的演员共用 ───────── */
+.cast {
+  display: flex;
+  gap: clamp(16px, 2vw, 30px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px var(--gutter);
+  margin: -4px calc(-1 * var(--gutter));
+}
+.cast::-webkit-scrollbar {
+  display: none;
+}
+/* 这一排会裁掉溢出的内容，聚焦环画在里面才看得全。 */
+.cast:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--r-s);
+}
+.person {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 3px;
+  text-align: center;
+  width: 108px;
+  flex: none;
+}
+.person .pa {
+  margin-bottom: 9px;
+  transition: transform var(--t-mid) var(--ease-out);
+}
+a.person:hover .pa {
+  transform: scale(1.06);
+}
+.person b {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.person span {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+/* 搜索命中的文字：只换成强调色，不加底色。 */
+mark {
+  background: none;
+  color: var(--accent);
+}
+
 /* ───────── 遮罩与弹出层 ───────── */
 .scrim {
   position: fixed;

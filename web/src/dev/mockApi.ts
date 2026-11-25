@@ -1,6 +1,6 @@
 // 模拟接口：只在开发时存在，不进入正式构建。
 // ?mock=1 打开后，浏览用到的接口由这里按真实接口的形状（docs/05-api.md）作答，
-// 首页、分类页、详情页不需要后端和片库也能看到各种形态。没有在这里列出的接口照常发给服务端。
+// 首页、分类页、详情页、搜索和"我的"不需要后端和片库也能看到各种形态。没有在这里列出的接口照常发给服务端。
 import type {
   Episode,
   HeroItem,
@@ -12,7 +12,12 @@ import type {
   LibrarySort,
   Page,
   Person,
+  SearchCounts,
+  SearchItem,
+  SearchPerson,
+  SearchResult,
   Season,
+  Suggest,
   UserState,
   Version,
   Wall,
@@ -435,6 +440,175 @@ function related(item: ItemCard): ItemCard[] {
     .map(personal)
 }
 
+// ── 搜索：与真实接口同样的评分（前缀 100、包含 80、按顺序出现 40；演员命中减半），不做容错
+function foldText(text: string): string[] {
+  const plain = text.normalize('NFKD').toLowerCase()
+  return Array.from(plain).filter((char) => !/[\p{M}\p{Z}\p{P}\p{S}\p{C}]/u.test(char))
+}
+
+function scoreOf(text: string, query: string[]): number {
+  const folded = foldText(text)
+  const joined = folded.join('')
+  const q = query.join('')
+  if (!q || !joined) return 0
+  if (joined.startsWith(q)) return 100
+  if (joined.includes(q)) return 80
+  let matched = 0
+  for (const char of folded) if (char === query[matched]) matched++
+  return matched >= query.length ? 40 : 0
+}
+
+function searchAll(text: string): { items: SearchItem[]; people: SearchPerson[] } {
+  const query = foldText(text)
+  if (!query.length) return { items: [], people: [] }
+  const hits: { item: ItemCard; score: number; via?: string }[] = []
+  const found = new Map<number, { person: SearchPerson; score: number }>()
+  for (const item of catalog()) {
+    const title = scoreOf(item.title, query)
+    let best = 0
+    let via: string | undefined
+    for (const person of castOf(item)) {
+      const score = scoreOf(person.name, query)
+      if (!score) continue
+      const seen = found.get(person.id)
+      if (seen) seen.person.count++
+      else {
+        found.set(person.id, {
+          person: { id: person.id, name: person.name, count: 1, image: person.image },
+          score,
+        })
+      }
+      if (score > best) {
+        best = score
+        via = person.name
+      }
+    }
+    const score = Math.max(title, best / 2)
+    if (score > 0) hits.push({ item, score, via: best / 2 > title ? via : undefined })
+  }
+  const byName = (a: string, b: string) => a.localeCompare(b, lang.value)
+  hits.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (b.item.rating ?? 0) - (a.item.rating ?? 0) ||
+      (b.item.year ?? 0) - (a.item.year ?? 0) ||
+      byName(a.item.title, b.item.title),
+  )
+  const people = [...found.values()]
+    .sort(
+      (a, b) => b.score - a.score || b.person.count - a.person.count || byName(a.person.name, b.person.name),
+    )
+    .map((entry) => entry.person)
+  return {
+    items: hits.map((hit) => ({ ...personal(hit.item), ...(hit.via ? { via: { person: hit.via } } : {}) })),
+    people,
+  }
+}
+
+function suggest(text: string): Suggest {
+  const all = searchAll(text)
+  return { items: all.items.slice(0, 5), people: all.people.slice(0, 3), total: all.items.length }
+}
+
+function searchPage(query: URLSearchParams): SearchResult {
+  const all = searchAll(query.get('q') ?? '')
+  const type = query.get('type') ?? 'all'
+  const sort = query.get('sort') ?? 'relevance'
+  const offset = Math.max(0, Number(query.get('offset')) || 0)
+  const limit = Math.min(100, Math.max(1, Number(query.get('limit')) || 60))
+  const count = (kind: string) => all.items.filter((item) => item.type === kind).length
+  const counts: SearchCounts = {
+    all: all.items.length,
+    movie: count('movie'),
+    series: count('series'),
+    video: count('video'),
+    person: all.people.length,
+  }
+  if (type === 'person') {
+    return { counts, people: all.people.slice(offset, offset + limit), items: [], total: all.people.length }
+  }
+  const list = type === 'all' ? all.items : all.items.filter((item) => item.type === type)
+  // 换一种排序时，相同的仍按相关程度（排序是稳定的）。
+  if (sort === 'year') list.sort((a, b) => (b.year ?? 0) - (a.year ?? 0))
+  else if (sort === 'rating') list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
+  else if (sort === 'name') list.sort((a, b) => a.title.localeCompare(b.title, lang.value))
+  return {
+    counts,
+    people: type === 'all' && offset === 0 ? all.people.slice(0, 20) : [],
+    items: list.slice(offset, offset + limit),
+    total: list.length,
+  }
+}
+
+/** "大家在搜"：被点得多的在前，不够 8 个时用最近加入的电影与剧集补足。 */
+const hitCounts = new Map<number, number>()
+function trendingTitles(): string[] {
+  const all = catalog()
+  const hot = [...hitCounts]
+    .sort((a, b) => b[1] - a[1])
+    .flatMap(([id]) => all.find((item) => item.id === id)?.title ?? [])
+  const recent = all.filter((item) => item.type !== 'video').map((item) => item.title)
+  return [...new Set([...hot, ...recent])].slice(0, 8)
+}
+
+// ── "我的"：收藏与观看历史
+/** 收藏的先后：数字越大越晚收藏。 */
+const favoritedAt = new Map<number, number>()
+let favoriteClock = 0
+
+function setFavorite(id: number, favorite: boolean): void {
+  stateOf(id).favorite = favorite
+  if (favorite) favoritedAt.set(id, ++favoriteClock)
+  else favoritedAt.delete(id)
+}
+
+/** 由编号取一张卡片：电影、剧集、普通视频，或某一集。 */
+function cardOf(id: number): ItemCard | undefined {
+  const item = find(id)
+  if (item) return item
+  const found = locateEpisode(id)
+  if (!found) return undefined
+  const { series, episode } = found
+  return {
+    ...series,
+    id,
+    type: 'episode',
+    title: episode.title,
+    runtimeMs: episode.runtimeMs,
+    art: episode.art,
+    series: {
+      id: series.id,
+      title: series.title,
+      season: episode.season,
+      episode: episode.episode,
+      episodeTitle: episode.title || undefined,
+    },
+  }
+}
+
+function personalPage(ids: number[], query: URLSearchParams): Page<ItemCard> {
+  const offset = Math.max(0, Number(query.get('offset')) || 0)
+  const limit = Math.min(100, Math.max(1, Number(query.get('limit')) || 60))
+  const cards = ids.flatMap((id) => cardOf(id) ?? [])
+  return { items: cards.slice(offset, offset + limit).map(personal), total: cards.length }
+}
+
+function favoriteIds(): number[] {
+  return [...favoritedAt].sort((a, b) => b[1] - a[1]).map(([id]) => id)
+}
+
+function historyIds(): number[] {
+  return [...states]
+    .filter(([, state]) => state.lastPlayedAt)
+    .sort((a, b) => (b[1].lastPlayedAt ?? 0) - (a[1].lastPlayedAt ?? 0))
+    .map(([id]) => id)
+}
+
+function forgetPlayback(state: UserState): void {
+  state.positionMs = 0
+  delete state.lastPlayedAt
+}
+
 // ── 把请求接过来
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
@@ -462,7 +636,8 @@ function setPlayed(item: ItemCard, played: boolean): void {
 
 type Handler = (id: number, url: URL, init: RequestInit) => Response
 
-const routes: [method: string, pattern: RegExp, run: Handler][] = [
+/** access：guest 不登录也能用，user 必须登录；不写时读取随意、其余操作要登录。 */
+const routes: [method: string, pattern: RegExp, run: Handler, access?: 'guest' | 'user'][] = [
   ['GET', /^\/api\/home$/, () => json(home())],
   // 登录页海报墙：与真实接口一样只给图片地址，取最近加入、带海报的电影与剧集，最多 24 张。
   [
@@ -525,7 +700,45 @@ const routes: [method: string, pattern: RegExp, run: Handler][] = [
     /^\/api\/me\/favorites\/(\d+)$/,
     (id) => {
       if (!known(id)) return notFound()
-      stateOf(id).favorite = true
+      setFavorite(id, true)
+      return done()
+    },
+  ],
+  ['GET', /^\/api\/search\/suggest$/, (_id, url) => json(suggest(url.searchParams.get('q') ?? ''))],
+  ['GET', /^\/api\/search$/, (_id, url) => json(searchPage(url.searchParams))],
+  ['GET', /^\/api\/search\/trending$/, () => json({ items: trendingTitles() })],
+  [
+    'POST',
+    /^\/api\/search\/hit$/,
+    (_id, _url, init) => {
+      const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { itemId?: unknown }
+      if (typeof body.itemId !== 'number' || !find(body.itemId)) return notFound()
+      hitCounts.set(body.itemId, (hitCounts.get(body.itemId) ?? 0) + 1)
+      return done()
+    },
+    'guest',
+  ],
+  [
+    'GET',
+    /^\/api\/me\/favorites$/,
+    (_id, url) => json(personalPage(favoriteIds(), url.searchParams)),
+    'user',
+  ],
+  ['GET', /^\/api\/me\/history$/, (_id, url) => json(personalPage(historyIds(), url.searchParams)), 'user'],
+  [
+    'DELETE',
+    /^\/api\/me\/history\/(\d+)$/,
+    (id) => {
+      if (!known(id)) return notFound()
+      forgetPlayback(stateOf(id))
+      return done()
+    },
+  ],
+  [
+    'DELETE',
+    /^\/api\/me\/history$/,
+    () => {
+      for (const state of states.values()) forgetPlayback(state)
       return done()
     },
   ],
@@ -534,7 +747,7 @@ const routes: [method: string, pattern: RegExp, run: Handler][] = [
     /^\/api\/me\/favorites\/(\d+)$/,
     (id) => {
       if (!known(id)) return notFound()
-      stateOf(id).favorite = false
+      setFavorite(id, false)
       return done()
     },
   ],
@@ -566,13 +779,26 @@ function wait(ms: number, signal?: AbortSignal | null): Promise<void> {
 
 /** 接管 fetch：认得的接口由模拟数据回答，其余照常发出去。 */
 export function installMockApi(): void {
-  // 起始状态：首页"继续观看"里的那几个正在看，另有两个收藏；第二季的前四集看完了。
+  // 起始状态：首页"继续观看"里的那几个正在看，另有几个收藏；第二季的前四集看完了。
+  // 观看时间错开在今天、昨天、几天前和更早，"观看历史"里能看到按天分组的各种标题。
+  const now = Math.floor(Date.now() / 1000)
+  const DAY = 86_400
+  const watchedAgo = [600, 2 * 3600, DAY + 3600, 3 * DAY, 12 * DAY, 400 * DAY]
+  let nth = 0
   for (const row of mockRows(lang.value)) {
     if (row.kind !== 'resume') continue
-    for (const item of row.items) if (item.user) states.set(item.id, { ...item.user })
+    for (const item of row.items) {
+      if (item.user) states.set(item.id, { ...item.user, lastPlayedAt: now - at(watchedAgo, nth++) })
+    }
   }
-  for (const id of [105, 201]) stateOf(id).favorite = true
-  for (let n = 1; n <= 4; n++) stateOf(mockEpisodeId(201, 2, n)).played = true
+  for (const id of [105, 201, 302, 402, 104]) setFavorite(id, true)
+  for (let n = 1; n <= 4; n++) {
+    Object.assign(stateOf(mockEpisodeId(201, 2, n)), {
+      played: true,
+      durationMs: 46 * 60_000,
+      lastPlayedAt: now - (3 * DAY + (5 - n) * 3600),
+    })
+  }
 
   const send = window.fetch.bind(window)
   window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -580,12 +806,13 @@ export function installMockApi(): void {
     const url = new URL(address, location.origin)
     const method = (init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
     if (url.origin === location.origin) {
-      for (const [verb, pattern, run] of routes) {
+      for (const [verb, pattern, run, access] of routes) {
         const match = verb === method ? pattern.exec(url.pathname) : null
         if (!match) continue
         await wait(DELAY_MS, init.signal)
         // 个人操作需要登录，与真实接口一致。
-        if (verb !== 'GET' && !signedIn()) return failure(401, 'unauthorized')
+        const personalOnly = access === 'user' || (access !== 'guest' && verb !== 'GET')
+        if (personalOnly && !signedIn()) return failure(401, 'unauthorized')
         return run(Number(match[1]), url, init)
       }
     }

@@ -138,11 +138,13 @@ type itemList struct {
 
 // 用户只被允许部分分类时，其余分类的条目在所有接口里都表现为不存在。
 func TestBrowseHidesInvisibleLibrariesEverywhere(t *testing.T) {
-	_, h, admin, reader := browseFixture(t)
+	s, h, admin, reader := browseFixture(t)
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/api/libraries/3", ""}, {"GET", "/api/libraries/3/items", ""},
 		{"GET", "/api/items/301", ""}, {"GET", "/api/items/301/related", ""}, {"GET", "/api/items/301/episodes", ""},
 		{"PUT", "/api/me/favorites/301", ""}, {"DELETE", "/api/me/favorites/301", ""}, {"PUT", "/api/me/played/301", `{"played":true}`},
+		{"POST", "/api/search/hit", `{"itemId":301}`}, {"DELETE", "/api/me/history/301", ""},
+		{"POST", "/api/search/hit", `{"itemId":108}`}, {"POST", "/api/search/hit", `{"itemId":999999}`}, {"POST", "/api/search/hit", `{"itemId":0}`},
 		// 文件已经不在的条目、不存在的 id、写法不对的 id 同样是 404。
 		{"GET", "/api/items/108", ""}, {"GET", "/api/items/999999", ""}, {"GET", "/api/items/abc", ""}, {"GET", "/api/libraries/0", ""},
 		{"PUT", "/api/me/favorites/108", ""},
@@ -152,9 +154,21 @@ func TestBrowseHidesInvisibleLibrariesEverywhere(t *testing.T) {
 			t.Errorf("reader %s %s = %d %s, want 404 not_found", tc.method, tc.path, rec.Code, rec.Body.String())
 		}
 	}
+	// 普通用户在不可见分类的条目上留有收藏、观看记录和搜索点击时（比如分类后来被收回），这些接口同样不能把它带出来。
+	if _, err := s.Database.Write.ExecContext(context.Background(), `INSERT INTO user_data(user_id,item_id,favorite,favorited_at,position_ms,duration_ms,last_played_at)
+		SELECT id,301,1,99,1000,2000,99 FROM users WHERE username='reader'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Database.Write.ExecContext(context.Background(), "INSERT INTO search_hits(item_id,hits,last_hit_at) VALUES(301,99,?),(108,99,?)", time.Now().Unix(), time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
 	// 普通用户能看到的每一个接口：没有不可见分类的内容，也没有任何文件路径。
 	for _, path := range []string{"/api/home", "/api/libraries/1", "/api/libraries/1/items?limit=200", "/api/libraries/2/items", "/api/libraries/4/items",
-		"/api/items/101", "/api/items/101/related", "/api/items/201", "/api/items/201/episodes?season=1", "/api/items/204", "/api/items/401", "/api/bootstrap"} {
+		"/api/items/101", "/api/items/101/related", "/api/items/201", "/api/items/201/episodes?season=1", "/api/items/204", "/api/items/401", "/api/bootstrap",
+		// 搜索：片名、演员名、错别字、能命中多个条目的单个字母，各种类别与排序。
+		"/api/search/suggest?q=secret", "/api/search/suggest?q=sec", "/api/search/suggest?q=sceret", "/api/search/suggest?q=gone", "/api/search/suggest?q=lead", "/api/search/suggest?q=e",
+		"/api/search?q=secret", "/api/search?q=e", "/api/search?q=e&type=movie&sort=rating", "/api/search?q=e&sort=year", "/api/search?q=e&sort=name", "/api/search?q=lead&type=person", "/api/search?q=actor",
+		"/api/search/trending", "/api/me/favorites", "/api/me/history"} {
 		rec := request(h, "GET", path, "", reader)
 		body := rec.Body.String()
 		if rec.Code != 200 {
@@ -532,6 +546,24 @@ func TestBrowseStaysFastWithTenThousandItems(t *testing.T) {
 	}
 	s, h := fixture(t)
 	admin := setupAccount(t, h)
+	seedTenThousand(t, s)
+	timed(t, h, admin, 100*time.Millisecond,
+		"/api/home",
+		"/api/libraries/1",
+		"/api/libraries/1/items",
+		"/api/libraries/1/items?sort=rating&offset=3000",
+		"/api/libraries/1/items?sort=year&genre=%E5%89%A7%E6%83%85&uhd=1",
+		"/api/libraries/1/items?sort=name&offset=5940",
+		"/api/libraries/2/items?sort=rating",
+		"/api/items/3000",
+		"/api/items/3000/related",
+	)
+}
+
+// seedTenThousand 在临时数据库里直接写入一万一千个条目：6000 部电影、200 部剧集共 4000 集、400 个普通视频，
+// 带类型、简介、媒体文件记录，以及 3000 位演员（每部电影 3 位、每部剧集 2 位）。
+func seedTenThousand(t *testing.T, s *Server) {
+	t.Helper()
 	ctx := context.Background()
 	tx, err := s.Database.Write.BeginTx(ctx, nil)
 	if err != nil {
@@ -548,6 +580,15 @@ func TestBrowseStaysFastWithTenThousandItems(t *testing.T) {
 	for i, name := range genres {
 		exec("INSERT INTO genres(id,name) VALUES(?,?)", i+1, name)
 	}
+	const people = 3000
+	for i := 1; i <= people; i++ {
+		exec("INSERT INTO people(id,name) VALUES(?,?)", i, fmt.Sprintf("演员 %04d 号", i))
+	}
+	cast := func(item int64, seed, count int) {
+		for k := 0; k < count; k++ {
+			exec("INSERT OR IGNORE INTO credits(item_id,person_id,kind,position) VALUES(?,?,'actor',?)", item, (seed*7+k*131)%people+1, k)
+		}
+	}
 	overview := strings.Repeat("一段足够长的剧情简介，用来让每一行的体积接近真实片库。", 6)
 	next := int64(1)
 	file := func(item int64, width, height int) {
@@ -560,6 +601,7 @@ func TestBrowseStaysFastWithTenThousandItems(t *testing.T) {
 		exec(`INSERT INTO items(id,library_id,type,path,title,sort_title,year,rating,overview,runtime_ms,poster,backdrop,art_version,is_uhd,added_at,updated_at) VALUES(?,1,'movie',?,?,?,?,?,?,6000000,?,?,1,?,?,0)`,
 			id, fmt.Sprintf("/m/%d", id), fmt.Sprintf("电影 %04d", i), fmt.Sprintf("电影 %04d", (i*7919)%6000), 1960+i%65, float64(i%90)/10+1, overview, "/p.jpg", "/b.jpg", i%10 == 0, 1_000_000+(i*7919)%6000)
 		exec("INSERT INTO item_genres(item_id,genre_id,position) VALUES(?,?,0),(?,?,1)", id, i%12+1, id, (i+5)%12+1)
+		cast(id, i, 3)
 		if i%10 == 0 {
 			file(id, 3840, 2160)
 		} else {
@@ -572,6 +614,7 @@ func TestBrowseStaysFastWithTenThousandItems(t *testing.T) {
 		exec(`INSERT INTO items(id,library_id,type,path,title,sort_title,year,rating,overview,backdrop,art_version,child_count,season_count,added_at,updated_at) VALUES(?,2,'series',?,?,?,?,?,?,?,1,20,2,?,0)`,
 			series, fmt.Sprintf("/s/%d", series), fmt.Sprintf("剧集 %03d", i), fmt.Sprintf("剧集 %03d", i), 2000+i%25, float64(i%80)/10+2, overview, "/b.jpg", 2_000_000+i)
 		exec("INSERT INTO item_genres(item_id,genre_id,position) VALUES(?,?,0)", series, i%12+1)
+		cast(series, i+11, 2)
 		for n := 1; n <= 2; n++ {
 			season := next
 			next++
@@ -600,21 +643,16 @@ func TestBrowseStaysFastWithTenThousandItems(t *testing.T) {
 	if err = s.Database.Read.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&total); err != nil || total < 10000 {
 		t.Fatalf("seeded %d items %v", total, err)
 	}
-	for _, path := range []string{
-		"/api/home",
-		"/api/libraries/1",
-		"/api/libraries/1/items",
-		"/api/libraries/1/items?sort=rating&offset=3000",
-		"/api/libraries/1/items?sort=year&genre=%E5%89%A7%E6%83%85&uhd=1",
-		"/api/libraries/1/items?sort=name&offset=5940",
-		"/api/libraries/2/items?sort=rating",
-		"/api/items/3000",
-		"/api/items/3000/related",
-	} {
+}
+
+// timed 对每个地址请求 7 次取中位数，超过 limit 即失败，并把耗时打在测试日志里。
+func timed(t *testing.T, h http.Handler, cookie *http.Cookie, limit time.Duration, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
 		samples := []time.Duration{}
 		for i := 0; i < 7; i++ {
 			start := time.Now()
-			rec := request(h, "GET", path, "", admin)
+			rec := request(h, "GET", path, "", cookie)
 			samples = append(samples, time.Since(start))
 			if rec.Code != 200 {
 				t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body.String())
@@ -623,8 +661,8 @@ func TestBrowseStaysFastWithTenThousandItems(t *testing.T) {
 		sort.Slice(samples, func(a, b int) bool { return samples[a] < samples[b] })
 		median := samples[len(samples)/2]
 		t.Logf("%-70s median %v (min %v, max %v)", path, median.Round(time.Microsecond*100), samples[0].Round(time.Microsecond*100), samples[len(samples)-1].Round(time.Microsecond*100))
-		if median > 100*time.Millisecond {
-			t.Errorf("GET %s took %v, over the 100 ms target", path, median)
+		if median > limit {
+			t.Errorf("GET %s took %v, over the %v target", path, median, limit)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import {
   badgeLabel,
   cardSubtitle,
   channelLabel,
+  dayLabel,
   codecLabel,
   episodeCode,
   episodeLabel,
@@ -228,5 +229,25 @@ describe('format', () => {
       expect(hue).toBeGreaterThanOrEqual(0)
       expect(hue).toBeLessThan(360)
     }
+  })
+
+  it('labels a day of the watch history relative to today', async () => {
+    // 2026 年 3 月 10 日 15:00（本地时间）。
+    const now = new Date(2026, 2, 10, 15, 0, 0)
+    const at = (y: number, m: number, d: number, h = 12) =>
+      Math.floor(new Date(y, m - 1, d, h).getTime() / 1000)
+    expect(dayLabel(at(2026, 3, 10, 0), now)).toBe('今天')
+    expect(dayLabel(at(2026, 3, 10, 23), now)).toBe('今天')
+    expect(dayLabel(at(2026, 3, 9, 23), now)).toBe('昨天')
+    expect(dayLabel(at(2026, 3, 8), now)).toBe('2 天前')
+    expect(dayLabel(at(2026, 3, 4), now)).toBe('6 天前')
+    // 满一周起写具体日期；不是今年的带上年份。
+    expect(dayLabel(at(2026, 3, 3), now)).toBe('3月3日')
+    expect(dayLabel(at(2025, 12, 31), now)).toBe('2025年12月31日')
+    await setLang('en', false)
+    expect(dayLabel(at(2026, 3, 9), now)).toBe('Yesterday')
+    expect(dayLabel(at(2026, 3, 8), now)).toBe('2 days ago')
+    expect(dayLabel(at(2026, 3, 3), now)).toBe('March 3')
+    expect(dayLabel(at(2025, 12, 31), now)).toBe('December 31, 2025')
   })
 })

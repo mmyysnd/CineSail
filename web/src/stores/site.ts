@@ -14,7 +14,7 @@ export const useSiteStore = defineStore('site', () => {
    * 哪些入口已经可用。外壳据此决定显示什么：对应的页面还没有接通时，入口不出现，
    * 界面上不留点了没反应的东西。
    */
-  const features = reactive({ search: false, account: true, library: true, personal: false })
+  const features = reactive({ search: true, account: true, library: true, personal: true })
   const ready = ref(false)
   const loading = ref(false)
   const error = ref<unknown>(null)

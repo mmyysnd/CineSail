@@ -326,6 +326,30 @@ describe('useInfiniteList', () => {
     expect(list.waiting.value).toBe(false)
   })
 
+  it('clears everything and cancels the request under way', async () => {
+    const { call, list } = setup()
+    const first = list.reset()
+    call(0).resolve(page(0, 3, 9))
+    await first
+    const next = list.more()
+    list.clear()
+    expect(call(1).signal.aborted).toBe(true)
+    expect(list.items.value).toEqual([])
+    expect(list.total.value).toBeNull()
+    expect(list.loadingMore.value).toBe(false)
+    expect(list.done.value).toBe(false)
+    call(1).resolve(page(3, 3, 9))
+    await next
+    expect(list.items.value).toEqual([])
+    // 清空之后可以照常从头再取。
+    const again = list.reset()
+    expect(list.waiting.value).toBe(true)
+    call(2).resolve(page(0, 2, 2))
+    await again
+    expect(list.items.value).toEqual([0, 1])
+    expect(list.done.value).toBe(true)
+  })
+
   it('cancels its request when the page that uses it goes away', async () => {
     const scope = effectScope()
     const { call, list } = scope.run(setup) ?? setup()

@@ -7,11 +7,13 @@ export const useShellStore = defineStore('shell', () => {
   const overImage = ref(false)
   /** 手机端的全屏菜单是否展开。 */
   const menuOpen = ref(false)
+  /** 手机端的全屏搜索层是否打开。 */
+  const searchOpen = ref(false)
   /**
    * 当前页面属于哪个分类（详情页用）：导航里把这个分类标成选中。
    * 分类页自己的地址就能对上，不需要设置。
    */
   const activeLibrary = ref<number | null>(null)
 
-  return { overImage, menuOpen, activeLibrary }
+  return { overImage, menuOpen, searchOpen, activeLibrary }
 })

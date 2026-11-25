@@ -28,6 +28,7 @@ type Server struct {
 	Libraries  *library.Service
 	Images     *images.Service
 	setupLimit *auth.Limiter
+	hitLimit   *auth.Limiter
 	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
 	catalog *library.Service
 }
@@ -35,6 +36,7 @@ type Server struct {
 // Router 为每条接口强制指定级别，在任何业务入口前检查初始化标记。
 func (s *Server) Router() *httpx.Router {
 	s.setupLimit = auth.NewLimiter()
+	s.hitLimit = auth.NewLimiter()
 	s.catalog = s.Libraries
 	if s.catalog == nil {
 		s.catalog = &library.Service{Database: s.Database}
@@ -78,6 +80,7 @@ func (s *Server) Router() *httpx.Router {
 	router.Handle("POST /api/auth/password", httpx.User, s.password)
 	s.registerLibraries(router)
 	s.registerBrowse(router)
+	s.registerSearch(router)
 	s.registerImages(router)
 	s.registerWall(router)
 	router.Handle("/api/", httpx.Public, notFound)
