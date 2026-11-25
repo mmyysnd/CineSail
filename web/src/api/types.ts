@@ -84,6 +84,49 @@ export interface Person {
   image?: string
 }
 
+/** 搜索结果里的一个条目；因为演员才命中时带上是哪一位。 */
+export interface SearchItem extends ItemCard {
+  via?: { person: string }
+}
+
+/** 搜索结果里的一位演员；count 是当前访问者看得到的作品数。 */
+export interface SearchPerson {
+  id: number
+  name: string
+  count: number
+  image?: string
+}
+
+/** 搜索下拉预览：最相关的几部影片与几位演员；total 是命中的影片总数。 */
+export interface Suggest {
+  items: SearchItem[]
+  people: SearchPerson[]
+  total: number
+}
+
+export type SearchType = 'all' | 'movie' | 'series' | 'video' | 'person'
+export type SearchSort = 'relevance' | 'year' | 'rating' | 'name'
+
+/** 各类别命中的数量；all 是全部影片（不含演员）。 */
+export interface SearchCounts {
+  all: number
+  movie: number
+  series: number
+  video: number
+  person: number
+}
+
+/**
+ * 搜索结果页的一页。类别是演员时分页的是 people，其余类别分页的是 items，total 是正在分页的那一种的总数；
+ * 类别是全部时，第一页另外带上最相关的几位演员。
+ */
+export interface SearchResult {
+  counts: SearchCounts
+  people: SearchPerson[]
+  items: SearchItem[]
+  total: number
+}
+
 export interface Season {
   number: number
   /** 资料里的季名，没有资料时是 "Season N"。界面按季号显示翻译好的"第 N 季"，不直接用它。 */

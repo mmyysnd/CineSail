@@ -15,10 +15,16 @@ import ThemeToggle from './ThemeToggle.vue'
 import UserMenu from './UserMenu.vue'
 
 const site = useSiteStore()
-const { overImage, menuOpen, activeLibrary } = storeToRefs(useShellStore())
+const { overImage, menuOpen, searchOpen, activeLibrary } = storeToRefs(useShellStore())
 const { solid, away } = useScrollNav(overImage, menuOpen)
 
 const menuBtn = ref<HTMLButtonElement | null>(null)
+
+/** 手机上的搜索图标：打开全屏搜索层（菜单开着的话先收起）。 */
+function openSearch() {
+  menuOpen.value = false
+  searchOpen.value = true
+}
 useHotkeys({
   Escape: () => {
     if (!menuOpen.value) return
@@ -48,7 +54,7 @@ useHotkeys({
       <div class="nav-tools">
         <template v-if="site.features.search">
           <SearchBox />
-          <IconBtn class="m-only" icon="search" :label="t('nav.search')" to="/search" />
+          <IconBtn class="m-only" icon="search" :label="t('nav.search')" @click="openSearch" />
         </template>
         <LangMenu />
         <ThemeToggle />

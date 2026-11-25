@@ -32,6 +32,8 @@ type Service struct {
 	CacheDir        string
 	Scanner         ScanController
 	InvalidateImage func(context.Context, string) error
+	// search 是内存里的搜索索引，第一次搜索时建立（见 search.go）。
+	search searchState
 }
 
 // Input contains editable classification settings. Omitted options preserve
@@ -563,7 +565,12 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 			}
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	// 分类删掉后它的条目立刻从搜索里消失：条目 id 以后可能被新条目复用，不能留在索引里。
+	s.RefreshSearch(id)
+	return nil
 }
 
 func removeGenerated(root, name string) error {

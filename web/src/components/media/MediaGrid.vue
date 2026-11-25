@@ -17,6 +17,16 @@ const props = defineProps<{
   loadingMore?: boolean
 }>()
 
+const emit = defineEmits<{
+  /** 点开了某一张卡片（页面随后跳到它的详情）。 */
+  pick: [item: ItemCard]
+}>()
+
+/** 格子四周留了一圈空白，点在空白上不算点开。 */
+function onPick(e: MouseEvent, item: ItemCard) {
+  if (e.target instanceof Element && e.target.closest('a')) emit('pick', item)
+}
+
 const grid = ref<HTMLElement | null>(null)
 /** 当前一行排几张。 */
 const columns = ref(0)
@@ -72,6 +82,7 @@ watch(
         :key="item.id"
         class="cell"
         :style="{ '--i': Math.min(i % PAGE_SIZE, 14) }"
+        @click="onPick($event, item)"
       >
         <WideCard v-if="wide" :item="item" :to="`/item/${item.id}`" :sizes="SIZES.wideGrid" />
         <Poster v-else :item="item" :to="`/item/${item.id}`" :sizes="SIZES.posterGrid" />

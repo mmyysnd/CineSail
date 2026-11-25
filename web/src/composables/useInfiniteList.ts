@@ -72,6 +72,20 @@ export function useInfiniteList<T>(fetchPage: (offset: number, signal: AbortSign
     }
   }
 
+  /** 清空：取消还没回来的请求，回到什么都没取过的样子（换了一个完全不同的查询时用）。 */
+  function clear(): void {
+    cancel()
+    items.value = []
+    total.value = null
+    loading.value = false
+    waiting.value = false
+    loadingMore.value = false
+    error.value = null
+    moreError.value = null
+    ended.value = false
+    pageStart.value = 0
+  }
+
   async function more(): Promise<void> {
     if (loading.value || loadingMore.value || done.value || error.value) return
     const current = controller ?? new AbortController()
@@ -108,5 +122,6 @@ export function useInfiniteList<T>(fetchPage: (offset: number, signal: AbortSign
     pageStart,
     reset,
     more,
+    clear,
   }
 }

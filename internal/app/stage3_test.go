@@ -37,7 +37,8 @@ func TestSetupFirstLibraryAutomaticallyScans(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "Film (2020).mkv"), []byte("test media"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := handler(d, store, config.Config{DataDir: d.DataDir, CacheDir: filepath.Join(d.DataDir, "cache")}, engine)
+	cfg := config.Config{DataDir: d.DataDir, CacheDir: filepath.Join(d.DataDir, "cache")}
+	h := handler(d, store, cfg, newCatalog(d, cfg), engine)
 	body, _ := json.Marshal(map[string]any{"language": "zh-CN", "theme": "dark", "admin": map[string]string{"username": "admin", "password": "test-password"}, "guest": false, "library": map[string]any{"name": "电影", "kind": "movie", "folders": []string{root}}})
 	req := httptest.NewRequest("POST", "/api/setup", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")

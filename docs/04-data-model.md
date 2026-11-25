@@ -294,16 +294,16 @@ CREATE INDEX idx_user_data_fav ON user_data(user_id, favorited_at DESC) WHERE fa
 - 进度与"已看"记录在电影、分集、普通视频上；收藏记录在电影、剧集、普通视频上。
 - 剧集与季没有自己的"已看"记录：把它们标成已看或未看时逐一写到其下的分集上，读取时由分集汇总（全部看完才算已看）。
 - 手动标记已看或未看不算一次播放：`play_count` 与 `last_played_at` 不变，`position_ms` 归零。
-- 观看历史 = `last_played_at` 非空的记录，每个条目一条（保留最近一次）。
+- 观看历史 = `last_played_at` 非空的记录，每个条目一条（保留最近一次）。从历史里移除一条（或清空）是把 `last_played_at` 置空、`position_ms` 归零，这一行本身保留：`played`、`play_count`、收藏都不动（`05-api.md` 第 7 节）。
 - 进度规则见 `07-playback.md` 第 8 节。
 
 ### 2.7 搜索统计、活动、任务
 
 ```sql
-CREATE TABLE search_hits (              -- "大家在搜"
+CREATE TABLE search_hits (              -- "大家在搜"：每个条目一行，只记电影、剧集、普通视频
   item_id     INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
-  hits        INTEGER NOT NULL DEFAULT 0,
-  last_hit_at INTEGER NOT NULL
+  hits        INTEGER NOT NULL DEFAULT 0,  -- 从搜索结果被点进去的次数；距上一次点击超过 30 天时从 1 重新算
+  last_hit_at INTEGER NOT NULL             -- 最近一次点击；30 天内有点击的才参与"大家在搜"
 );
 
 CREATE TABLE activity (                 -- 后台"最近活动"，只保留最近 1000 条

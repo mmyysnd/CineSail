@@ -19,6 +19,19 @@ export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('@/views/front/Home.vue') },
   { path: '/lib/:id', name: 'library', component: () => import('@/views/front/Library.vue') },
   { path: '/item/:id', name: 'item', component: () => import('@/views/front/Detail.vue') },
+  { path: '/search', name: 'search', component: () => import('@/views/front/Search.vue') },
+  {
+    path: '/me/favorites',
+    name: 'favorites',
+    component: () => import('@/views/front/Me.vue'),
+    props: { tab: 'favorites' },
+  },
+  {
+    path: '/me/history',
+    name: 'history',
+    component: () => import('@/views/front/Me.vue'),
+    props: { tab: 'history' },
+  },
   { path: '/setup', name: 'setup', component: () => import('@/views/auth/Setup.vue'), meta: { bare: true } },
   { path: '/login', name: 'login', component: () => import('@/views/auth/Login.vue'), meta: { bare: true } },
   {

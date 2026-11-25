@@ -74,5 +74,12 @@ export const useHomeStore = defineStore('home', () => {
     for (const row of home.rows) row.items.forEach(apply)
   }
 
-  return { data, loading, error, load, cancel, patch }
+  /** 观看历史被移除或清空之后："继续观看"一行已经不对了，丢掉这份内容，下次进入首页重新取。 */
+  function drop(): void {
+    cancel()
+    data.value = null
+    loadedAt = 0
+  }
+
+  return { data, loading, error, load, cancel, patch, drop }
 })

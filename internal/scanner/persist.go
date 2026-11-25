@@ -439,6 +439,10 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 			return report, err
 		}
 	}
+	// 条目已经写进数据库：先通知一次，搜索不必等到逐个文件探测完才看得到新内容。
+	if e.options.Changed != nil {
+		e.options.Changed(id)
+	}
 	if err = e.probeFiles(ctx, id, probeIDs, &report); err != nil {
 		return report, err
 	}

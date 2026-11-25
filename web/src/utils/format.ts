@@ -65,6 +65,24 @@ export function resumeSubtitle(item: ItemCard): string {
   return left ?? cardSubtitle(item)
 }
 
+const DAY = 86_400_000
+
+/** 观看历史按天分组的标题：今天、昨天、一周之内是"N 天前"，更早的写具体日期（不是今年的带上年份）。 */
+export function dayLabel(unixSeconds: number, now: Date = new Date()): string {
+  const day = new Date(unixSeconds * 1000)
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  // 按日历上的日期算相隔几天；四舍五入抹掉夏令时那一小时。
+  const days = Math.round((midnight(now) - midnight(day)) / DAY)
+  if (days <= 0) return t('me.today')
+  if (days === 1) return t('me.yesterday')
+  if (days < 7) return t('me.daysAgo', { n: days })
+  return new Intl.DateTimeFormat(lang.value, {
+    year: day.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(day)
+}
+
 /** 头像里显示的那个字：名称的第一个字符（按完整字符取，不拆开表情或生僻字）。 */
 export function initial(name: string): string {
   const first = Array.from(name.trim())[0]

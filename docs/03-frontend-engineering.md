@@ -31,25 +31,25 @@ web/
 │  ├─ stores/                 Pinia：site（站点信息、可见分类、已接通的入口）、auth（当前用户）、shell（外壳的界面状态）、home（首页内容的短时缓存）、prefs（播放器偏好，阶段 6 加入）
 │  ├─ router/                 路由表与守卫
 │  ├─ components/
-│  │  ├─ base/                Icon（图标表在 icons.ts）、Logo、Btn、IconBtn、Popover、MenuItem、Dropdown、Field、TextInput、SelectInput、Switch、Seg、Chip、Tag、Banner、Drawer、Confirm、ToastHost（调用入口 toast.ts）
+│  │  ├─ base/                Icon（图标表在 icons.ts）、Logo、Btn、IconBtn、Popover、MenuItem、Dropdown、Field、TextInput、SelectInput、Switch、Seg、Chip、Tag、Banner、Drawer、Confirm、ToastHost（调用入口 toast.ts）、Marked（把搜索命中的字标出来）
 │  │  ├─ media/               Poster、WideCard、RankedCard、Scroller、MediaGrid、Art（图片容器 + 缺图兜底）、HeroCarousel、ItemMeta（信息行与规格标签）、FavButton、EpisodeList、MediaInfo（版本与音轨字幕）、CastStrip、PersonAvatar、Skeleton*、EmptyState、ErrorState
-│  │  ├─ shell/               FrontShell、NavBar、SearchBox、SearchPopover、MobileSheet、LangMenu、ThemeToggle、UserMenu
+│  │  ├─ shell/               FrontShell、NavBar、SearchBox（桌面的搜索框与浮层）、SearchLayer（手机的全屏搜索层）、SearchPopover（两者共用的预览内容）、MobileSheet、LangMenu、ThemeToggle、UserMenu
 │  │  └─ auth/                AuthFrame（海报墙 + 玻璃卡片的页面框架）、AccountForm（登录、注册、修改密码共用的表单）、PasswordField（带强度条的新密码字段）、FolderBrowser（文件夹选择器）
 │  ├─ views/
 │  │  ├─ front/               Home、Library、Detail、Search、Me、NotFound
 │  │  ├─ auth/                Login、Register、Password、Setup
 │  │  ├─ player/              PlayerView、artplayer 封装、TopBar、EpisodePanel、ErrorLayer、ResumeChip
 │  │  └─ console/             ConsoleShell、Overview、Libraries、Users、Plugins、Settings、ConsoleLogin、各抽屉
-│  ├─ composables/            useAsync、useInfiniteList、useItemActions（收藏与已看）、usePopover、useModal、useHotkeys、useScrollNav、useOnline、useCapabilities
+│  ├─ composables/            useAsync、useInfiniteList、useAutoMore（滚到底自动加载下一页）、useItemActions（收藏与已看）、useSearchSuggest（搜索预览，连同最近搜索与"大家在搜"）、usePopover、useModal、useHotkeys、useScrollNav、useOnline、useCapabilities
 │  ├─ dev/                    开发期工具：组件陈列页、模拟数据、陈列页自己的文案（见第 12 节，不进入正式构建）
 │  ├─ plugins-host/           浏览器端插件加载与接口（见 plugin-spec.md 第 9 节）
-│  └─ utils/                  format（时长、体积、码率、编码与音轨字幕的写法）、image（图片宽度档位与 srcset）、libraryFilter（分类页筛选条件的读写）、storage（本地偏好读写）、debounce、高亮
+│  └─ utils/                  format（时长、体积、码率、编码与音轨字幕的写法）、image（图片宽度档位与 srcset）、libraryFilter（分类页筛选条件的读写）、storage（本地偏好读写）、highlight（搜索命中的高亮）、recentSearches（最近搜索的本地记录）
 └─ tests/                     单元测试（vitest）与端到端测试（playwright）
 ```
 
 上面是完整形态；各目录里的文件随所属阶段陆续加入（例如 RankedCard、MediaGrid、SearchPopover 属于首页、分类页与搜索的阶段）。
 
-**样式放在哪里**：沿用原型的类名。跨组件通用的类全部在 `styles/components.css`；只属于某一个部件的样式（对话框、抽屉、轻提示、导航栏、手机菜单、搜索框，以及登录 / 初始化的页面框架、向导、文件夹选择器）写在该组件文件里，随所在的包按需加载。颜色、圆角、间距、动效一律引用 `tokens.css` 里的变量；原型里直接写出的颜色值（遮罩、开关圆钮、进度条等）也都在 `tokens.css` 里起了名字。
+**样式放在哪里**：沿用原型的类名。跨组件通用的类全部在 `styles/components.css`；只属于某一个部件的样式（对话框、抽屉、轻提示、导航栏、手机菜单、搜索框与搜索预览、手机搜索层，以及登录 / 初始化的页面框架、向导、文件夹选择器）写在该组件文件里，随所在的包按需加载。一个类一旦被第二个页面用到就挪进 `components.css`：筛选条（`.fbar`、`.chips`、`.fb-right`）、"加载更多失败"那一行（`.more-fail`）和演员（`.cast`、`.person`）在阶段 5 从分类页、详情页挪了过去，因为搜索结果页也用。颜色、圆角、间距、动效一律引用 `tokens.css` 里的变量；原型里直接写出的颜色值（遮罩、开关圆钮、进度条等）也都在 `tokens.css` 里起了名字。
 
 只在一个地方用到的尺寸（宽、高、内边距、间隔）照原型直接写数值，**不为它们另起变量**——变量只留给设计令牌。全局动画名（`rise`、`sk-sweep` 等）定义在 `components.css`，组件里不得再定义同名的 `@keyframes`：后加载的会覆盖全局的那一份。
 
@@ -80,8 +80,8 @@ web/
 | `/` | 首页 | 前台 | 可浏览者 |
 | `/lib/:id` | 分类页（查询参数：`genre`、`uhd`、`sort`） | 前台 | 可浏览者，且该分类对其可见 |
 | `/item/:id` | 详情页（电影、剧集、普通视频；季与分集的 id 跳转到所属剧集并定位；剧集可带 `season=N` 与 `#ep-<分集 id>`） | 前台 | 同上 |
-| `/search` | 搜索结果（`q`、`type`、`sort`） | 前台 | 可浏览者 |
-| `/me/favorites`、`/me/history` | 我的 | 前台 | 可浏览者（未登录显示引导） |
+| `/search` | 搜索结果（`q`、`type`、`sort`；与默认值相同的不写进地址） | 前台 | 可浏览者 |
+| `/me/favorites`、`/me/history` | 我的（同一个页面组件，两个页签各一个地址） | 前台 | 可浏览者（未登录显示登录引导，登录后回到原来的页签） |
 | `/play/:id` | 播放（`id` 为电影、分集或普通视频；可选 `v` 指定版本、`t` 指定起始秒） | 无 | 可浏览者 |
 | `/login`、`/register` | 登录、注册 | 无 | 未登录；注册需已开放 |
 | `/me/password` | 修改密码 | 无 | 已登录；临时密码账户强制停留在此 |
@@ -114,9 +114,9 @@ web/
 
 ### 入口与页面同步出现
 
-外壳里的入口只在对应功能接通后才显示，界面上不留点了没反应的东西：`site` 状态里的 `features`（`search`、`account`、`library`、`personal`）由各阶段在页面完成时打开——搜索框随搜索页（阶段 5），登录按钮与头像菜单随账户（阶段 2，已打开），导航栏与手机菜单里的分类项随分类页（`library`，阶段 4，已打开），"我的收藏""观看历史"随"我的"页面（`personal`，阶段 5）。分类项的内容来自 `site.libraries`，没有分类时只显示"首页"。
+外壳里的入口只在对应功能接通后才显示，界面上不留点了没反应的东西：`site` 状态里的 `features`（`search`、`account`、`library`、`personal`）由各阶段在页面完成时打开——搜索框与手机上的搜索图标随搜索页（`search`，阶段 5，已打开），登录按钮与头像菜单随账户（阶段 2，已打开），导航栏与手机菜单里的分类项随分类页（`library`，阶段 4，已打开），"我的收藏""观看历史"随"我的"页面（`personal`，阶段 5，已打开；只对登录用户显示）。分类项的内容来自 `site.libraries`，没有分类时只显示"首页"。
 
-页面里的入口同理：播放按钮随播放器（阶段 6）；详情页的演员在 `features.search` 打开后才是链接（见 `02-frontend-design.md` 7.5）；收藏与"已看"按钮只在有登录用户时渲染。
+页面里的入口同理：播放按钮随播放器（阶段 6）；详情页的演员在 `features.search` 打开后才是链接（阶段 5 起点一位演员进入 `/search?q=<姓名>`，见 `02-frontend-design.md` 7.5）；收藏与"已看"按钮只在有登录用户时渲染。
 
 导航里哪个分类标成选中：分类页按地址判断；详情页把条目所属的分类写进 `shell.activeLibrary`（离开时清掉），导航据此标出"电影""剧集"等，与原型一致。
 
@@ -184,6 +184,7 @@ web/
 | `cs_lang` | 语言 id |
 | `cs_player` | `{ volume, muted, rate, subtitleLang, audioLang, quality }` |
 | `cs_lib_<id>` | 该分类的筛选与排序 |
+| `cs_recent_searches:<用户 id>` | 最近搜索，最多 8 条；访客用 `0`。每个账户各记各的，只在这台设备上 |
 
 登录状态只存在于 HttpOnly Cookie 中，前端脚本接触不到。
 
@@ -194,9 +195,9 @@ web/
 | 首页 | `GET /api/home` | 骨架；片库为空；部分行为空则不显示；出错可重试 |
 | 分类页 | `GET /api/libraries/:id`、`GET /api/libraries/:id/items` | 骨架网格；分类为空；筛选无结果；无限加载；出错 |
 | 详情页 | `GET /api/items/:id`（含季、版本、演员）、`GET /api/items/:id/episodes?season=`、`GET /api/items/:id/related` | 骨架；不存在或无权限 → 404；分集加载中 |
-| 搜索下拉 | `GET /api/search/suggest?q=`、`GET /api/search/trending` | 加载、无结果 |
-| 搜索页 | `GET /api/search?q=&type=&sort=` | 未输入；无结果；无限加载 |
-| 我的 | `GET /api/me/favorites`、`GET /api/me/history` | 未登录引导；空列表 |
+| 搜索下拉、手机搜索层 | `GET /api/search/suggest?q=`、`GET /api/search/trending`、`POST /api/search/hit` | 未输入（最近搜索、大家在搜）；等得久了才出骨架；无结果；没取到 |
+| 搜索页 | `GET /api/search?q=&type=&sort=`、`GET /api/search/trending`、`POST /api/search/hit` | 未输入；骨架；无结果；无限加载；出错可重试 |
+| 我的 | `GET /api/me/favorites`、`GET /api/me/history`、`DELETE /api/me/history/:itemId`、`DELETE /api/me/history` | 未登录引导；骨架；空列表；无限加载；出错可重试 |
 | 播放 | `POST /api/playback/start` 等 | 见第 8 节 |
 | 登录 / 注册 | `POST /api/auth/login`、`/register` | 字段级错误；尝试过多 |
 | 向导 | `POST /api/setup/check-path`、`POST /api/setup` | 路径校验；提交中；已初始化 |
@@ -237,14 +238,14 @@ web/
 - 图片：所有海报、剧照、背景图通过图片接口按需取对应宽度（`?w=`），并使用 `srcset`；首屏之外的图片 `loading="lazy"`，`decoding="async"`。宽度档位与各个位置的 `sizes` 写法集中在 `utils/image.ts`，与样式里的尺寸一一对应；改了卡片或海报的尺寸要同步改那里。图片容器在图片到达前后尺寸相同（按比例占位），加载完成只是淡入，不引起布局跳动。
 - 大图轮播只预加载当前与下一张背景图。
 - 网格与长列表：使用 `content-visibility: auto` 与分页加载；不引入虚拟滚动库。分类页网格的每一格按量到的卡片高度预留位置（`contain-intrinsic-block-size`），滚动条长度才准；格子四周留一圈与外边距相抵的内边距，卡片悬停时上浮、放大的部分和投影才不会被裁掉。
-- 搜索输入防抖 150ms，并取消过期请求。
+- 搜索输入防抖 150ms，并取消过期请求；预览关着的时候不发请求。等结果时原来的内容留着，超过 400ms 才换成骨架。"大家在搜"在内存里留 60 秒。这些都在 `useSearchSuggest` 里，不另设防抖工具函数。
 - 动画只使用 `transform` 与 `opacity`；`backdrop-filter` 只用在浮层上，不用在滚动列表的每个子项上。
 - 首屏脚本体积目标见 `01-architecture.md` 第 9 节；用 `vite build` 的体积报告检查。
 
 ## 11. 质量门槛
 
 - `vue-tsc --noEmit`、`eslint`、`prettier --check` 全部通过。
-- 单元测试覆盖：`i18n`、`utils/format`、`utils/image`、`utils/libraryFilter`、搜索高亮、路由守卫、`useAsync` / `useInfiniteList`、播放方式标签的文案生成。
+- 单元测试覆盖：`i18n`、`utils/format`（含观看历史的按天分组标题）、`utils/image`、`utils/libraryFilter`、搜索高亮（`utils/highlight`）、最近搜索（`utils/recentSearches`）、搜索预览的时序与键盘选择（`useSearchSuggest`）、路由守卫、`useAsync` / `useInfiniteList`、播放方式标签的文案生成。
 - 端到端测试覆盖关键路径（见 `10-testing.md`）。
 - 构建时检查：`en` 与 `zh-CN` 的键完全一致；源码里不出现未经 `t()` 的中文或英文界面字符串（用 ESLint 规则检查模板中的裸文本）。
 
@@ -253,8 +254,8 @@ web/
 全部放在 `src/dev/`，只通过 `import.meta.env.DEV` 条件引用（`main.ts` 里动态加载、路由表里条件注册），正式构建时这个条件恒为假，整个目录不会进入产物。`scripts/build.sh` 之后可以在 `internal/webui/dist/` 里搜索 `dev/gallery`、`cs_mock` 确认。
 
 - `/dev/gallery`：组件陈列页，展示令牌（颜色、字号、圆角）、全部图标、每个基础组件的各种状态（默认、禁用、处理中、出错；悬停与聚焦用鼠标和 Tab 键实际操作来看），以及图片容器的四种样子（加载中、已加载、没有图、地址打不开）和三种卡片行（宽卡带进度、海报卡、带名次的 Top 10），用于与原型对照。页面顶部有一组开关：外观（含"跟随系统"）、语言、导航栏压在大图上、显示媒体分类 / 搜索框 / 账户入口、已登录、管理员身份。陈列页自己的文案在 `src/dev/locales/<语言>/gallery.ts`，不进入正式语言包。
-- `?mock=1`：启用本地模拟数据（本次浏览器会话内保持，`?mock=0` 关闭），不需要后端和片库就能看到首页、分类页、详情页的各种形态。分两层：
+- `?mock=1`：启用本地模拟数据（本次浏览器会话内保持，`?mock=0` 关闭），不需要后端和片库就能看到首页、分类页、详情页、搜索与"我的"的各种形态。分两层：
   - `src/dev/mock.ts` 提供数据并填充站点信息与登录用户：四个分类、一批条目（电影分类有 152 部，分类页会连着加载三次：60 → 120 → 152）。海报是运行时生成的渐变图，其中特意留了没有图的和一张地址打不开的，用来看缺图兜底。
-  - `src/dev/mockApi.ts` 接管 `fetch`：浏览用到的接口（`/api/home`、`/api/libraries/:id` 及其 `items`、`/api/items/:id` 及其 `episodes`、`related`）、登录页海报墙的 `/api/wall` 和收藏、已看三个写入接口由它按 `05-api.md` 的形状回答，类型直接用 `api/types.ts`，所以接口类型一改，这里对不上就过不了类型检查；没有列出的接口照常发给服务端。每个回答故意晚 260ms，好看清加载中的样子；收藏与已看只记在内存里，刷新后复原；没登录时不带个人状态、写入接口回 `401`，与真实接口一致。
+  - `src/dev/mockApi.ts` 接管 `fetch`：浏览用到的接口（`/api/home`、`/api/libraries/:id` 及其 `items`、`/api/items/:id` 及其 `episodes`、`related`）、登录页海报墙的 `/api/wall`、收藏与已看三个写入接口，以及阶段 5 的搜索四个接口（`suggest`、`search`、`trending`、`hit`）和"我的"四个接口（收藏列表、观看历史、移除一条、清空）由它按 `05-api.md` 的形状回答，类型直接用 `api/types.ts`，所以接口类型一改，这里对不上就过不了类型检查；没有列出的接口照常发给服务端。每个回答故意晚 260ms，好看清加载中的样子；收藏、已看与观看历史只记在内存里，刷新后复原；没登录时不带个人状态、"我的"与写入接口回 `401`，与真实接口一致。模拟的搜索按与真实接口相同的三档评分匹配标题与演员（演员命中减半并带 `via`），不看原名、不做容错——够看界面的各种状态；完整的规则由服务端的测试覆盖，这里不重做一遍。
   - 特意留的几种情况：带特别篇的剧（202）、没有分集标题的剧（204）、有 8 季的剧（205，看季选择放不下时怎样改成下拉）、一部电影两个版本（101）、还没读到媒体信息的远端片源（102）与本地文件（103）、没有缩略图的分集、没有简介的视频、演员有头像与没头像的各一些。
-  - 模拟数据里还有真实接口要到后面阶段才给的东西（首页的"继续观看"行）：这是为了提前看卡片的样子，正式页面不依赖它。
+  - 模拟数据里还有真实接口要到后面阶段才给的东西（首页的"继续观看"行、分布在好几天里的观看记录）：这是为了提前看卡片和观看历史按天分组的样子，正式页面不依赖它。
