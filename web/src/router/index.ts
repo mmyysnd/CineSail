@@ -17,6 +17,8 @@ const devRoutes: RouteRecordRaw[] = import.meta.env.DEV
 
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('@/views/front/Home.vue') },
+  { path: '/lib/:id', name: 'library', component: () => import('@/views/front/Library.vue') },
+  { path: '/item/:id', name: 'item', component: () => import('@/views/front/Detail.vue') },
   { path: '/setup', name: 'setup', component: () => import('@/views/auth/Setup.vue'), meta: { bare: true } },
   { path: '/login', name: 'login', component: () => import('@/views/auth/Login.vue'), meta: { bare: true } },
   {

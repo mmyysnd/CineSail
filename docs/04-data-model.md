@@ -147,9 +147,9 @@ CREATE TABLE items (
   thumb          TEXT,                   -- 16:9 缩略图（分集、普通视频）
   logo           TEXT,                   -- 预留
   art_version    INTEGER NOT NULL DEFAULT 0,   -- 图片有变化时递增，用作缓存参数
-  is_uhd         INTEGER NOT NULL DEFAULT 0,   -- 任一版本达到 4K
+  is_uhd         INTEGER NOT NULL DEFAULT 0,   -- 任一版本达到 4K；剧集与季：其下任一分集达到 4K
   child_count    INTEGER NOT NULL DEFAULT 0,   -- 剧集=集数，季=集数
-  season_count   INTEGER NOT NULL DEFAULT 0,   -- 剧集
+  season_count   INTEGER NOT NULL DEFAULT 0,   -- 剧集：还有分集的正片季数，特别篇（第 0 季）不计
   meta_source    TEXT NOT NULL DEFAULT 'filename',   -- filename / nfo / plugin:<标识>
   meta_locked    INTEGER NOT NULL DEFAULT 0,   -- 预留：手动编辑后锁定，不被扫描覆盖
   added_at       INTEGER NOT NULL,       -- 入库时间 = 主文件修改时间（不晚于当前时间）；剧集取最新一集
@@ -166,6 +166,7 @@ CREATE TABLE genres (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE N
 CREATE TABLE item_genres (
   item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   genre_id INTEGER NOT NULL REFERENCES genres(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL DEFAULT 0,   -- 在这个条目里的先后顺序，0 是主要类型（迁移 0003 加入）
   PRIMARY KEY (item_id, genre_id)
 ) WITHOUT ROWID;
 CREATE INDEX idx_item_genres_genre ON item_genres(genre_id);
@@ -189,8 +190,10 @@ CREATE INDEX idx_credits_person ON credits(person_id);
 说明：
 
 - 类型（genre）与人物只挂在电影、剧集、普通视频上，不挂在季与分集上。
+- 类型按来源（NFO 等）里的先后顺序保存在 `item_genres.position`：排在第一个的是主要类型，卡片上只显示它，详情里全部按这个顺序列出。迁移 0003 之前入库的条目 `position` 都是 0，按名称排；重新扫描后得到正确的顺序。
 - 普通视频分类里，条目的"类型"是它所在的一级子文件夹名（用于筛选），不是影片类型。
-- 前台列表查询一律带 `missing_since IS NULL` 与"分类对当前访问者可见"两个条件。
+- 前台列表查询一律带 `missing_since IS NULL` 与"分类对当前访问者可见"两个条件；这两个条件只在 `internal/library` 的 `Viewer` 里生成一次（见 `01-architecture.md` 第 3 节「条目可见性的单一入口」）。
+- `season_count`、`child_count`、剧集与季的 `is_uhd` 和剧集的 `added_at` 是由分集汇总出来的冗余字段，每次扫描结束时整分类重算一遍。
 
 ### 2.5 媒体文件（版本）与外挂字幕
 
@@ -289,6 +292,8 @@ CREATE INDEX idx_user_data_fav ON user_data(user_id, favorited_at DESC) WHERE fa
 ```
 
 - 进度与"已看"记录在电影、分集、普通视频上；收藏记录在电影、剧集、普通视频上。
+- 剧集与季没有自己的"已看"记录：把它们标成已看或未看时逐一写到其下的分集上，读取时由分集汇总（全部看完才算已看）。
+- 手动标记已看或未看不算一次播放：`play_count` 与 `last_played_at` 不变，`position_ms` 归零。
 - 观看历史 = `last_played_at` 非空的记录，每个条目一条（保留最近一次）。
 - 进度规则见 `07-playback.md` 第 8 节。
 

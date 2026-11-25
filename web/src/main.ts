@@ -1,3 +1,8 @@
+// 全局样式必须排在组件之前引入：样式按引入顺序进页面，同等优先级的规则后面的盖前面的。
+// 组件里的样式要能盖住全局的基础样式（比如"只在手机上显示"的按钮在桌面上要藏得住）。
+import './styles/tokens.css'
+import './styles/base.css'
+import './styles/components.css'
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 import App from './App.vue'
@@ -9,9 +14,6 @@ import { useAuthStore } from './stores/auth'
 import { useSiteStore } from './stores/site'
 import { toast } from './components/base/toast'
 import { t } from './i18n'
-import './styles/tokens.css'
-import './styles/base.css'
-import './styles/components.css'
 
 async function boot() {
   initTheme()

@@ -15,7 +15,7 @@ import ThemeToggle from './ThemeToggle.vue'
 import UserMenu from './UserMenu.vue'
 
 const site = useSiteStore()
-const { overImage, menuOpen } = storeToRefs(useShellStore())
+const { overImage, menuOpen, activeLibrary } = storeToRefs(useShellStore())
 const { solid, away } = useScrollNav(overImage, menuOpen)
 
 const menuBtn = ref<HTMLButtonElement | null>(null)
@@ -38,6 +38,7 @@ useHotkeys({
           v-for="l in site.features.library ? site.libraries : []"
           :key="l.id"
           :to="`/lib/${l.id}`"
+          :class="{ on: activeLibrary === l.id }"
           active-class="on"
           exact-active-class="on"
         >

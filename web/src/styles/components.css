@@ -768,6 +768,9 @@ button.avatar:focus-visible {
 .sc-btn.next {
   right: 0;
 }
+.sc-btn.gone {
+  visibility: hidden;
+}
 @media (hover: hover) {
   .scroller-wrap:hover .sc-btn {
     opacity: 1;
@@ -894,6 +897,134 @@ a.card:focus-visible .wplay {
   background: var(--progress);
 }
 
+/* 排名卡：左侧留给镂空描边的大号名次，海报压在数字右半边上。 */
+.card.ranked {
+  position: relative;
+  padding-left: 34%;
+}
+.scroller.ranked {
+  grid-auto-columns: calc(var(--pw) * 1.5);
+}
+.rank {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  font-size: calc(var(--pw) * 0.92);
+  line-height: 0.8;
+  font-weight: 800;
+  letter-spacing: -0.08em;
+  font-variant-numeric: tabular-nums;
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--text-3);
+}
+.card.ranked:hover .rank,
+a.card.ranked:focus-visible .rank {
+  -webkit-text-stroke-color: var(--accent);
+}
+
+/* ───────── 大图上的标题区：首页大图与详情页共用 ───────── */
+.hero-kind {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 18px;
+  font-size: var(--fs-15);
+  font-weight: 500;
+  color: var(--text-2);
+}
+.rate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+  color: var(--accent);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.hero-act {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 26px;
+  flex-wrap: wrap;
+}
+/* 已收藏的心形、已标记为看过的对勾 */
+.faved {
+  color: var(--fav);
+}
+.marked {
+  color: var(--accent);
+}
+
+/* ───────── 人物头像：有照片显示照片，没有时用姓名首字 ───────── */
+.pa {
+  position: relative;
+  overflow: hidden;
+  width: var(--sz);
+  height: var(--sz);
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: calc(var(--sz) * 0.36);
+  font-weight: 600;
+  color: var(--pa-ink);
+  background: var(--pa-bg);
+  box-shadow: var(--pa-ring);
+}
+.pa img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+}
+.pa.loaded img {
+  opacity: 1;
+}
+
+/* ───────── 页面里的内容分区 ───────── */
+.sec {
+  padding: 0 var(--gutter);
+  margin-top: 52px;
+}
+.sec h2 {
+  font-size: var(--fs-20);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.sec > h2,
+.sec-h {
+  margin-bottom: 18px;
+}
+.sec-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.sec-h h2 {
+  margin: 0;
+}
+
 /* ───────── 遮罩与弹出层 ───────── */
 .scrim {
   position: fixed;
@@ -1016,6 +1147,30 @@ a.card:focus-visible .wplay {
   .card-t {
     font-size: var(--fs-13);
     margin-top: 8px;
+  }
+  .meta {
+    justify-content: center;
+    font-size: var(--fs-13);
+    gap: 4px 12px;
+    margin-top: 12px;
+  }
+  .badges {
+    justify-content: center;
+  }
+  .hero-act {
+    justify-content: center;
+    margin-top: 20px;
+  }
+  .hero-act .btn.lg {
+    height: 48px;
+    padding: 0 26px;
+  }
+  .hero-act .ibtn.lg {
+    width: 48px;
+    height: 48px;
+  }
+  .sec {
+    margin-top: 40px;
   }
   .ph.poster,
   .sk.poster,

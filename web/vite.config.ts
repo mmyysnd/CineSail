@@ -35,9 +35,11 @@ export default defineConfig({
     // 固定用 IPv4 回环地址：有些系统上 localhost 只解析到 IPv6，会让部分工具连不上。
     host: '127.0.0.1',
     port: 5173,
+    // 转给后端时保留浏览器看到的主机名：服务端会核对写操作的来源是否与主机名一致，
+    // 改成后端的主机名的话，登录等操作会被当成跨站请求拒绝。
     proxy: {
-      '/api': backend,
-      '/plugins': backend,
+      '/api': { target: backend, changeOrigin: false },
+      '/plugins': { target: backend, changeOrigin: false },
     },
   },
   test: {

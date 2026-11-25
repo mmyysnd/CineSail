@@ -16,7 +16,7 @@ const site = useSiteStore()
 const router = useRouter()
 const auth = useAuthStore()
 const { user } = storeToRefs(auth)
-const { menuOpen } = storeToRefs(useShellStore())
+const { menuOpen, activeLibrary } = storeToRefs(useShellStore())
 
 async function signOut() {
   if (await auth.signOut()) await router.replace(site.access.guest ? '/' : '/login')
@@ -46,6 +46,7 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
           :key="l.id"
           :to="`/lib/${l.id}`"
           :style="{ '--i': i + 1 }"
+          :class="{ on: activeLibrary === l.id }"
           active-class="on"
           exact-active-class="on"
         >

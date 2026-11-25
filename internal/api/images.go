@@ -1,14 +1,11 @@
 package api
 
 import (
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"strconv"
 
-	"github.com/mmyysnd/CineSail/internal/auth"
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/images"
 )
@@ -20,17 +17,6 @@ func (s *Server) registerImages(router *httpx.Router) {
 	router.Handle("GET /api/images/items/{id}/{kind}", httpx.Browse, s.itemImage)
 	router.Handle("GET /api/images/people/{id}", httpx.Browse, s.personImage)
 }
-func (s *Server) canSee(r *http.Request, libraryID int64) bool {
-	u := auth.UserFromRequest(r)
-	if u != nil {
-		return u.Role == "admin" || u.Policy.CanSeeLibrary(libraryID)
-	}
-	policy := auth.DefaultPolicy()
-	if err := json.Unmarshal(s.Settings.Get("guest.policy"), &policy); err != nil {
-		return false
-	}
-	return policy.CanSeeLibrary(libraryID)
-}
 func imageID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -39,37 +25,22 @@ func imageID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	}
 	return id, true
 }
+
+// 图片与条目走同一个可见性入口：条目不可见时，它的图片同样按不存在处理。
 func (s *Server) itemImage(w http.ResponseWriter, r *http.Request) {
 	id, ok := imageID(w, r)
 	if !ok {
 		return
 	}
-	kind := r.PathValue("kind")
-	if kind != "poster" && kind != "backdrop" && kind != "thumb" {
-		notFound(w, r)
-		return
-	}
-	var libraryID, version, seriesID int64
-	var itemType string
-	var poster, backdrop, thumb sql.NullString
-	err := s.Database.Read.QueryRowContext(r.Context(), "SELECT library_id,art_version,coalesce(series_id,0),type,poster,backdrop,thumb FROM items WHERE id=? AND missing_since IS NULL", id).Scan(&libraryID, &version, &seriesID, &itemType, &poster, &backdrop, &thumb)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !s.canSee(r, libraryID) {
-		notFound(w, r)
-		return
-	}
+	v, err := s.viewer(r)
 	if err != nil {
 		httpx.ErrorResponse(w, err)
 		return
 	}
-	source := poster.String
-	if kind == "backdrop" {
-		source = backdrop.String
-	}
-	if kind == "thumb" {
-		source = thumb.String
-		if source == "" && itemType == "episode" && seriesID > 0 {
-			_ = s.Database.Read.QueryRowContext(r.Context(), "SELECT coalesce(backdrop,''),art_version FROM items WHERE id=? AND missing_since IS NULL", seriesID).Scan(&source, &version)
-		}
+	source, version, err := s.catalog.ItemImage(r.Context(), v, id, r.PathValue("kind"))
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
 	}
 	s.serveImage(w, r, source, version)
 }
@@ -78,40 +49,17 @@ func (s *Server) personImage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var source sql.NullString
-	if err := s.Database.Read.QueryRowContext(r.Context(), "SELECT image FROM people WHERE id=?", id).Scan(&source); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			notFound(w, r)
-		} else {
-			httpx.ErrorResponse(w, err)
-		}
-		return
-	}
-	rows, err := s.Database.Read.QueryContext(r.Context(), "SELECT DISTINCT i.library_id FROM credits c JOIN items i ON i.id=c.item_id WHERE c.person_id=? AND i.missing_since IS NULL", id)
+	v, err := s.viewer(r)
 	if err != nil {
 		httpx.ErrorResponse(w, err)
 		return
 	}
-	visible := false
-	for rows.Next() {
-		var libraryID int64
-		if err = rows.Scan(&libraryID); err != nil {
-			break
-		}
-		if s.canSee(r, libraryID) {
-			visible = true
-		}
-	}
-	_ = rows.Close()
+	source, err := s.catalog.PersonImage(r.Context(), v, id)
 	if err != nil {
 		httpx.ErrorResponse(w, err)
 		return
 	}
-	if !visible {
-		notFound(w, r)
-		return
-	}
-	s.serveImage(w, r, source.String, 0)
+	s.serveImage(w, r, source, 0)
 }
 func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, source string, version int64) {
 	if source == "" {

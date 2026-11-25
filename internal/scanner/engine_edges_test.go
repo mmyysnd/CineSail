@@ -74,6 +74,61 @@ func TestArtChangeIncrementsOnceAndNFORefreshesCreditsAndGenres(t *testing.T) {
 	if err := d.Read.QueryRowContext(ctx, "SELECT c.role FROM credits c JOIN people p ON p.id=c.person_id WHERE c.item_id=? AND p.name='Lin' AND c.kind='actor'", itemID).Scan(&actorRole); err != nil || actorRole != "Captain" {
 		t.Fatalf("actor role=%s err=%v", actorRole, err)
 	}
+	// 类型保持来源里的先后顺序：排在第一个的是主要类型，卡片上只显示它。
+	var ordered string
+	if err := d.Read.QueryRowContext(ctx, "SELECT group_concat(name,',') FROM (SELECT g.name FROM item_genres ig JOIN genres g ON g.id=ig.genre_id WHERE ig.item_id=? ORDER BY ig.position)", itemID).Scan(&ordered); err != nil || ordered != "Comedy,Adventure" {
+		t.Fatalf("genre order=%s err=%v", ordered, err)
+	}
+}
+
+func TestSeriesAndSeasonsAreUhdWhenAnyEpisodeIs(t *testing.T) {
+	e, d, root, id := scanTest(t, "series")
+	ctx := context.Background()
+	put(t, filepath.Join(root, "Show", "Season 01", "Show - S01E01.mkv"), "first episode")
+	put(t, filepath.Join(root, "Show", "Season 02", "Show - S02E01.mkv"), "second episode")
+	if _, err := e.Scan(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	flags := func() string {
+		t.Helper()
+		var text string
+		if err := d.Read.QueryRowContext(ctx, "SELECT group_concat(label,' ') FROM (SELECT type||coalesce(season_number,'')||'='||is_uhd AS label FROM items WHERE type IN ('series','season') ORDER BY type DESC,season_number)").Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if got := flags(); got != "series=0 season1=0 season2=0" {
+		t.Fatalf("without a 4K episode: %s", got)
+	}
+	// 探测结果写在分集上；这里直接把第二季那一集标成 4K，再扫描一次看汇总。
+	if _, err := d.Write.ExecContext(ctx, "UPDATE items SET is_uhd=1 WHERE type='episode' AND season_number=2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.refreshCounts(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := flags(); got != "series=1 season1=0 season2=1" {
+		t.Fatalf("with a 4K episode in season 2: %s", got)
+	}
+}
+
+func TestSeasonCountLeavesOutSpecials(t *testing.T) {
+	e, d, root, id := scanTest(t, "series")
+	ctx := context.Background()
+	put(t, filepath.Join(root, "Show", "Season 00", "Show - S00E01.mkv"), "special")
+	put(t, filepath.Join(root, "Show", "Season 01", "Show - S01E01.mkv"), "first episode")
+	put(t, filepath.Join(root, "Show", "Season 02", "Show - S02E01.mkv"), "second episode")
+	if _, err := e.Scan(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	var seasons, episodes int
+	if err := d.Read.QueryRowContext(ctx, "SELECT season_count,child_count FROM items WHERE type='series'").Scan(&seasons, &episodes); err != nil {
+		t.Fatal(err)
+	}
+	// 卡片上写的"2 季"只数正片的季；特别篇仍然算在集数里。
+	if seasons != 2 || episodes != 3 {
+		t.Fatalf("seasons=%d episodes=%d, want 2 and 3", seasons, episodes)
+	}
 }
 
 func TestEmptyRootProtectsRecordsAndNonEmptyRootMarksMissingThenRestores(t *testing.T) {

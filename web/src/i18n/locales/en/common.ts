@@ -33,6 +33,7 @@ const messages: Messages<typeof base> = {
   'act.fav': 'Add to favorites',
   'act.unfav': 'Remove from favorites',
   'act.markSeen': 'Mark as watched',
+  'act.markUnseen': 'Mark as unwatched',
   'act.backHome': 'Back to Home',
   'act.browse': 'Browse',
   'act.back': 'Back',

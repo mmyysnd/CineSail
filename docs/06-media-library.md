@@ -253,7 +253,7 @@
 | `rating`；`ratings/rating/value`（优先 `default="true"`，其次 `name="themoviedb"`、`imdb`） | `rating`（换算到 0–10） |
 | `mpaa` / `certification` | `content_rating` |
 | `runtime`（分钟） | `runtime_ms`（仅在媒体时长未知时使用） |
-| `genre`（可多个，或以 `/`、`,` 分隔） | 类型 |
+| `genre`（可多个，或以 `/`、`,` 分隔） | 类型；保留 NFO 里的先后顺序，第一个是主要类型（卡片上只显示它） |
 | `studio`（可多个） | `studios` |
 | `country`（可多个） | `countries` |
 | `set/name` 或 `set` | `collection` |
@@ -315,6 +315,8 @@
   - 有杜比视界配置记录 → `dv`；同时带 HDR10 或 HLG 兼容层（配置 8.1 / 8.4 等）时记为 `dv+hdr10` / `dv+hlg`。
 - 杜比全景声：TrueHD 或 E-AC-3 音轨的配置信息含 Atmos 标识时 `atmos = true`。
 - 规格标签（Badge）由默认版本得出：`dv`、`hdr10` / `hdr10plus` / `hlg`、`4k`（宽 ≥ 3800 或高 ≥ 2100）、`hd`（高 ≥ 700 且非 4K）、`atmos`、`7.1` / `5.1`（默认音轨声道数）。
+- 剧集自己没有文件：它的规格标签取第一集（按季号、集号；特别篇排在最后）的默认版本；它算不算 4K（分类页的 4K 筛选）看其下有没有任何一集达到 4K。
+- 剧集卡片上的"N 季"只数还有分集的正片季，特别篇（第 0 季）不计；详情页的季选择里特别篇排在最后。
 
 ## 11. 扫描流程
 

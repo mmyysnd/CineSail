@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, shallowRef } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, shallowRef } from 'vue'
 
 /** 每次重试取消上一次请求，离开页面时同时取消，避免旧响应覆盖新状态。 */
 export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>) {
@@ -21,6 +21,7 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>) {
       if (controller === current) loading.value = false
     }
   }
-  onBeforeUnmount(() => controller?.abort())
+  // 组件卸载时它的作用域随之结束；在组件之外使用时由调用方的作用域决定。
+  if (getCurrentScope()) onScopeDispose(() => controller?.abort())
   return { data, loading, error, reload }
 }

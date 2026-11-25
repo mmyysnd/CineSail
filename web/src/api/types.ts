@@ -52,6 +52,130 @@ export interface HomeRow {
   items: ItemCard[]
 }
 
+/** 首页大图里的条目：卡片信息加一段简介，一定带背景图。 */
+export interface HeroItem extends ItemCard {
+  overview?: string
+}
+
+export interface Home {
+  hero: HeroItem[]
+  rows: HomeRow[]
+}
+
+/** 分类页顶部的信息：条目总数、出现过的类型（普通视频分类是一级子文件夹名）、是否有 4K 内容。 */
+export interface LibraryInfo extends LibraryRef {
+  total: number
+  genres: { name: string; count: number }[]
+  hasUhd: boolean
+}
+
+export type LibrarySort = 'added' | 'year' | 'rating' | 'name'
+
+/** 分页列表。 */
+export interface Page<T> {
+  items: T[]
+  total: number
+}
+
+export interface Person {
+  id: number
+  name: string
+  role?: string
+  image?: string
+}
+
+export interface Season {
+  number: number
+  /** 资料里的季名，没有资料时是 "Season N"。界面按季号显示翻译好的"第 N 季"，不直接用它。 */
+  title: string
+  episodeCount: number
+  art: Art
+}
+
+export interface VideoInfo {
+  codec: string
+  width: number
+  height: number
+  /** 空字符串表示普通动态范围。 */
+  hdr: string
+  bitDepth?: number
+  fps?: number
+}
+
+export interface AudioTrack {
+  index: number
+  codec: string
+  channels: number
+  language?: string
+  title?: string
+  isDefault: boolean
+  atmos?: boolean
+}
+
+export interface SubtitleTrack {
+  /** 内嵌字幕是 e:<流序号>，外挂字幕是 x:<编号>。 */
+  ref: string
+  language?: string
+  title?: string
+  format: string
+  text: boolean
+  isDefault: boolean
+  forced: boolean
+  external: boolean
+}
+
+/** 一个可播放的文件。响应里不含文件路径。 */
+export interface Version {
+  id: number
+  label: string
+  partNumber?: number
+  isDefault: boolean
+  /** 远端片源：媒体信息要到首次播放时才知道。 */
+  remote: boolean
+  probed: boolean
+  container?: string
+  sizeBytes?: number
+  durationMs?: number
+  /** 单位 bps（比特每秒）。 */
+  bitrate?: number
+  video?: VideoInfo
+  audio: AudioTrack[]
+  subtitles: SubtitleTrack[]
+}
+
+export interface ItemDetail extends ItemCard {
+  originalTitle?: string
+  overview?: string
+  tagline?: string
+  contentRating?: string
+  premiered?: string
+  studios?: string[]
+  /** 全部类型，顺序同卡片；没有时是空数组。 */
+  genres: string[]
+  cast: Person[]
+  directors: Person[]
+  /** 只有剧集才有。 */
+  seasons?: Season[]
+  /** 电影、分集、普通视频才有。 */
+  versions?: Version[]
+  /** 文件所在位置，只对管理员返回。 */
+  path?: string
+}
+
+export interface Episode {
+  id: number
+  season: number
+  episode: number
+  /** 一个文件含多集时的最后一集。 */
+  episodeEnd?: number
+  title: string
+  overview?: string
+  runtimeMs?: number
+  premiered?: string
+  art: Art
+  user?: UserState
+}
+
 /** 当前登录的用户。 */
 export interface SessionUser {
   id: number

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -489,13 +488,13 @@ func saveMetadata(ctx context.Context, tx *sql.Tx, id int64, item Item) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM item_genres WHERE item_id=?", id); err != nil {
 		return err
 	}
+	// 类型按来源里的先后顺序保存：排在第一个的是主要类型，卡片上只显示它。
 	genres := append(append([]string{}, item.Genres...), item.Metadata.Genres...)
-	sort.Strings(genres)
-	for _, genre := range genres {
+	for position, genre := range genres {
 		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO genres(name) VALUES(?)", genre); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO item_genres(item_id,genre_id) SELECT ?,id FROM genres WHERE name=?", id, genre); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO item_genres(item_id,genre_id,position) SELECT ?,id,? FROM genres WHERE name=?", id, position, genre); err != nil {
 			return err
 		}
 	}
@@ -547,6 +546,6 @@ func saveSubtitles(ctx context.Context, tx *sql.Tx, id int64, subtitles []Subtit
 	return nil
 }
 func (e *Engine) refreshCounts(ctx context.Context, id int64) error {
-	_, err := e.database.Write.ExecContext(ctx, `UPDATE items SET child_count=(SELECT count(*) FROM items child WHERE child.type='episode' AND child.missing_since IS NULL AND ((items.type='series' AND child.series_id=items.id) OR (items.type='season' AND child.parent_id=items.id))),season_count=(SELECT count(*) FROM items child WHERE child.type='season' AND child.parent_id=items.id AND child.missing_since IS NULL),added_at=coalesce((SELECT max(child.added_at) FROM items child WHERE child.type='episode' AND child.series_id=items.id AND child.missing_since IS NULL),added_at) WHERE library_id=? AND type IN ('series','season')`, id)
+	_, err := e.database.Write.ExecContext(ctx, `UPDATE items SET child_count=(SELECT count(*) FROM items child WHERE child.type='episode' AND child.missing_since IS NULL AND ((items.type='series' AND child.series_id=items.id) OR (items.type='season' AND child.parent_id=items.id))),season_count=(SELECT count(*) FROM items child WHERE child.type='season' AND child.parent_id=items.id AND child.missing_since IS NULL AND coalesce(child.season_number,0)>0 AND EXISTS(SELECT 1 FROM items ep WHERE ep.type='episode' AND ep.parent_id=child.id AND ep.missing_since IS NULL)),added_at=coalesce((SELECT max(child.added_at) FROM items child WHERE child.type='episode' AND child.series_id=items.id AND child.missing_since IS NULL),added_at),is_uhd=EXISTS(SELECT 1 FROM items child WHERE child.type='episode' AND child.missing_since IS NULL AND child.is_uhd=1 AND ((items.type='series' AND child.series_id=items.id) OR (items.type='season' AND child.parent_id=items.id))) WHERE library_id=? AND type IN ('series','season')`, id)
 	return err
 }

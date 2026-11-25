@@ -67,13 +67,13 @@ interface ItemCard {
   year?: number
   rating?: number
   runtimeMs?: number
-  seasonCount?: number          // 剧集
-  episodeCount?: number         // 剧集
-  genres?: string[]             // 最多 3 个
-  badges: Badge[]               // 规格标签
+  seasonCount?: number          // 剧集：还有分集的正片季数，特别篇（第 0 季）不计
+  episodeCount?: number         // 剧集、季：其下的分集数
+  genres?: string[]             // 最多 3 个，按来源里的先后顺序；第一个是主要类型，卡片上只显示它
+  badges: Badge[]               // 规格标签，按默认版本算；剧集取第一集（特别篇排在最后）的默认版本
   art: Art
-  series?: { id: number; title: string; season: number; episode: number; episodeTitle?: string }  // 分集卡片
-  user?: UserState              // 仅登录用户
+  series?: { id: number; title: string; season: number; episode: number; episodeTitle?: string }  // 季与分集：所属剧集（季的 episode 为 0）
+  user?: UserState              // 仅登录用户；访客的响应里没有这个字段
 }
 
 type Badge = 'dv' | 'hdr10' | 'hdr10plus' | 'hlg' | '4k' | 'hd' | 'atmos' | '5.1' | '7.1'
@@ -86,7 +86,7 @@ interface Art {                  // 值为图片接口地址（不含宽度参�
 
 interface UserState {
   favorite: boolean
-  played: boolean
+  played: boolean               // 剧集与季：其下可见的分集全部看完才为 true
   positionMs: number
   durationMs: number
   lastPlayedAt?: number
@@ -95,7 +95,9 @@ interface UserState {
 interface Person { id: number; name: string; role?: string; image?: string }
 ```
 
-图片地址形如 `/api/images/items/123/poster?v=4`，前端追加 `&w=<宽度>`。
+图片地址形如 `/api/images/items/123/poster?v=4`，前端追加 `&w=<宽度>`。`v` 是不透明的版本标识，图片变了它就变，前端原样使用、不解析。
+
+季与分集卡片的图片：自己没有海报时 `poster` 用所属剧集的海报；`backdrop` 用所属剧集的背景图；分集没有缩略图而剧集有背景图时，`thumb` 仍给出分集自己的缩略图地址，由图片接口回退到剧集背景图（见第 8 节）。
 
 ## 3. 启动与初始化
 
@@ -158,13 +160,15 @@ interface SetupRequest {
 | `GET /api/libraries/:id` | 浏览 | 分类信息与可用筛选项 |
 | `GET /api/libraries/:id/items` | 浏览 | 分类内条目（分页） |
 | `GET /api/items/:id` | 浏览 | 条目详情 |
-| `GET /api/items/:id/episodes?season=N` | 浏览 | 某季的分集 |
-| `GET /api/items/:id/related` | 浏览 | 相关推荐（最多 12 个 `ItemCard`） |
+| `GET /api/items/:id/episodes?season=N` | 浏览 | 某季的分集：`{ items: Episode[] }` |
+| `GET /api/items/:id/related` | 浏览 | 相关推荐：`{ items: ItemCard[] }`，最多 12 个 |
+
+本节全部接口都经过同一个可见性入口（`internal/library` 的 `Viewer`，见 `01-architecture.md` 第 3 节「条目可见性的单一入口」）：分类或条目对当前访问者不可见，与不存在一样返回 `404 not_found`；路径里的 id 写法不对（非正整数）同样是 `404`。查询参数写法不对返回 `400 bad_request`。
 
 ```ts
 // GET /api/home
 interface Home {
-  hero: HeroItem[]                    // 最多 6 个：有背景图的近期内容与高分内容混合
+  hero: HeroItem[]                    // 最多 6 个：有背景图的近期内容与高分内容交替取、去掉重复；只取电影与剧集
   rows: HomeRow[]                     // 已按展示顺序排好；空行不返回
 }
 interface HeroItem extends ItemCard { overview?: string; resume?: { itemId: number; label?: string } }
@@ -178,9 +182,9 @@ interface HomeRow {
 
 // GET /api/libraries/:id
 interface LibraryInfo extends LibraryRef {
-  total: number
-  genres: { name: string; count: number }[]   // 普通视频分类为一级子文件夹
-  hasUhd: boolean
+  total: number                       // 分类里的顶层条目数（电影、剧集或普通视频；季与分集不计）
+  genres: { name: string; count: number }[]   // 按条目数从多到少，相同的按名称；普通视频分类为一级子文件夹
+  hasUhd: boolean                     // 有没有 4K 内容；没有时前端不显示 4K 筛选
 }
 
 // GET /api/libraries/:id/items
@@ -188,12 +192,20 @@ interface LibraryInfo extends LibraryRef {
 //   默认：sort=added, order=desc；name 默认 asc
 ```
 
+分类内条目的规则：
+
+- 只返回顶层条目（电影分类是电影，剧集分类是剧集，普通视频分类是视频）。
+- `genre` 按名称精确匹配，最长 100 字符；不存在的类型返回空列表而不是错误。`uhd` 只接受 `1` 或 `0`；剧集只要有一集是 4K 就算。
+- 排序：`added` 入库时间（剧集按最新一集）、`year` 年份、`rating` 评分、`name` 排序标题。没有年份、评分的条目始终排在最后，不随 `order` 变化；相同的再按入库时间从新到旧。
+- `limit` 默认 60、最大 200（超过按 200 处理）；`offset` 超过总数时返回空的 `items` 与正确的 `total`。
+
 首页规则：
 
-- `resume`（仅登录用户）：有未看完进度的电影、普通视频；每部剧集只出现一次——有未看完的分集则取最近观看的那一集，否则取最近看完一集之后的下一集。按最近观看时间倒序，最多 20 个。
+- 行的顺序：`resume` → `recent` → 各个电影、剧集分类（按分类排序）→ `top` → 各个普通视频分类。
+- `resume`（仅登录用户；随播放进度在阶段 6 接入，在那之前不返回）：有未看完进度的电影、普通视频；每部剧集只出现一次——有未看完的分集则取最近观看的那一集，否则取最近看完一集之后的下一集。按最近观看时间倒序，最多 20 个。`HeroItem.resume` 同样在阶段 6 接入。
 - `recent`：全部可见分类中最近入库的电影与剧集（剧集按最新一集的入库时间），最多 20 个。
 - `library:<id>`：该分类最近入库的 20 个。普通视频分类 `style = wide`，并排在 `top` 之后。
-- `top`：全部可见电影与剧集中评分最高的 10 个（要求有评分）；不足 5 个时不返回。
+- `top`：全部可见电影与剧集中评分最高的 10 个（要求有评分），`style = ranked`；不足 5 个时不返回。
 
 ```ts
 // GET /api/items/:id
@@ -204,13 +216,13 @@ interface ItemDetail extends ItemCard {
   contentRating?: string
   premiered?: string
   studios?: string[]
-  genres: string[]                    // 全部
+  genres: string[]                    // 全部，顺序同卡片
   cast: Person[]                      // 演员，最多 30
-  directors: Person[]
-  seasons?: { number: number; title: string; episodeCount: number; art: Art }[]   // 剧集
-  versions?: Version[]                // 电影、分集、普通视频
-  resume?: { itemId: number; positionMs: number; durationMs: number; label?: string }  // 播放按钮指向哪里
-  next?: { itemId: number }           // 分集：下一集
+  directors: Person[]                 // 不带 role
+  seasons?: { number: number; title: string; episodeCount: number; art: Art }[]   // 剧集：只列还有分集的季，特别篇（number = 0）排在最后；title 是资料里的季名（没有资料时是 "Season N"），界面按季号显示"第 N 季"
+  versions?: Version[]                // 电影、分集、普通视频：默认版本在前；分段影片按段号
+  resume?: { itemId: number; positionMs: number; durationMs: number; label?: string }  // 播放按钮指向哪里（阶段 6 接入）
+  next?: { itemId: number }           // 分集：下一集（阶段 6 接入）
   path?: string                       // 仅管理员可见
 }
 
@@ -222,12 +234,12 @@ interface Version {
   remote: boolean                     // .strm 指向网络地址
   probed: boolean                     // 远端片源首次播放前为 false，下列技术字段缺省
   container?: string
-  sizeBytes?: number
+  sizeBytes?: number                  // .strm 指向本机文件时是目标文件的大小；指向网络地址时缺省
   durationMs?: number
   bitrate?: number
   video?: { codec: string; width: number; height: number; hdr: string; bitDepth?: number; fps?: number }
   audio: AudioTrack[]
-  subtitles: SubtitleTrack[]          // 内嵌与外挂合并
+  subtitles: SubtitleTrack[]          // 内嵌与外挂合并：内嵌在前，ref 为 e:<流序号>；外挂在后，ref 为 x:<编号>
 }
 interface AudioTrack { index: number; codec: string; channels: number; language?: string; title?: string; isDefault: boolean; atmos?: boolean }
 interface SubtitleTrack { ref: string; language?: string; title?: string; format: string; text: boolean; isDefault: boolean; forced: boolean; external: boolean }
@@ -239,6 +251,13 @@ interface Episode {
   art: Art; user?: UserState
 }
 ```
+
+详情、分集与相关推荐的规则：
+
+- 季与分集的 id 也可以查详情：响应的 `type` 是 `season` / `episode`，`series` 指向所属剧集。它们没有自己的页面，前端据此转到剧集详情并停在对应的季（集）上。
+- 响应里不出现文件路径；`path` 只对管理员给出。
+- `episodes`：`:id` 必须是剧集，否则 `404`。`season` 是季号（`0` 是特别篇），缺省时取第一个正片季（没有正片季时取特别篇）；不存在的季返回空列表。分集按集号排序。没有标题的分集 `title` 为空字符串，前端只显示"第 N 集"。
+- `related`：同一种形态（电影对电影、剧集对剧集、视频对视频）、类型有重合的可见条目；重合多的在前，其次按评分、入库时间。没有类型的条目、季与分集返回空列表。
 
 ## 6. 搜索
 
@@ -285,6 +304,13 @@ interface SearchResult {
 | `DELETE /api/me/history` | 用户 | 清空 |
 | `PUT /api/me/played/:itemId` | 用户 | `{ played: boolean }`；对剧集或季操作时作用于其下全部分集 |
 
+收藏与已看（阶段 4 提供这三个写入接口，列表与历史在阶段 5 接入）：
+
+- 成功都返回 `204`。访客没有个人数据，返回 `401 unauthorized`；条目对当前用户不可见与不存在一样返回 `404 not_found`。
+- 收藏记录在电影、剧集、普通视频上；对季或分集操作返回 `400 bad_request`。重复加入不改变原来的收藏时间；取消一个没有收藏的条目同样成功。
+- `played` 必须给出，否则 `400 bad_request`。已看记录在电影、分集、普通视频上；对剧集或季操作时逐一写到其下全部可见的分集上，剧集与季自己的 `user.played` 由分集汇总得出（全部看完才为 `true`）。
+- 手动标记不算一次播放：不计入播放次数，也不进入观看历史；同时把续播位置归零（标成未看也一样）。
+
 ## 8. 图片
 
 | 方法与路径 | 级别 | 说明 |
@@ -295,8 +321,9 @@ interface SearchResult {
 - `w` 归并到固定档位：`160`、`320`、`480`、`780`、`1280`、`1920`（向上取最近档，不超过原图宽度）；缺省为原图。
 - 输出 JPEG（质量 82）；带透明通道的原图输出 PNG；无法解码的格式原样返回。
 - 响应头 `Cache-Control: public, max-age=31536000, immutable`（地址里的 `v` 随图片变化而变化）。访客关闭时为 `private`。
-- 条目不可见或无图返回 `404`，前端显示缺图占位。
+- 条目不可见或无图返回 `404`，前端显示缺图占位。图片与条目走同一个可见性入口（见第 5 节），不另做判断。
 - 分集没有缩略图时回退到所属剧集的背景图。
+- 人物头像只在这个人出现在访问者可见的条目里时给出，否则 `404`。
 
 ## 9. 播放
 
