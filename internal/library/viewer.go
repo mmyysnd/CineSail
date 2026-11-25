@@ -2,6 +2,8 @@ package library
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/mmyysnd/CineSail/internal/auth"
@@ -26,6 +28,10 @@ func (s *Service) Viewer(ctx context.Context, userID int64, admin bool, policy a
 	if err != nil {
 		return Viewer{}, err
 	}
+	return newViewer(userID, admin, refs), nil
+}
+
+func newViewer(userID int64, admin bool, refs []Ref) Viewer {
 	ids := make([]string, len(refs))
 	for i, ref := range refs {
 		ids[i] = itoa(ref.ID)
@@ -34,7 +40,62 @@ func (s *Service) Viewer(ctx context.Context, userID int64, admin bool, policy a
 	if len(ids) > 0 {
 		viewer.scope = "(" + strings.Join(ids, ",") + ")"
 	}
-	return viewer, nil
+	return viewer
+}
+
+// PublicViewer 是"所有人"这个访问者：只看得到访客设置和每一个普通账户都看得到的分类。
+// 不登录也能看到的内容（登录页的海报墙）以它为入口，只对部分人开放的分类不在其中。
+func (s *Service) PublicViewer(ctx context.Context, guest auth.Policy) (Viewer, error) {
+	policies, err := s.accountPolicies(ctx)
+	if err != nil {
+		return Viewer{}, err
+	}
+	refs, err := References(ctx, s.Database, guest, false)
+	if err != nil {
+		return Viewer{}, err
+	}
+	open := make([]Ref, 0, len(refs))
+	for _, ref := range refs {
+		everyone := true
+		for _, policy := range policies {
+			if !policy.CanSeeLibrary(ref.ID) {
+				everyone = false
+				break
+			}
+		}
+		if everyone {
+			open = append(open, ref)
+		}
+	}
+	return newViewer(0, false, open), nil
+}
+
+// accountPolicies 读出每个普通账户的播放设置（管理员始终看得到全部分类，不用算）。
+func (s *Service) accountPolicies(ctx context.Context) ([]auth.Policy, error) {
+	rows, err := s.Database.Read.QueryContext(ctx, "SELECT policy FROM users WHERE role<>'admin'")
+	if err != nil {
+		return nil, fmt.Errorf("read account policies: %w", err)
+	}
+	defer rows.Close()
+	var policies []auth.Policy
+	for rows.Next() {
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			return nil, fmt.Errorf("read account policy: %w", err)
+		}
+		// 与登录时读取账户设置的做法一致；读不懂的设置按"什么都看不到"算，宁可少给。
+		var policy auth.Policy
+		if json.Unmarshal([]byte(raw), &policy) != nil {
+			policy = auth.Policy{}
+		} else if policy, err = auth.NormalizePolicy(policy); err != nil {
+			policy = auth.Policy{}
+		}
+		policies = append(policies, policy)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("read account policies: %w", err)
+	}
+	return policies, nil
 }
 
 // Library 返回一个可见分类；不可见与不存在不作区分。

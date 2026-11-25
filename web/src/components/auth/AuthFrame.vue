@@ -1,19 +1,51 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import { fetchWall } from '@/api/wall'
 import Logo from '@/components/base/Logo.vue'
 import LangMenu from '@/components/shell/LangMenu.vue'
 import ThemeToggle from '@/components/shell/ThemeToggle.vue'
+import { useSiteStore } from '@/stores/site'
 
 defineProps<{
   wide?: boolean
   /** 不要顶栏：初始化向导的第一步就是选语言和外观，不需要再放一份。 */
   plain?: boolean
 }>()
+
+/** 一列 12 张，与原型一致。 */
+const TILES = 12
+const posters = ref<string[]>([])
+const site = useSiteStore()
+const loading = new AbortController()
+
+/**
+ * 第 column 列第 tile 张放哪张海报（都从 0 数起）。排法与原型一致：每列顺着往下排，相邻两列错开 5 张。
+ * 海报不够排满一列时，空出来的位置留给渐变色块，同一列里不会重复出现同一张。
+ */
+function posterAt(column: number, tile: number): string | undefined {
+  return posters.value[(column * 5 + tile) % Math.max(posters.value.length, TILES)]
+}
+
+function reveal(event: Event) {
+  ;(event.target as HTMLElement).classList.add('on')
+}
+
+// 海报墙只是背景：取不到就保持色块，不提示也不重试。初始化完成之前片库是空的，不用去取。
+onMounted(async () => {
+  if (!site.setupDone) return
+  try {
+    posters.value = await fetchWall(loading.signal)
+  } catch {
+    posters.value = []
+  }
+})
+onBeforeUnmount(() => loading.abort())
 </script>
 
 <template>
   <main class="auth" :class="{ plain }">
-    <!-- 片库的海报要登录后才能读取，这里用抽象的渐变色块铺成海报墙。 -->
+    <!-- 海报墙：底下是抽象的渐变色块，片库里有海报时盖在上面淡入；没有海报、加载失败时留着色块。 -->
     <div class="wall" aria-hidden="true">
       <div
         v-for="column in 9"
@@ -21,7 +53,16 @@ defineProps<{
         class="wall-col"
         :style="{ '--d': `${58 + (column - 1) * 9}s`, '--o': column % 2 ? 1 : -1 }"
       >
-        <span v-for="tile in 12" :key="tile" class="wall-tile" :class="`tone-${(column + tile) % 4}`" />
+        <span v-for="tile in TILES" :key="tile" class="wall-tile" :class="`tone-${(column + tile) % 4}`">
+          <img
+            v-if="posterAt(column - 1, tile - 1)"
+            :src="posterAt(column - 1, tile - 1)"
+            alt=""
+            loading="lazy"
+            decoding="async"
+            @load="reveal"
+          />
+        </span>
       </div>
     </div>
     <div class="wall-scrim" aria-hidden="true" />
@@ -53,6 +94,9 @@ defineProps<{
   display: grid;
   grid-template-columns: repeat(9, 1fr);
   gap: 16px;
+  /* 各列比墙高得多：让它们在墙上垂直居中、上下多出一样长，再各自上下漂移。
+     原型是顶端对齐，漂移到靠下的一头时列的顶端会掉进屏幕里露出空白（刚进页面时一半的列正好在那一头）。 */
+  align-content: center;
   transform: rotate(-8deg) scale(1.08);
   opacity: 0.85;
   pointer-events: none;
@@ -64,10 +108,25 @@ defineProps<{
   animation: drift var(--d) linear infinite alternate;
 }
 .wall-tile {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   aspect-ratio: 2/3;
   border-radius: 14px;
   background: linear-gradient(150deg, var(--surface-3), var(--accent-soft));
+}
+/* 海报盖在色块上，加载完成后淡入（与其他图片的淡入一致）。 */
+.wall-tile > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+}
+.wall-tile > img.on {
+  opacity: 1;
 }
 .wall-tile.tone-1 {
   background: linear-gradient(30deg, var(--accent-soft), var(--surface));

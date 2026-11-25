@@ -195,6 +195,11 @@ export interface Bootstrap {
   plugins: { id: string; version: string; entry: string; scopes: string[] }[]
 }
 
+/** 登录页海报墙：不登录也能读，所以只有图片地址。地址原样使用，不追加任何参数。 */
+export interface Wall {
+  posters: string[]
+}
+
 export interface SetupRequest {
   language: string
   theme: 'auto' | 'dark' | 'light'
