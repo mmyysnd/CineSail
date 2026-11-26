@@ -10,6 +10,10 @@ import type {
   ItemDetail,
   LibraryInfo,
   LibrarySort,
+  PlaybackInfo,
+  PlaybackProgress,
+  PlaybackStart,
+  Resume,
   Page,
   Person,
   SearchCounts,
@@ -25,6 +29,7 @@ import type {
 } from '@/api/types'
 import { lang, type LangId } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
+import { mockClip, mockSubtitle } from './mockPlayback'
 import { mockArt, mockCatalog, mockEpisodeId, mockEpisodeTitle, mockLibraries, mockRows } from './mock'
 
 /** 每个请求等这么久再回答，好看清加载中的样子。 */
@@ -330,12 +335,19 @@ function detailOf(item: ItemCard): ItemDetail {
       detail.path = `/media/${libraryName}/${folder}/${folder}.mkv`
     }
   }
+  detail.resume = resumeOf(item)
   return personal(detail)
 }
 
 function episodeDetail(found: { series: ItemCard; episode: Episode }): ItemDetail {
   const { series, episode } = found
+  const state = signedIn() ? stateOf(episode.id) : undefined
   return personal({
+    resume: {
+      itemId: episode.id,
+      positionMs: state && !state.played ? state.positionMs : 0,
+      durationMs: state?.durationMs || (episode.runtimeMs ?? 0),
+    },
     id: episode.id,
     type: 'episode',
     libraryId: series.libraryId,
@@ -367,7 +379,7 @@ function home(): Home {
   const hero: HeroItem[] = [101, 201, 105, 302, 202]
     .map(byId)
     .filter(present)
-    .map((item) => ({ ...personal(item), overview: overviewOf(item.id) }))
+    .map((item) => ({ ...personal(item), overview: overviewOf(item.id), resume: resumeOf(item) }))
 
   const rows: HomeRow[] = mockRows(lang.value).map((row) => ({
     ...row,
@@ -665,10 +677,140 @@ function setPlayed(item: ItemCard, played: boolean): void {
   for (const id of ids) Object.assign(stateOf(id), { played, positionMs: 0 })
 }
 
-type Handler = (id: number, url: URL, init: RequestInit) => Response
+type Handler = (id: number, url: URL, init: RequestInit) => Response | Promise<Response>
+
+// ── 播放
+/** "播放"按钮指向哪里：电影与视频是自己；剧集是正在看的那一集，没有就是第一集。 */
+function resumeOf(item: ItemCard): Resume | undefined {
+  let target = item.id
+  let label: string | undefined
+  let runtime = item.runtimeMs ?? 0
+  if (item.type === 'series') {
+    const season = seasonNumbers(item)[0]
+    if (season === undefined) return undefined
+    let episode = episodeOf(item, season, 1)
+    if (signedIn()) {
+      for (const [id, state] of states) {
+        const found = state.positionMs > 0 && !state.played ? locateEpisode(id) : undefined
+        if (found?.series.id === item.id) episode = found.episode
+      }
+    }
+    target = episode.id
+    label = `S${episode.season} E${episode.episode}`
+    runtime = episode.runtimeMs ?? 0
+  }
+  const state = signedIn() ? stateOf(target) : undefined
+  const positionMs = state && !state.played ? state.positionMs : 0
+  return { itemId: target, positionMs, durationMs: state?.durationMs || runtime, label }
+}
+
+/** 这几个条目用来看播放失败时的各种说明。 */
+const PLAY_FAILS: Record<number, [status: number, code: string]> = {
+  103: [403, 'transcode_required'],
+  104: [503, 'ffmpeg_missing'],
+  402: [502, 'source_unreachable'],
+}
+const sessions = new Map<string, number>()
+
+async function startMock(init: RequestInit): Promise<Response> {
+  const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Partial<PlaybackStart>
+  const id = typeof body.itemId === 'number' ? body.itemId : 0
+  const episode = locateEpisode(id)
+  const item = episode ? undefined : find(id)
+  if (!episode && (!item || item.type === 'series')) return notFound()
+  const fail = PLAY_FAILS[id]
+  if (fail) return failure(fail[0], fail[1])
+  let url: string
+  try {
+    url = await mockClip()
+  } catch {
+    return failure(422, 'unsupported')
+  }
+  const sessionId = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+  sessions.set(sessionId, id)
+  let next: PlaybackInfo['item']['next']
+  if (episode) {
+    const { series, episode: ep } = episode
+    const following = locateEpisode(mockEpisodeId(series.id, ep.season, ep.episode + 1))
+    if (following) {
+      next = {
+        itemId: following.episode.id,
+        title: following.episode.title || `E${following.episode.episode}`,
+      }
+    }
+  }
+  const info: PlaybackInfo = {
+    sessionId,
+    mode: 'direct',
+    remote: false,
+    proxied: false,
+    live: false,
+    stream: { type: 'file', url },
+    startMs: body.startMs ?? 0,
+    item: episode
+      ? {
+          id,
+          type: 'episode',
+          title: episode.series.title,
+          subtitle: [`S${episode.episode.season} E${episode.episode.episode}`, episode.episode.title]
+            .filter(Boolean)
+            .join('　'),
+          art: { ...episode.episode.art, backdrop: episode.series.art.backdrop },
+          seriesId: episode.series.id,
+          season: episode.episode.season,
+          next,
+        }
+      : { id, type: item!.type, title: item!.title, year: item!.year, art: item!.art },
+    video: { codec: 'vp9', width: 1920, height: 1080, hdr: 'sdr' },
+    audio: { index: 0, tracks: [] },
+    subtitles: {
+      selected: body.prefs?.subtitleLang === 'off' ? 'off' : 'x:1',
+      burned: false,
+      tracks: [{ ...at(versionsOf(find(101)!), 0).subtitles[0]!, ref: 'x:1', url: mockSubtitle() }],
+    },
+    subtitleSearch: false,
+    versions: [],
+    qualities: [],
+    heartbeatSec: 10,
+  }
+  if (signedIn()) stateOf(id).lastPlayedAt = Math.floor(Date.now() / 1000)
+  return json(info)
+}
+
+function progressMock(sid: string, init: RequestInit): Response {
+  const id = sessions.get(sid)
+  if (id === undefined) return notFound()
+  const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Partial<PlaybackProgress>
+  if (signedIn() && typeof body.positionMs === 'number') {
+    const state = stateOf(id)
+    state.positionMs = body.ended ? 0 : body.positionMs
+    if (body.ended) state.played = true
+    if (body.durationMs) state.durationMs = body.durationMs
+    state.lastPlayedAt = Math.floor(Date.now() / 1000)
+  }
+  return done()
+}
 
 /** access：guest 不登录也能用，user 必须登录；不写时读取随意、其余操作要登录。 */
 const routes: [method: string, pattern: RegExp, run: Handler, access?: 'guest' | 'user'][] = [
+  ['POST', /^\/api\/playback\/start$/, (_id, _url, init) => startMock(init), 'guest'],
+  [
+    'POST',
+    /^\/api\/playback\/[0-9a-f]{32}\/progress$/,
+    (_id, url, init) => progressMock(url.pathname.split('/')[3] ?? '', init),
+    'guest',
+  ],
+  [
+    'POST',
+    /^\/api\/playback\/[0-9a-f]{32}\/stop$/,
+    (_id, url, init) => {
+      const sid = url.pathname.split('/')[3] ?? ''
+      const answer = progressMock(sid, init)
+      sessions.delete(sid)
+      return answer
+    },
+    'guest',
+  ],
   ['GET', /^\/api\/home$/, () => json(home())],
   // 登录页海报墙：与真实接口一样只给图片地址，取最近加入、带海报的电影与剧集，最多 24 张。
   [

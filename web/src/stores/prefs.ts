@@ -1,0 +1,48 @@
+import { defineStore } from 'pinia'
+import { reactive, watch } from 'vue'
+import { readPref, writePref } from '@/utils/storage'
+
+/** 播放器记在本机的偏好。只是偏好，不含任何账户信息。 */
+export interface PlayerPrefs {
+  volume: number
+  muted: boolean
+  rate: number
+  /** 字幕语言；off 表示默认不开字幕，空表示没有选过。 */
+  subtitleLang: string
+  audioLang: string
+  quality: string
+}
+
+const STORE_KEY = 'cs_player'
+
+/** 读出保存的偏好；内容不对的项目退回默认值。 */
+export function parsePrefs(raw: string | null): PlayerPrefs {
+  const prefs: PlayerPrefs = {
+    volume: 0.7,
+    muted: false,
+    rate: 1,
+    subtitleLang: '',
+    audioLang: '',
+    quality: '',
+  }
+  if (!raw) return prefs
+  try {
+    const saved = JSON.parse(raw) as Partial<Record<keyof PlayerPrefs, unknown>>
+    if (typeof saved.volume === 'number' && saved.volume >= 0 && saved.volume <= 1)
+      prefs.volume = saved.volume
+    if (typeof saved.muted === 'boolean') prefs.muted = saved.muted
+    if (typeof saved.rate === 'number' && saved.rate >= 0.25 && saved.rate <= 4) prefs.rate = saved.rate
+    if (typeof saved.subtitleLang === 'string') prefs.subtitleLang = saved.subtitleLang.slice(0, 16)
+    if (typeof saved.audioLang === 'string') prefs.audioLang = saved.audioLang.slice(0, 16)
+    if (typeof saved.quality === 'string') prefs.quality = saved.quality.slice(0, 16)
+  } catch {
+    // 存的内容读不出来：用默认值。
+  }
+  return prefs
+}
+
+export const usePrefsStore = defineStore('prefs', () => {
+  const player = reactive(parsePrefs(readPref(STORE_KEY)))
+  watch(player, (now) => writePref(STORE_KEY, JSON.stringify(now)), { deep: true })
+  return { player }
+})

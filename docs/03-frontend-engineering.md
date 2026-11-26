@@ -221,6 +221,16 @@ web/
 
 `useCapabilities` 探测内容：容器（mp4、webm、原生 HLS、MSE）；视频编码（H.264、HEVC、AV1、VP9，区分 8 位与 10 位、是否支持 HDR 与杜比视界）；音频编码（AAC、MP3、Opus、FLAC、AC-3、E-AC-3）；最大分辨率（取屏幕与 `MediaCapabilities` 的结果）。使用 `video.canPlayType`、`MediaSource.isTypeSupported`、`navigator.mediaCapabilities.decodingInfo`。
 
+**阶段 6 的落实情况**
+
+- 文件：`components/player/CsPlayer.vue`（Artplayer 的封装）、`views/player/PlayerView.vue`（会话、进度、失败处理、顶部栏、续播提示与下一集倒计时）、`views/player/ErrorLayer.vue`、`views/player/EpisodePanel.vue`、`styles/player.css`、`api/playback.ts`、`composables/useCapabilities.ts`、`stores/prefs.ts`、`utils/playback.ts`。顶部栏和续播提示内容很少，直接写在 `PlayerView` 里，没有单独拆文件。
+- 播放器代码（含 Artplayer）单独成一个分包，进入 `/play/:id` 时才加载，不在首屏脚本里。
+- 这一版只有直接播放：没有带 hls.js（第 3 步的 `hls` 分支、第 6 步的切换随阶段 7 加入）。设置菜单里是字幕、播放速度、画面比例；音轨、画质、版本三项随阶段 7 加入。
+- 自动降级最多 2 次；断网（或浏览器报网络错误）时显示"网络中断"的失败层，网络恢复后自动从停下的位置接着放。
+- 进度上报返回 404（服务器重启过，或暂停太久会话被回收）时，在原位置悄悄重建会话，画面不中断。
+- 换集（下一集、选集面板）用 `router.replace`，同一个播放器实例换流，全屏不退出；返回时回到进入播放器之前的页面，直接打开播放地址的则去详情页。
+- 播放入口：详情页的"播放 / 继续播放"（剧集写"继续播放 S1 E3"，下面是进度条与剩余时间；选了版本时带 `?v=`）、首页大图的播放按钮、"继续观看"行的宽卡、分集列表的每一行、"我的 → 观看历史"的每一条。访客同样能看到播放按钮（访客不记进度）。
+
 播放器封装成一个组件 `CsPlayer`，对外只暴露 `source`、`subtitles`、`tracks` 等属性与事件；Artplayer 的实例只在这个组件和浏览器端插件接口里可见。
 
 ## 9. 表单与反馈

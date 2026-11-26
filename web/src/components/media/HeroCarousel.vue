@@ -153,7 +153,17 @@ onBeforeUnmount(() => {
         @focusin="held = true"
         @focusout="held = false"
       >
-        <Btn variant="solid" size="lg" :to="`/item/${current.id}`">{{ t('act.details') }}</Btn>
+        <Btn
+          v-if="current.resume"
+          variant="solid"
+          size="lg"
+          icon="play"
+          :icon-size="20"
+          :to="`/play/${current.resume.itemId}`"
+        >
+          {{ t(current.resume.positionMs > 0 ? 'act.resume' : 'act.play') }}
+        </Btn>
+        <Btn size="lg" class="glassy" :to="`/item/${current.id}`">{{ t('act.details') }}</Btn>
         <FavButton :item="current" />
       </div>
     </div>

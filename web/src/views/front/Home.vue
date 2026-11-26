@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
           <WideCard
             v-else-if="row.style === 'wide'"
             :item="item"
-            :to="`/item/${item.id}`"
+            :to="row.kind === 'resume' ? `/play/${item.id}` : `/item/${item.id}`"
             :resume="row.kind === 'resume'"
           />
           <Poster v-else :item="item" :to="`/item/${item.id}`" />

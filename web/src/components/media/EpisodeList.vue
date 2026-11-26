@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Episode, Season } from '@/api/types'
 import Dropdown from '@/components/base/Dropdown.vue'
@@ -120,11 +121,12 @@ function progress(episode: Episode): number | null {
 
     <!-- 换季时列表整个重建，各集重新依次进入。 -->
     <div v-else :key="season" class="eps reveal">
-      <div
+      <RouterLink
         v-for="(episode, i) in episodes"
         :id="`ep-${episode.id}`"
         :key="episode.id"
         class="ep"
+        :to="`/play/${episode.id}`"
         :style="{ '--i': Math.min(i, 10) }"
       >
         <div class="ep-th">
@@ -134,6 +136,7 @@ function progress(episode: Episode): number | null {
             shape="wide"
             :sizes="SIZES.episode"
           />
+          <span class="wplay"><Icon name="play" :size="20" /></span>
           <div v-if="progress(episode) !== null" class="prog">
             <i :style="{ width: `${progress(episode)}%` }" />
           </div>
@@ -151,7 +154,7 @@ function progress(episode: Episode): number | null {
           <p v-if="episode.overview">{{ episode.overview }}</p>
           <span v-if="episode.runtimeMs" class="ep-d">{{ formatDuration(episode.runtimeMs) }}</span>
         </div>
-      </div>
+      </RouterLink>
     </div>
   </section>
 </template>
@@ -175,9 +178,19 @@ function progress(episode: Episode): number | null {
   border-radius: var(--r-l);
   transition: background var(--t-fast);
 }
-/* 可以点的分集（接通播放之后）悬停时才有底色。 */
 a.ep:hover {
   background: var(--fill);
+}
+.ep-th .wplay {
+  left: 50%;
+  top: 50%;
+  bottom: auto;
+  margin: -22px 0 0 -22px;
+}
+a.ep:hover .wplay,
+a.ep:focus-visible .wplay {
+  opacity: 1;
+  transform: none;
 }
 .ep-th {
   position: relative;

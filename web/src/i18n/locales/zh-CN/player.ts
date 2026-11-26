@@ -21,6 +21,21 @@ const messages = {
   'pl.restart': '从头播放',
   'pl.upNext': '即将播放下一集',
   'pl.playing': '正在播放',
+  'pl.upNextIn': '{n} 秒后播放下一集',
+  'pl.playNow': '立即播放',
+  'pl.err.unresolvable': '这个链接需要额外的解析插件才能播放。',
+  'pl.err.resolver_failed': '播放链接解析失败，请稍后再试。',
+  'pl.err.transcode_required': '这个视频需要转码才能在当前设备上播放，而当前账户没有这项权限。',
+  'pl.err.proxy_required': '这个视频需要经由服务器转发才能播放，而当前账户没有这项权限。',
+  'pl.err.busy': '服务器正忙，请稍后再试。',
+  'pl.err.stream_limit': '同时播放的设备数已达上限。请先在其他设备上停止播放。',
+  'pl.err.ffmpeg_missing': '服务器缺少播放这个视频所需的组件。',
+  'pl.err.transcode_failed': '视频处理失败。',
+  'pl.err.unsupported': '无法识别这个视频的格式。',
+  'pl.err.media_error': '当前浏览器无法播放这个视频。',
+  'pl.err.network': '网络连接中断了。网络恢复后会自动继续播放。',
+  'pl.err.not_found': '这个视频不存在，或者已经被移除。',
+  'pl.err.other': '播放没有成功，请稍后再试。',
 }
 
 export default messages

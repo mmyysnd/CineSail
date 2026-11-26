@@ -52,9 +52,18 @@ export interface HomeRow {
   items: ItemCard[]
 }
 
+/** "播放"按钮该播放哪个条目、从哪里继续。剧集指向接着该看的那一集，label 是它的简写（S1 E3）。 */
+export interface Resume {
+  itemId: number
+  positionMs: number
+  durationMs: number
+  label?: string
+}
+
 /** 首页大图里的条目：卡片信息加一段简介，一定带背景图。 */
 export interface HeroItem extends ItemCard {
   overview?: string
+  resume?: Resume
 }
 
 export interface Home {
@@ -213,6 +222,10 @@ export interface ItemDetail extends ItemCard {
   versions?: Version[]
   /** 文件所在位置，只对管理员返回。 */
   path?: string
+  /** 播放按钮指向哪里；没有可播放的文件时缺省。 */
+  resume?: Resume
+  /** 分集的下一集。 */
+  next?: { itemId: number }
 }
 
 export interface Episode {
@@ -320,4 +333,94 @@ export interface LibraryScanState {
   lastScanAt?: number
   lastScan?: ScanReport
   progress?: ScanProgress
+}
+
+// ── 播放
+
+export type PlayMode = 'direct' | 'remux' | 'audio' | 'video'
+
+/** 浏览器对一种视频编码的支持情况。 */
+export interface VideoCap {
+  codec: string
+  maxBitDepth: number
+  hdr: boolean
+  dv: boolean
+}
+
+/** 浏览器的播放能力，随"开始播放"的请求上报。 */
+export interface Capabilities {
+  containers: string[]
+  video: VideoCap[]
+  audio: string[]
+  maxWidth: number
+  maxHeight: number
+}
+
+export interface PlaybackStart {
+  itemId: number
+  versionId?: number
+  startMs?: number
+  audioIndex?: number
+  subtitle?: string
+  quality?: string
+  /** 自动降级时带上：上一次失败的播放方式。 */
+  failedMode?: PlayMode
+  prefs?: { audioLang?: string; subtitleLang?: string }
+  caps: Capabilities
+}
+
+/** 播放器里的一条字幕；能直接显示的带着地址。 */
+export interface PlaybackSubtitle extends SubtitleTrack {
+  url?: string
+}
+
+export interface PlaybackPicture {
+  codec: string
+  width: number
+  height: number
+  hdr: string
+}
+
+/** 播放器顶部栏与加载层显示的条目信息。分集的 title 是剧集名，subtitle 是"S1 E3　分集标题"。 */
+export interface PlaybackItem {
+  id: number
+  type: ItemType
+  title: string
+  subtitle?: string
+  year?: number
+  art: Art
+  seriesId?: number
+  season?: number
+  next?: { itemId: number; title: string }
+}
+
+/** 建立或切换播放会话后的响应。 */
+export interface PlaybackInfo {
+  sessionId: string
+  mode: PlayMode
+  remote: boolean
+  proxied: boolean
+  live: boolean
+  stream: { type: 'file' | 'hls'; url: string }
+  durationMs?: number
+  startMs: number
+  item: PlaybackItem
+  video?: PlaybackPicture
+  source?: PlaybackPicture
+  audio: { index: number; tracks: AudioTrack[] }
+  subtitles: { selected: string; burned: boolean; tracks: PlaybackSubtitle[] }
+  subtitleSearch: boolean
+  versions: { id: number; label: string }[]
+  qualities: { id: string; available: boolean }[]
+  heartbeatSec: number
+}
+
+export interface PlaybackProgress {
+  positionMs: number
+  paused?: boolean
+  ended?: boolean
+  /** 播放器量到的时长；服务端还不知道时长时采用。 */
+  durationMs?: number
+  /** 此刻选着的文本字幕（ref 或 off）。 */
+  subtitle?: string
 }

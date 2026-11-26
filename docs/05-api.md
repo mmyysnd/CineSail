@@ -457,7 +457,8 @@ interface PlaybackInfo {
   stream: { type: 'file' | 'hls'; url: string }      // url 为站内相对地址；浏览器直连远端时为远端地址
   durationMs?: number
   startMs: number
-  item: { id: number; title: string; subtitle?: string; art: Art; seriesId?: number; next?: { itemId: number; title: string } }
+  item: { id: number; type: ItemType; title: string; subtitle?: string; year?: number; art: Art; seriesId?: number; season?: number; next?: { itemId: number; title: string } }
+                                                     // 分集：title 是剧集名，subtitle 是"S1 E3　分集标题"；next 是下一集
   video?: { codec: string; width: number; height: number; hdr: string }      // 实际送达浏览器的画面
   source?: { codec: string; width: number; height: number; hdr: string }     // 源文件的画面
   audio: { index: number; tracks: AudioTrack[] }
@@ -469,7 +470,14 @@ interface PlaybackInfo {
 }
 ```
 
-`progress` 请求体：`{ positionMs, paused, ended? }`，返回 `204`。`stop` 请求体：`{ positionMs }`。两者都接受 `navigator.sendBeacon` 发出的请求（`Content-Type: text/plain`，内容为 JSON；此时以 Cookie + `sid` 校验，不要求 `X-Requested-With`）。
+`progress` 请求体：`{ positionMs, paused, ended?, durationMs?, subtitle? }`，返回 `204`（`durationMs` 是播放器量到的时长，服务端还不知道时长时采用；`subtitle` 是此刻选着的文本字幕 ref 或 `off`，用来记住字幕选择）。会话已经不存在时返回 `404 not_found`，播放器据此在原位置重新建立会话。`stop` 请求体：`{ positionMs }`。两者都接受 `navigator.sendBeacon` 发出的请求（`Content-Type: text/plain`，内容为 JSON；此时以 Cookie + `sid` 校验，不要求 `X-Requested-With`）。
+
+**阶段 6 的实现范围**（其余随阶段 7、9 加入）：`start`、`switch`、`progress`、`stop`、`/api/stream/:sid/file`、`/api/stream/:sid/proxy`、`/api/stream/:sid/subtitles/:ref.vtt`。
+
+- 只有外挂文本字幕带 `url`（形如 `/api/stream/<sid>/subtitles/x:<id>.vtt?v=<版本>`），由服务端即时转成 WebVTT，不落盘。
+- 流接口不接受任何地址参数：代理转发的地址只取自会话里记着的 `.strm` 目标。
+- 别人的会话、已结束的会话一律 `404 not_found`。
+- 浏览接口随之多出的字段：首页多一行 `{ key: 'resume', kind: 'resume', style: 'wide' }`（排在最前；条目是电影、普通视频或分集，点了直接播放）；`HeroItem.resume`、`ItemDetail.resume`（`{ itemId, positionMs, durationMs, label? }`：播放按钮该播哪个条目、从哪里继续；剧集的 `label` 是 `S1 E3`；没有可播放的文件时缺省）与分集详情的 `next`（`{ itemId }`）。
 
 ## 10. 管理后台
 

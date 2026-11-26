@@ -234,7 +234,7 @@ async function clearAll() {
           <h2>{{ day.label }}</h2>
           <div class="hist-list">
             <div v-for="item in day.items" :key="item.id" class="hist-item">
-              <RouterLink class="hist-link" :to="`/item/${item.id}`">
+              <RouterLink class="hist-link" :to="`/play/${item.id}`">
                 <div class="wrap">
                   <Art
                     :src="wideImage(item)"

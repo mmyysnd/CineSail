@@ -34,6 +34,8 @@ func run() error {
 	output := flag.String("output", "testdata", "generated testdata directory")
 	quick := flag.Bool("quick", false, "generate the short stage-3 demo set (skip 4K and long/GOP samples)")
 	showcase := flag.Bool("showcase", false, "generate only the showcase library used to look at the browsing pages")
+	playdemo := flag.Bool("playdemo", false, "generate only the playback demo library used to try the player")
+	remoteBase := flag.String("remote-base", "", "with --playdemo: base URL the remote .strm should point to")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected arguments")
@@ -64,6 +66,9 @@ func run() error {
 	}
 	if err = g.writeSubtitles(); err != nil {
 		return err
+	}
+	if *playdemo {
+		return g.playdemo(*remoteBase)
 	}
 	if *showcase {
 		return g.showcase()
