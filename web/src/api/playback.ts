@@ -1,8 +1,20 @@
-import type { PlaybackInfo, PlaybackProgress, PlaybackStart } from './types'
-import { post } from './client'
+import type { PlaybackInfo, PlaybackProgress, PlaybackStart, PlaybackSwitch } from './types'
+import { post, request } from './client'
 
 export function startPlayback(body: PlaybackStart, signal?: AbortSignal): Promise<PlaybackInfo> {
   return post<PlaybackInfo>('/api/playback/start', body, signal)
+}
+
+export function switchPlayback(
+  sessionId: string,
+  body: PlaybackSwitch,
+  signal?: AbortSignal,
+): Promise<PlaybackInfo> {
+  return post<PlaybackInfo>(`/api/playback/${sessionId}/switch`, body, signal)
+}
+
+export function streamStatus(sessionId: string): Promise<{ error?: string }> {
+  return request(`/api/stream/${sessionId}/status`)
 }
 
 export function reportProgress(sessionId: string, body: PlaybackProgress): Promise<void> {

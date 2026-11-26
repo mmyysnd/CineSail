@@ -312,8 +312,10 @@ func TestStartRemote(t *testing.T) {
 	}
 	_, err = w.start(reader, StartRequest{ItemID: 109, Caps: Capabilities{Containers: []string{"mp4"}}})
 	wantError(t, err, 503, "ffmpeg_missing")
-	_, err = w.start(admin, StartRequest{ItemID: 109, Caps: hls})
-	wantError(t, err, 503, "ffmpeg_missing")
+	info, err = w.start(admin, StartRequest{ItemID: 109, Caps: hls})
+	if err != nil || !info.Proxied || !strings.HasSuffix(info.Stream.URL, "/proxy/hls/index.m3u8") {
+		t.Fatalf("proxied HLS needs no FFmpeg: %+v %v", info, err)
+	}
 
 	// 直接播放失败后再来：地址还通，说明确实需要服务器处理；地址不通，就说片源没有响应。
 	_, err = w.start(reader, StartRequest{ItemID: 104, FailedMode: "direct"})
@@ -368,8 +370,11 @@ func TestStartSelections(t *testing.T) {
 	if info, _ = w.start(reader, StartRequest{ItemID: 101, Prefs: Prefs{SubtitleLang: "zh-Hans"}}); info.Subtitles.Selected != "x:9" {
 		t.Errorf("subtitle preference zh → %s", info.Subtitles.Selected)
 	}
-	if info, _ = w.start(reader, StartRequest{ItemID: 101, Prefs: Prefs{SubtitleLang: "en"}}); info.Subtitles.Selected != "off" {
+	if info, _ = w.start(reader, StartRequest{ItemID: 101, Prefs: Prefs{SubtitleLang: "en"}}); info.Subtitles.Selected != "x:9" {
 		t.Errorf("subtitle preference en → %s", info.Subtitles.Selected)
+	}
+	if info, err = w.start(reader, StartRequest{ItemID: 101, Prefs: Prefs{Quality: "480p"}}); err != nil || info.Mode != "direct" {
+		t.Fatalf("an earlier account's quality preference blocked a direct file: %v %v", info, err)
 	}
 
 	// 分集：标题是剧集名，副标题带季集号；下一集按顺序取，特别篇不参与接续。
@@ -486,9 +491,9 @@ func TestProgressWritesAndResume(t *testing.T) {
 	if info, _ = w.start(reader, StartRequest{ItemID: 101, StartMs: &zero}); info.StartMs != 0 {
 		t.Errorf("explicit start = %d", info.StartMs)
 	}
-	// 离结尾不足 60 秒的位置视为从头。
+	// 自动续播离结尾不足 60 秒才从头；主动选择时间（含短片断线恢复）保留原位置。
 	late := int64(545_000)
-	if info, _ = w.start(reader, StartRequest{ItemID: 101, StartMs: &late}); info.StartMs != 0 {
+	if info, _ = w.start(reader, StartRequest{ItemID: 101, StartMs: &late}); info.StartMs != late {
 		t.Errorf("start near the end = %d", info.StartMs)
 	}
 
@@ -521,6 +526,22 @@ func TestProgressWritesAndResume(t *testing.T) {
 	wantError(t, w.svc.Progress(ctx, reader.Owner, sid, Report{PositionMs: 1}, hidden), 404, "not_found")
 	if _, err := w.svc.touch(reader.Owner, sid); err == nil {
 		t.Error("session survived losing access")
+	}
+}
+
+func TestShortPlaybackRemembersSelectionWithoutAddingHistory(t *testing.T) {
+	w := newWorld(t)
+	reader := w.reader()
+	info := w.mustStart(reader, 101)
+	err := w.beat(reader, info.SessionID, 2, Report{PositionMs: 2000, Paused: true, Subtitle: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := w.row(2, 101); saved.hasHistory || saved.position != 0 || saved.subtitle != "off" {
+		t.Fatal(saved)
+	}
+	if next := w.mustStart(reader, 101); next.Subtitles.Selected != "off" {
+		t.Fatal(next.Subtitles)
 	}
 }
 

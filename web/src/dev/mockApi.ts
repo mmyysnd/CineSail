@@ -741,6 +741,8 @@ async function startMock(init: RequestInit): Promise<Response> {
   }
   const info: PlaybackInfo = {
     sessionId,
+    versionId: body.versionId ?? id,
+    quality: body.quality || 'auto',
     mode: 'direct',
     remote: false,
     proxied: false,

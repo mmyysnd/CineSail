@@ -50,7 +50,7 @@ func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, owner Owner,
 	if err != nil {
 		return err
 	}
-	if src.remote || src.path == "" {
+	if src.remote || src.path == "" || src.job != nil {
 		return sessionNotFound()
 	}
 	file, err := os.Open(src.path)
@@ -58,6 +58,10 @@ func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, owner Owner,
 		return playError(404, "source_missing", "media file is missing or unreadable")
 	}
 	defer file.Close()
+	ctx, cancel := src.requestContext(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = file.Close() })
+	defer stop()
 	stat, err := file.Stat()
 	if err != nil || !stat.Mode().IsRegular() {
 		return playError(404, "source_missing", "media file is missing or unreadable")
@@ -79,38 +83,54 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request, owner Owner
 	if err != nil {
 		return err
 	}
-	if !src.remote || !src.proxied || src.target == "" {
+	if !src.remote || !src.proxied || src.hls || src.target == "" || src.job != nil {
 		return sessionNotFound()
 	}
-	ctx, cancel := context.WithCancel(r.Context())
+	return s.relay(w, r, id, src, src.target, false, false)
+}
+
+func (s *Service) relay(w http.ResponseWriter, r *http.Request, id string, src source, target string, playlist, detectPlaylist bool) (failure error) {
+	defer func() { s.recordStreamError(id, src.revision, failure) }()
+	ctx, cancel := src.requestContext(r.Context())
 	defer cancel()
 	method := http.MethodGet
 	if r.Method == http.MethodHead {
 		method = http.MethodHead
 	}
-	req, err := http.NewRequestWithContext(ctx, method, src.target, nil)
+	if playlist {
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
-		return s.unreachable(id, "remote address is not usable")
+		return playError(502, "source_unreachable", "remote address is not usable")
 	}
 	for _, name := range []string{"Range", "If-Range"} {
-		if value := r.Header.Get(name); value != "" {
+		if value := r.Header.Get(name); !playlist && value != "" {
 			req.Header.Set(name, value)
 		}
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := s.upstream.Do(req)
 	if err != nil {
-		if r.Context().Err() != nil {
+		if ctx.Err() != nil {
 			// 浏览器自己断开了（拖动、离开页面）：不是片源的问题。
 			return nil
 		}
-		return s.unreachable(id, "remote source did not respond")
+		return playError(502, "source_unreachable", "remote source did not respond")
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
 	default:
-		return s.unreachable(id, "remote source answered "+resp.Status)
+		return playError(502, "source_unreachable", "remote source returned an error")
+	}
+	if playlist || detectPlaylist && strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "mpegurl") {
+		if resp.StatusCode != http.StatusOK {
+			return playError(502, "source_unreachable", "incomplete remote playlist")
+		}
+		deadline := time.AfterFunc(upstreamHeaders, cancel)
+		defer deadline.Stop()
+		return s.writePlaylist(w, r, id, src, resp)
 	}
 	h := w.Header()
 	for _, name := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
@@ -149,25 +169,10 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request, owner Owner
 		}
 		if readErr != nil {
 			if readErr != io.EOF && r.Context().Err() == nil {
-				s.note(id, "remote source stopped sending data")
+				s.recordStreamError(id, src.revision, playError(502, "source_unreachable", "remote source stopped sending data"))
+				slog.Warn("remote source stopped sending data")
 			}
 			return nil
 		}
 	}
-}
-
-// unreachable 把远端出的问题记在会话上，并返回对应的错误。
-func (s *Service) unreachable(id, reason string) error {
-	s.note(id, reason)
-	return playError(502, "source_unreachable", reason)
-}
-
-// note 在会话上记下最近一次远端出的问题，供后台"正在播放"显示；日志里不写远端地址。
-func (s *Service) note(id, reason string) {
-	s.mu.Lock()
-	if sess := s.sessions[id]; sess != nil {
-		sess.failure = reason
-	}
-	s.mu.Unlock()
-	slog.Warn("proxy relay", "reason", reason)
 }

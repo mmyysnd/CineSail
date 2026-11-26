@@ -131,7 +131,16 @@ func Run(ctx context.Context, cfg config.Config) error {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
 	shelf := newCatalog(database, cfg)
-	engine := scanner.NewEngine(database, store, scanOptions(cfg, shelf))
+	shelf.playback, err = playback.Open(shelf.libraries, store, cfg.FFmpeg)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	defer shelf.playback.Close()
+	options := scanOptions(cfg, shelf)
+	options.Transcoding = shelf.playback.VideoActive
+	options.ProbeBudget = shelf.playback.ProbeBudget
+	engine := scanner.NewEngine(database, store, options)
 	if err = engine.Start(ctx); err != nil {
 		_ = ln.Close()
 		return err
@@ -143,9 +152,6 @@ func Run(ctx context.Context, cfg config.Config) error {
 			slog.Warn("build search index", "err", err)
 		}
 	}()
-	// 播放会话只在内存里：退出时结束全部会话，把还没写下的进度存好。
-	shelf.playback = playback.New(shelf.libraries, store)
-	defer shelf.playback.Close()
 	return serve(ctx, ln, handler(database, store, cfg, shelf, engine))
 }
 
@@ -153,6 +159,7 @@ func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
 	errc := make(chan error, 1)

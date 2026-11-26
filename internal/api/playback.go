@@ -21,6 +21,9 @@ func (s *Server) registerPlayback(router *httpx.Router) {
 	router.Handle("POST /api/playback/{sid}/stop", httpx.Browse, s.playbackStop)
 	router.Handle("GET /api/stream/{sid}/file", httpx.Browse, s.streamFile)
 	router.Handle("GET /api/stream/{sid}/proxy", httpx.Browse, s.streamProxy)
+	router.Handle("GET /api/stream/{sid}/proxy/hls/{name}", httpx.Browse, s.streamRelayHLS)
+	router.Handle("GET /api/stream/{sid}/hls/{generation}/{name}", httpx.Browse, s.streamHLS)
+	router.Handle("GET /api/stream/{sid}/status", httpx.Browse, s.streamStatus)
 	router.Handle("GET /api/stream/{sid}/subtitles/{name}", httpx.Browse, s.streamSubtitle)
 }
 
@@ -168,6 +171,29 @@ func (s *Server) streamFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) streamProxy(w http.ResponseWriter, r *http.Request) {
 	s.stream(w, r, func(owner playback.Owner, sid string) error { return s.Playback.ServeProxy(w, r, owner, sid) })
+}
+
+func (s *Server) streamRelayHLS(w http.ResponseWriter, r *http.Request) {
+	s.stream(w, r, func(owner playback.Owner, sid string) error {
+		return s.Playback.ServeRelayHLS(w, r, owner, sid, r.PathValue("name"))
+	})
+}
+
+func (s *Server) streamHLS(w http.ResponseWriter, r *http.Request) {
+	s.stream(w, r, func(owner playback.Owner, sid string) error {
+		return s.Playback.ServeHLS(w, r, owner, sid, r.PathValue("generation"), r.PathValue("name"))
+	})
+}
+
+func (s *Server) streamStatus(w http.ResponseWriter, r *http.Request) {
+	s.stream(w, r, func(owner playback.Owner, sid string) error {
+		status, err := s.Playback.Status(owner, sid)
+		if err == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			httpx.WriteJSON(w, http.StatusOK, status)
+		}
+		return err
+	})
 }
 
 func (s *Server) streamSubtitle(w http.ResponseWriter, r *http.Request) {

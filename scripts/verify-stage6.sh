@@ -22,10 +22,11 @@ done
 port="${PORT:-7246}"
 host="${HOST:-127.0.0.1}"
 remote_port="${REMOTE_PORT:-7247}"
+stage="${CINESAIL_VERIFY_STAGE:-6}"
 username="admin"
 password="cinesail-demo"
 base="http://127.0.0.1:$port"
-remote="http://127.0.0.1:$remote_port"
+remote="http://${REMOTE_HOST:-127.0.0.1}:$remote_port"
 
 # 端口上已经有一个在运行（多半是上一次验证没有停掉）：先说清楚，免得把请求发给那一个。
 if curl --silent --max-time 2 "$base/api/health" >/dev/null 2>&1; then
@@ -38,11 +39,12 @@ fi
 if [ -z "${SKIP_BUILD:-}" ]; then scripts/build.sh; fi
 bash scripts/gen-fixtures.sh --showcase
 bash scripts/gen-fixtures.sh --playdemo --remote-base "$remote"
+if [ "$stage" = 7 ]; then bash scripts/gen-fixtures.sh --matrix --remote-base "$remote"; fi
 
 program="./dist/cinesail"
 if [ -f ./dist/cinesail.exe ]; then program="./dist/cinesail.exe"; fi
 mkdir -p data
-data_dir="$(mktemp -d ./data/stage6-XXXXXX)"
+data_dir="$(mktemp -d "./data/stage$stage-XXXXXX")"
 # Windows 的 Git Bash 里要把路径写成 C:/… 的形式交给程序。
 here="$(pwd -W 2>/dev/null || pwd)"
 showcase_root="$here/testdata/showcase"
@@ -53,7 +55,7 @@ cookies="$(mktemp)"
 remote_program="$data_dir/demoremote"
 if [ -f ./dist/cinesail.exe ]; then remote_program="$remote_program.exe"; fi
 go build -o "$remote_program" ./tools/demoremote
-"$remote_program" --dir "$play_root/remote" --addr "127.0.0.1:$remote_port" &
+"$remote_program" --dir "$play_root/remote" --addr "$host:$remote_port" &
 remote_server=$!
 
 "$program" --host "$host" --port "$port" --data "$data_dir" &
@@ -94,6 +96,7 @@ add_library() {
 add_library "剧集" series "\"$showcase_root/series\",\"$play_root/series\""
 add_library "纪录片" movie "\"$showcase_root/docs\""
 add_library "影像" video "\"$showcase_root/videos\""
+if [ "$stage" = 7 ]; then add_library "播放实验" video "\"$play_root/matrix\""; fi
 
 echo "正在扫描演示片库……"
 for _ in $(seq 1 300); do
@@ -118,11 +121,19 @@ echo "专门用来试播放的内容（在搜索框里搜片名最快）："
 echo "  长夜航行      五分钟的电影，带中文字幕：试起播、拖动、倍速、字幕开关；"
 echo "                看一分钟以上再退出，首页会出现“继续观看”，再点进去从上次的位置接着放"
 echo "  短途          两集的短剧，每集一分半：试“下一集”、选集面板、片尾自动接下一集"
-echo "  旧胶片        浏览器放不了的老格式：这一版还不能转码，会看到说明原因的失败页面"
-echo "                （管理员看到“服务器还不能转码”，访客看到“账户没有转码权限”）"
+echo "  旧胶片        浏览器放不了的 AVI：管理员应看到视频转码；访客未获授权时会看到原因"
 echo "  远方来信      远端地址（.strm）：管理员经本站代理播放，浏览器的网络请求里只有本站地址；"
 echo "                访客没有代理权限，浏览器直接连远端（$remote）"
 echo "其余影片来自看界面用的演示片库，同样可以播放，只是都很短。"
+if [ "$stage" = 7 ]; then
+  echo "打开“播放实验”：每部片的实际方式会在播放器顶部显示。建议按顺序试："
+  echo "  h264-aac.mp4 → 直接播放；h264-aac.mkv → 重新封装；h264-dts → 仅音频转码；mpeg4-mp3 → 视频转码。"
+  echo "  multi-audio 切换音轨；subs-text 切换内嵌和外挂字幕；subs-pgs 选择图形字幕后应转为视频转码。"
+  echo "  4k-high 切到 480p；gop2 和 gop10 各播放十分钟，拖到未缓冲的位置，对照画面上的时间码。"
+  echo "  搜电影“双轨航线”：播放后暂停在 9 秒，切换标准版和剧场版，位置与暂停状态应保持。"
+  echo "  HEVC 和 AC-3 的方式取决于浏览器支持；remote-HLS 是远端播放列表，管理员使用站内代理。"
+  echo "  用手机验证：将 HOST=0.0.0.0 和 REMOTE_HOST=这台电脑的局域网IP 加在启动命令前。"
+fi
 echo
 echo "本次数据目录：$data_dir"
 echo "看完后按 Ctrl+C 停止。再次运行会使用另一个全新的数据目录。"

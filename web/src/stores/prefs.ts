@@ -34,7 +34,11 @@ export function parsePrefs(raw: string | null): PlayerPrefs {
     if (typeof saved.rate === 'number' && saved.rate >= 0.25 && saved.rate <= 4) prefs.rate = saved.rate
     if (typeof saved.subtitleLang === 'string') prefs.subtitleLang = saved.subtitleLang.slice(0, 16)
     if (typeof saved.audioLang === 'string') prefs.audioLang = saved.audioLang.slice(0, 16)
-    if (typeof saved.quality === 'string') prefs.quality = saved.quality.slice(0, 16)
+    if (
+      typeof saved.quality === 'string' &&
+      ['auto', 'original', '1080p', '720p', '480p'].includes(saved.quality)
+    )
+      prefs.quality = saved.quality
   } catch {
     // 存的内容读不出来：用默认值。
   }

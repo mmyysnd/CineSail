@@ -1,27 +1,33 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
-import { beaconProgress, reportProgress, startPlayback, stopPlayback } from '@/api/playback'
-import type { PlaybackInfo, PlaybackProgress, PlayMode } from '@/api/types'
+import {
+  beaconProgress,
+  reportProgress,
+  startPlayback,
+  stopPlayback,
+  streamStatus,
+  switchPlayback,
+} from '@/api/playback'
+import type { PlaybackChoice, PlaybackInfo, PlaybackProgress } from '@/api/types'
 import Icon from '@/components/base/Icon.vue'
 import IconBtn from '@/components/base/IconBtn.vue'
 import { toast } from '@/components/base/toast'
-import CsPlayer, { type PlayerSource, type PlayerSubtitle } from '@/components/player/CsPlayer.vue'
+import CsPlayer from '@/components/player/CsPlayer.vue'
+import type { PlayerSource, StreamFailure } from '@/components/player/stream'
 import { useCapabilities } from '@/composables/useCapabilities'
 import { useOnline } from '@/composables/useOnline'
 import { t } from '@/i18n'
 import { useHomeStore } from '@/stores/home'
 import { usePrefsStore } from '@/stores/prefs'
-import { formatDuration, subtitleLabel } from '@/utils/format'
+import { formatDuration } from '@/utils/format'
 import { sized } from '@/utils/image'
-import { clock, pictureTag } from '@/utils/playback'
+import { canFallback, clock, localStream, modeLabels, pictureTag, playErrorKey } from '@/utils/playback'
 import '@/styles/player.css'
 import EpisodePanel from './EpisodePanel.vue'
 import ErrorLayer from './ErrorLayer.vue'
 
-/** 浏览器报告解码或格式错误时，最多自动换一种方式重试几次。 */
-const MAX_FALLBACKS = 2
 /** 片尾接下一集前的倒计时（秒）。 */
 const NEXT_SECONDS = 10
 /** 续播提示显示多久（毫秒）。 */
@@ -54,6 +60,12 @@ let tipTimer: number | undefined
 let loadTimer: number | undefined
 let countTimer: number | undefined
 let ended = false
+let sequence = 0
+let switching = false
+let checkingFailure = false
+let changingSource = false
+let showResume = false
+let savedChoice: PlaybackChoice = {}
 
 const itemId = computed(() => {
   const id = Number(route.params.id)
@@ -67,6 +79,7 @@ function queryNumber(name: string): number | undefined {
 }
 
 const shownItem = computed(() => (info.value ?? last.value)?.item)
+const displayInfo = computed(() => info.value ?? last.value)
 const title = computed(() => shownItem.value?.title ?? '')
 const subtitleLine = computed(() => {
   const current = info.value ?? last.value
@@ -85,16 +98,45 @@ const tag = computed(() => pictureTag(info.value?.video))
 
 /** 交给播放器的流。会话结束后仍留着上一份：播放器不拆掉，换集、重试时全屏不退出。 */
 const source = shallowRef<PlayerSource | null>(null)
-const subtitles = computed<PlayerSubtitle[]>(() =>
-  (info.value?.subtitles.tracks ?? [])
-    .filter((track) => track.url)
-    .map((track) => ({ ref: track.ref, label: subtitleLabel(track), url: track.url! })),
-)
+
+function accept(result: PlaybackInfo, paused: boolean, resume: boolean) {
+  const previous = info.value
+  info.value = result
+  last.value = result
+  subtitle.value = result.subtitles.selected
+  savedChoice = {
+    versionId: result.versionId,
+    audioIndex: result.audio.index >= 0 ? result.audio.index : undefined,
+    subtitle: subtitle.value,
+    quality: result.quality,
+  }
+  const sameStream =
+    previous?.sessionId === result.sessionId &&
+    previous.versionId === result.versionId &&
+    previous.stream.url === result.stream.url &&
+    previous.mode === result.mode
+  if (!sameStream) {
+    const art = result.item.art.backdrop ?? result.item.art.thumb
+    changingSource = true
+    showResume = resume && !result.live && result.startMs > 0
+    source.value = {
+      key: `${result.sessionId}:${++sequence}`,
+      url: result.stream.url,
+      type: result.stream.type,
+      live: result.live,
+      startSeconds: result.startMs / 1000,
+      paused,
+      poster: art ? sized(art, 1920) : undefined,
+    }
+  }
+  if (result.subtitles.dropped) void nextTick(() => player.value?.notice(t('pl.subtitleDropped')))
+}
 
 // ── 建立播放会话
 interface StartOptions {
   startMs?: number
-  failedMode?: PlayMode
+  paused?: boolean
+  restore?: boolean
   /** 画面已经在播：重建会话时不再盖上加载层。 */
   quiet?: boolean
 }
@@ -103,6 +145,8 @@ async function start(options: StartOptions = {}): Promise<boolean> {
   request?.abort()
   const current = new AbortController()
   request = current
+  switching = false
+  checkingFailure = false
   clearTimers()
   if (!options.quiet) loading.value = true
   errorCode.value = ''
@@ -117,10 +161,10 @@ async function start(options: StartOptions = {}): Promise<boolean> {
       {
         itemId: itemId.value,
         versionId: queryNumber('v'),
+        ...(options.restore ? savedChoice : {}),
         startMs: options.startMs ?? (queryNumber('t') === undefined ? undefined : queryNumber('t')! * 1000),
-        failedMode: options.failedMode,
-        prefs: { audioLang: prefs.audioLang, subtitleLang: prefs.subtitleLang },
-        caps: useCapabilities(),
+        prefs: { audioLang: prefs.audioLang, subtitleLang: prefs.subtitleLang, quality: prefs.quality },
+        caps: await useCapabilities(),
       },
       current.signal,
     )
@@ -128,16 +172,7 @@ async function start(options: StartOptions = {}): Promise<boolean> {
       stopPlayback(result.sessionId, result.startMs)
       return false
     }
-    subtitle.value = result.subtitles.selected
-    info.value = result
-    last.value = result
-    const art = result.item.art.backdrop ?? result.item.art.thumb
-    source.value = {
-      key: result.sessionId,
-      url: result.stream.url,
-      startSeconds: result.startMs / 1000,
-      poster: art ? sized(art, 1920) : undefined,
-    }
+    accept(result, Boolean(options.paused), !options.restore)
     return true
   } catch (error) {
     if (current.signal.aborted) return false
@@ -155,10 +190,12 @@ function forgetOther() {
 }
 
 function fail(code: string) {
+  resumeAt = positionMs() || info.value?.startMs || resumeAt
   clearTimers()
-  endSession()
   player.value?.exitFullscreen()
+  endSession()
   player.value?.pause()
+  source.value = null
   panel.value = false
   loading.value = false
   errorCode.value = code
@@ -178,24 +215,27 @@ function clearTimers() {
 function endSession() {
   const current = info.value
   if (!current) return
+  const position = positionMs()
   info.value = null
-  stopPlayback(current.sessionId, positionMs())
+  stopPlayback(current.sessionId, position)
   // "继续观看"变了：下次进首页重新取。
   home.drop()
 }
 
 function positionMs(): number {
+  if (info.value?.live) return 0
+  if (changingSource) return info.value?.startMs ?? 0
   return Math.max(0, Math.round((player.value?.position() ?? 0) * 1000))
 }
 
 // ── 进度
 function report(extra: Partial<PlaybackProgress> = {}) {
   const current = info.value
-  if (!current || current.live) return
+  if (!current || changingSource || switching) return
   const body: PlaybackProgress = {
     positionMs: positionMs(),
     paused: player.value?.paused() ?? true,
-    durationMs: Math.round((player.value?.duration() ?? 0) * 1000),
+    durationMs: current.live ? 0 : Math.round((player.value?.duration() ?? 0) * 1000),
     subtitle: subtitle.value,
     ...extra,
   }
@@ -208,7 +248,7 @@ function report(extra: Partial<PlaybackProgress> = {}) {
       !errorCode.value
     ) {
       info.value = null
-      void start({ startMs: body.positionMs, quiet: true })
+      void start({ startMs: body.positionMs, paused: body.paused, quiet: true, restore: true })
     }
   })
 }
@@ -216,9 +256,11 @@ function report(extra: Partial<PlaybackProgress> = {}) {
 function onReady() {
   const current = info.value
   if (!current) return
+  changingSource = false
   // 画面出来后再让加载层淡出，免得先闪一下黑。
   loadTimer = window.setTimeout(() => (loading.value = false), 500)
-  if (current.startMs > 0 && !resumedAt.value) {
+  if (showResume) {
+    showResume = false
     resumedAt.value = current.startMs / 1000
     resumeOut.value = false
     tipTimer = window.setTimeout(() => (resumeOut.value = true), RESUME_TIP_MS)
@@ -267,11 +309,71 @@ function playNext() {
   if (next) void router.replace(`/play/${next.itemId}`)
 }
 
-function onSubtitle(ref: string) {
-  subtitle.value = ref
-  const track = info.value?.subtitles.tracks.find((s) => s.ref === ref)
-  prefs.subtitleLang = track ? (track.language ?? prefs.subtitleLang) : 'off'
-  report()
+async function choose(choice: PlaybackChoice) {
+  const current = info.value
+  if (!current || switching) return
+  const rememberSubtitle = (value: string) => {
+    const selected = current.subtitles.tracks.find((track) => track.ref === value)
+    if (value === 'off' || selected?.language) prefs.subtitleLang = selected?.language ?? 'off'
+  }
+  if (
+    choice.subtitle &&
+    !current.subtitles.burned &&
+    (choice.subtitle === 'off' ||
+      current.subtitles.tracks.some((track) => track.ref === choice.subtitle && track.url))
+  ) {
+    subtitle.value = choice.subtitle
+    savedChoice.subtitle = choice.subtitle
+    rememberSubtitle(choice.subtitle)
+    report()
+    return
+  }
+  switching = true
+  const operation = request
+  const paused = !changingSource && (player.value?.paused() ?? false)
+  const position = positionMs()
+  if (!choice.failedMode)
+    player.value?.notice(
+      t(
+        choice.quality
+          ? 'pl.transcoding'
+          : choice.versionId
+            ? 'pl.switchVersion'
+            : choice.subtitle
+              ? 'pl.switchSubtitle'
+              : 'pl.switchAudio',
+      ),
+    )
+  try {
+    const result = await switchPlayback(
+      current.sessionId,
+      {
+        ...(choice.versionId ? {} : { subtitle: subtitle.value }),
+        ...choice,
+        positionMs: position,
+        caps: await useCapabilities(),
+      },
+      operation?.signal,
+    )
+    if (info.value !== current || operation?.signal.aborted) return
+    if (choice.audioIndex !== undefined) {
+      const language = result.audio.tracks.find((track) => track.index === result.audio.index)?.language
+      if (language) prefs.audioLang = language
+    }
+    if (choice.quality) prefs.quality = result.quality
+    if (choice.subtitle && !result.subtitles.dropped) rememberSubtitle(result.subtitles.selected)
+    accept(result, choice.failedMode ? false : paused, false)
+  } catch (error) {
+    if (info.value !== current || operation?.signal.aborted) return
+    const code = error instanceof ApiError ? error.code : 'internal'
+    if (choice.failedMode || code === 'not_found') fail(code)
+    else player.value?.notice(t(playErrorKey(code)))
+  } finally {
+    if (operation === request) {
+      switching = false
+      player.value?.refreshMenus()
+    }
+  }
 }
 
 function onVolume(volume: number, muted: boolean) {
@@ -280,26 +382,25 @@ function onVolume(volume: number, muted: boolean) {
 }
 
 // ── 播放出错
-async function onFailure(code: number) {
+async function onFailure(failure: StreamFailure) {
   const current = info.value
-  if (!current || errorCode.value) return
-  const at = positionMs() || current.startMs
-  // 网络断了：不是片源的问题，等网络回来接着放。
-  if (!online.value || code === 2) {
-    fail('network')
-    resumeAt = at
-    return
+  if (!current || errorCode.value || checkingFailure || switching) return
+  checkingFailure = true
+  try {
+    const isLocal = localStream(current.stream.url, location.origin)
+    let code = failure.code
+    if (!code && isLocal && online.value)
+      code = (await streamStatus(current.sessionId).catch(() => ({}) as { error?: string })).error
+    if (info.value !== current) return
+    if (code || !online.value) return fail(code ?? 'network')
+    const recoverRemote = current.remote && current.mode === 'direct'
+    if (failure.kind === 'network' && !recoverRemote) return fail('network')
+    if (!canFallback(current.mode, fallbacks)) return fail('media_error')
+    fallbacks++
+    await choose({ failedMode: current.mode })
+  } finally {
+    checkingFailure = false
   }
-  if (fallbacks >= MAX_FALLBACKS) {
-    fail('media_error')
-    return
-  }
-  // 浏览器放不了：告诉服务器这种方式失败了，让它换一种；换不了时它会给出准确的原因。
-  fallbacks++
-  info.value = null
-  stopPlayback(current.sessionId, at)
-  loading.value = true
-  await start({ startMs: at, failedMode: current.mode })
 }
 
 /** 断网时停在哪里；网络回来后从这里接着放。 */
@@ -309,7 +410,7 @@ async function retry() {
   retrying.value = true
   fallbacks = 0
   const at = resumeAt
-  const ok = await start({ startMs: at })
+  const ok = await start({ startMs: at, restore: true })
   retrying.value = false
   if (ok) resumeAt = undefined
   else if (errorCode.value) toast(t('pl.stillFail'), 'warn')
@@ -333,7 +434,7 @@ function onEscape() {
 
 function onHidden() {
   const current = info.value
-  if (document.visibilityState !== 'hidden' || !current || current.live) return
+  if (document.visibilityState !== 'hidden' || !current || changingSource || switching) return
   beaconProgress(current.sessionId, {
     positionMs: positionMs(),
     paused: player.value?.paused() ?? true,
@@ -354,6 +455,7 @@ watch(
     fallbacks = 0
     resumeAt = undefined
     endSession()
+    savedChoice = {}
     void start()
   },
 )
@@ -375,10 +477,11 @@ onBeforeUnmount(() => {
 <template>
   <div class="pl" data-theme="dark">
     <CsPlayer
-      v-if="source"
+      v-if="source && displayInfo && !errorCode"
+      :key="source.live ? 'live' : 'vod'"
       ref="player"
       :source="source"
-      :subtitles="subtitles"
+      :info="displayInfo"
       :subtitle="subtitle"
       :has-next="Boolean(info?.item.next)"
       :has-episodes="Boolean(info?.item.seriesId)"
@@ -391,7 +494,7 @@ onBeforeUnmount(() => {
       @pause="report()"
       @seeked="report()"
       @ended="onEnded"
-      @subtitle="onSubtitle"
+      @choice="choose"
       @volume="onVolume"
       @rate="prefs.rate = $event"
       @next="playNext"
@@ -403,22 +506,22 @@ onBeforeUnmount(() => {
           <IconBtn icon="back" :icon-size="22" :label="t('act.back')" glassy @click="back" />
           <div class="pl-title">
             <b>{{ title }}</b>
-            <span>{{ subtitleLine }}</span>
+            <span>{{ displayInfo.live ? t('pl.live') : subtitleLine }}</span>
           </div>
           <span class="pl-mode">
-            <Icon name="bolt" :size="13" />{{ t('pl.direct') }}<i v-if="tag">{{ tag }}</i>
+            <Icon name="bolt" :size="13" />{{ t(modeLabels[displayInfo.mode]) }}<i v-if="tag">{{ tag }}</i>
           </span>
         </div>
       </template>
-      <template #overlay>
-        <div v-if="countdown > 0" class="pl-resume glass" role="status">
+      <template #overlay="{ showTip }">
+        <div v-if="countdown > 0 && showTip" class="pl-resume glass" role="status">
           <span
             >{{ t('pl.upNextIn', { n: countdown }) }}<em>{{ info?.item.next?.title }}</em></span
           >
           <button type="button" @click="playNext">{{ t('pl.playNow') }}</button>
           <button type="button" @click="cancelNext">{{ t('act.cancel') }}</button>
         </div>
-        <div v-else-if="resumedAt > 0" class="pl-resume glass" :class="{ out: resumeOut }">
+        <div v-else-if="resumedAt > 0 && showTip" class="pl-resume glass" :class="{ out: resumeOut }">
           <span>{{ t('pl.resumed', { t: clock(resumedAt) }) }}</span>
           <button type="button" :tabindex="resumeOut ? -1 : undefined" @click="restart">
             {{ t('pl.restart') }}

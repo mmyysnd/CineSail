@@ -365,7 +365,17 @@ export interface PlaybackStart {
   quality?: string
   /** 自动降级时带上：上一次失败的播放方式。 */
   failedMode?: PlayMode
-  prefs?: { audioLang?: string; subtitleLang?: string }
+  prefs?: { audioLang?: string; subtitleLang?: string; quality?: string }
+  caps: Capabilities
+}
+
+export type PlaybackChoice = Pick<
+  PlaybackStart,
+  'versionId' | 'audioIndex' | 'subtitle' | 'quality' | 'failedMode'
+>
+
+export interface PlaybackSwitch extends PlaybackChoice {
+  positionMs: number
   caps: Capabilities
 }
 
@@ -397,6 +407,8 @@ export interface PlaybackItem {
 /** 建立或切换播放会话后的响应。 */
 export interface PlaybackInfo {
   sessionId: string
+  versionId: number
+  quality: string
   mode: PlayMode
   remote: boolean
   proxied: boolean
@@ -408,7 +420,7 @@ export interface PlaybackInfo {
   video?: PlaybackPicture
   source?: PlaybackPicture
   audio: { index: number; tracks: AudioTrack[] }
-  subtitles: { selected: string; burned: boolean; tracks: PlaybackSubtitle[] }
+  subtitles: { selected: string; burned: boolean; dropped?: boolean; tracks: PlaybackSubtitle[] }
   subtitleSearch: boolean
   versions: { id: number; label: string }[]
   qualities: { id: string; available: boolean }[]

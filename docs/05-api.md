@@ -418,8 +418,9 @@ interface Trending { items: string[] }   // 标题，最多 8 个，不重复
 | `GET /api/stream/:sid/file` | 会话 | 本地文件直出（支持 Range） |
 | `GET /api/stream/:sid/proxy` | 会话 | 远端文件中继（支持 Range） |
 | `GET /api/stream/:sid/proxy/hls/*` | 会话 | 远端 HLS 的中继（播放列表改写 + 分段） |
-| `GET /api/stream/:sid/hls/index.m3u8` | 会话 | 转封装 / 转码的播放列表 |
-| `GET /api/stream/:sid/hls/init.mp4`、`/hls/:n.m4s` | 会话 | 初始化段与媒体分段 |
+| `GET /api/stream/:sid/hls/:generation/index.m3u8` | 会话 | 转封装 / 转码的当前版本播放列表 |
+| `GET /api/stream/:sid/hls/:generation/init.mp4`、同目录 `seg-:n.m4s` | 会话 | 初始化段与媒体分段 |
+| `GET /api/stream/:sid/status` | 会话 | `{error?:string}`：原生播放器无法读取媒体请求的错误正文时，用它取得当前流最后一个服务端错误代码 |
 | `GET /api/stream/:sid/subtitles/:ref.vtt` | 会话 | 文本字幕（WebVTT） |
 | `POST /api/playback/:sid/subtitles/search` | 用户 | 在线搜索字幕（由字幕插件提供），返回候选列表 `{ results: { key, plugin, language, title, format, score? }[] }` |
 | `POST /api/playback/:sid/subtitles/download` | 用户 | `{ key }`：下载选中的字幕并登记为该视频的外挂字幕，返回新的 `SubtitleTrack`（带 `url`） |
@@ -438,7 +439,7 @@ interface PlaybackStart {
   subtitle?: string                  // 字幕 ref 或 "off"；缺省按偏好
   quality?: 'auto' | 'original' | '1080p' | '720p' | '480p'
   failedMode?: 'direct' | 'remux' | 'audio'   // 自动降级时带上：上一次失败的方式
-  prefs?: { audioLang?: string; subtitleLang?: string }
+  prefs?: { audioLang?: string; subtitleLang?: string; quality?: string } // 本机偏好；只有允许视频转码的账户才沿用已记住的画质
   caps: Capabilities
 }
 interface Capabilities {
@@ -457,12 +458,14 @@ interface PlaybackInfo {
   stream: { type: 'file' | 'hls'; url: string }      // url 为站内相对地址；浏览器直连远端时为远端地址
   durationMs?: number
   startMs: number
+  versionId: number                   // 当前选中的文件版本
+  quality: string                     // 当前选择的档位，默认 auto
   item: { id: number; type: ItemType; title: string; subtitle?: string; year?: number; art: Art; seriesId?: number; season?: number; next?: { itemId: number; title: string } }
                                                      // 分集：title 是剧集名，subtitle 是"S1 E3　分集标题"；next 是下一集
   video?: { codec: string; width: number; height: number; hdr: string }      // 实际送达浏览器的画面
   source?: { codec: string; width: number; height: number; hdr: string }     // 源文件的画面
   audio: { index: number; tracks: AudioTrack[] }
-  subtitles: { selected: string; burned: boolean; tracks: (SubtitleTrack & { url?: string })[] }
+  subtitles: { selected: string; burned: boolean; dropped?: boolean; tracks: (SubtitleTrack & { url?: string })[] }
   subtitleSearch: boolean                            // 当前访问者能否在线搜索字幕
   versions: { id: number; label: string }[]
   qualities: { id: string; available: boolean }[]    // 无视频转码权限时仅 original
@@ -472,9 +475,9 @@ interface PlaybackInfo {
 
 `progress` 请求体：`{ positionMs, paused, ended?, durationMs?, subtitle? }`，返回 `204`（`durationMs` 是播放器量到的时长，服务端还不知道时长时采用；`subtitle` 是此刻选着的文本字幕 ref 或 `off`，用来记住字幕选择）。会话已经不存在时返回 `404 not_found`，播放器据此在原位置重新建立会话。`stop` 请求体：`{ positionMs }`。两者都接受 `navigator.sendBeacon` 发出的请求（`Content-Type: text/plain`，内容为 JSON；此时以 Cookie + `sid` 校验，不要求 `X-Requested-With`）。
 
-**阶段 6 的实现范围**（其余随阶段 7、9 加入）：`start`、`switch`、`progress`、`stop`、`/api/stream/:sid/file`、`/api/stream/:sid/proxy`、`/api/stream/:sid/subtitles/:ref.vtt`。
+`switch` 请求体为 `{ positionMs, caps, versionId?, audioIndex?, subtitle?, quality?, failedMode? }`。成功沿用同一个会话；失败保留原选择。换版本时按新文件重新选轨，不沿用其他文件的轨道编号。自动降级使用当前方式作为 `failedMode`，最多两次。`subtitles.dropped` 表示由于缺少烧录权限而关闭了图形字幕，播放器应提示，但不打断影片。
 
-- 只有外挂文本字幕带 `url`（形如 `/api/stream/<sid>/subtitles/x:<id>.vtt?v=<版本>`），由服务端即时转成 WebVTT，不落盘。
+- 外挂与本地内嵌文本轨都带 WebVTT 地址（`x:<id>`、`e:<流编号>`）。图形字幕无独立地址，烧录后 `burned` 为真；远端内嵌文本轨不提供。
 - 流接口不接受任何地址参数：代理转发的地址只取自会话里记着的 `.strm` 目标。
 - 别人的会话、已结束的会话一律 `404 not_found`。
 - 浏览接口随之多出的字段：首页多一行 `{ key: 'resume', kind: 'resume', style: 'wide' }`（排在最前；条目是电影、普通视频或分集，点了直接播放）；`HeroItem.resume`、`ItemDetail.resume`（`{ itemId, positionMs, durationMs, label? }`：播放按钮该播哪个条目、从哪里继续；剧集的 `label` 是 `S1 E3`；没有可播放的文件时缺省）与分集详情的 `next`（`{ itemId }`）。

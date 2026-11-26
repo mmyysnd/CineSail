@@ -35,6 +35,7 @@ func run() error {
 	quick := flag.Bool("quick", false, "generate the short stage-3 demo set (skip 4K and long/GOP samples)")
 	showcase := flag.Bool("showcase", false, "generate only the showcase library used to look at the browsing pages")
 	playdemo := flag.Bool("playdemo", false, "generate only the playback demo library used to try the player")
+	matrix := flag.Bool("matrix", false, "generate the stage 7 playback matrix and a remote HLS sample")
 	remoteBase := flag.String("remote-base", "", "with --playdemo: base URL the remote .strm should point to")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -67,6 +68,9 @@ func run() error {
 	if err = g.writeSubtitles(); err != nil {
 		return err
 	}
+	if *matrix {
+		return g.matrix(*remoteBase)
+	}
 	if *playdemo {
 		return g.playdemo(*remoteBase)
 	}
@@ -88,9 +92,14 @@ func run() error {
 }
 
 func (g *generator) command(args ...string) error {
+	return g.commandIn("", args...)
+}
+
+func (g *generator) commandIn(dir string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, g.ffmpeg, append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}, args...)...)
+	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -132,16 +141,12 @@ func (g *generator) generate() error {
 			return err
 		}
 	}
-	for _, hdr := range []bool{false, true} {
-		name := "hevc10-aac.mkv"
-		args = []string{"-i", base, "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", "pools=2:frame-threads=1:log-level=error", "-c:a", "copy"}
-		if hdr {
-			name = "hevc10-hdr.mkv"
-			args = append(args, "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-x265-params", "pools=2:frame-threads=1:log-level=error:hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400")
-		}
-		if err := g.output(name, args...); err != nil {
-			return err
-		}
+	args = []string{"-i", base, "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", "pools=2:frame-threads=1:log-level=error", "-c:a", "copy"}
+	if err := g.output("hevc10-aac.mkv", args...); err != nil {
+		return err
+	}
+	if err := g.hdrSample(base); err != nil {
+		return err
 	}
 	if err := g.output("mpeg4-mp3.avi", "-i", base, "-c:v", "mpeg4", "-q:v", "5", "-c:a", "libmp3lame"); err != nil {
 		return err

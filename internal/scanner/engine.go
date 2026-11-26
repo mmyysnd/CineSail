@@ -27,6 +27,7 @@ type Options struct {
 	ProtectedDirs []string
 	// Transcoding is supplied by the playback stage to reduce background work.
 	Transcoding func() bool
+	ProbeBudget *media.WorkBudget
 	Changed     func(int64)
 }
 

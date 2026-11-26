@@ -94,7 +94,7 @@ func TestDecisionTable(t *testing.T) {
 
 		// 4.1、4.2 的其余条件
 		{name: "WebM VP9+Opus", src: file("webm", "vp9", 8, "", "opus"), caps: chrome, policy: directOnly, want: Direct},
-		{name: "WebM，浏览器不支持 WebM 容器", src: file("webm", "vp9", 8, "", "opus"), caps: Capabilities{Containers: []string{"mp4"}, Video: []VideoCap{{Codec: "vp9", MaxBitDepth: 8}}, Audio: []string{"opus"}}, policy: all, want: Remux},
+		{name: "WebM，不能直出时 VP9 不复制进 fMP4", src: file("webm", "vp9", 8, "", "opus"), caps: Capabilities{Containers: []string{"mp4"}, Video: []VideoCap{{Codec: "vp9", MaxBitDepth: 8}}, Audio: []string{"opus"}}, policy: all, want: Video},
 		{name: "MKV 里的 VP9 不能原样复制", src: file("mkv", "vp9", 8, "", "opus"), caps: chrome, policy: all, want: Video},
 		{name: "H.264 10 位一律不支持", src: file("mp4", "h264", 10, "", "aac"), caps: chromeHEVC, policy: all, want: Video},
 		{name: "HDR 片源而浏览器不支持 HDR", src: file("mp4", "hevc", 10, "hdr10", "aac"), caps: Capabilities{Containers: []string{"mp4"}, Video: []VideoCap{{Codec: "hevc", MaxBitDepth: 10}}, Audio: []string{"aac"}}, policy: all, want: Video},

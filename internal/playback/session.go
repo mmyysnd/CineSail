@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/media"
 	"github.com/mmyysnd/CineSail/internal/settings"
+	"github.com/mmyysnd/CineSail/internal/transcode"
 )
 
 // 会话与进度的时间规则，见 docs/07-playback.md 第 8 节。
@@ -51,20 +54,31 @@ type source struct {
 	durationMs  int64
 	audioIndex  int
 	subtitles   map[string]library.PlaySubtitle
+	embedded    map[string]media.Stream
+	cacheKey    string
+	quality     string
+	hls         bool
+	revision    uint64
+	job         *transcode.Job
+	spec        transcode.Spec
+	lifetime    context.Context
 }
 
 // session 是一次播放。只存在于内存里，重启即清空。
 type session struct {
-	id     string
-	owner  Owner
-	itemID int64
-	live   bool
-	mode   Mode
-	src    source
-	device string
-	client string
+	switchMu     sync.Mutex
+	cancelSource context.CancelFunc
+	id           string
+	owner        Owner
+	itemID       int64
+	live         bool
+	mode         Mode
+	src          source
+	device       string
+	client       string
 	// failure 是最近一次远端片源出的问题。
 	failure string
+	retries int
 
 	createdAt  time.Time
 	lastActive time.Time
@@ -78,6 +92,7 @@ type session struct {
 	counted     bool // 这次会话已经计过一次播放
 	subtitleRef string
 	dirty       bool // 有还没写库的进度
+	remember    bool
 }
 
 // Service 管理播放会话，并提供直接播放、代理与字幕。
@@ -85,26 +100,39 @@ type Service struct {
 	Catalog  *library.Service
 	Settings *settings.Store
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	now      func() time.Time
-	upstream *http.Client
-	stop     chan struct{}
-	stopOnce sync.Once
+	mu            sync.Mutex
+	sessions      map[string]*session
+	now           func() time.Time
+	upstream      *http.Client
+	stop          chan struct{}
+	stopOnce      sync.Once
+	unsubscribe   func()
+	maintenance   sync.WaitGroup
+	closed        bool
+	engine        *transcode.Engine
+	prober        *media.Prober
+	cacheDir      string
+	probes        flights[media.Info]
+	extractions   flights[struct{}]
+	ProbeBudget   *media.WorkBudget
+	subtitleSlots chan struct{}
+	relayKeyOnce  sync.Once
+	relayKey      cipher.AEAD
+	relayKeyErr   error
 }
 
 // New 建立播放服务并启动看护：定期销毁长时间没有活动的会话。
 func New(catalog *library.Service, store *settings.Store) *Service {
-	s := &Service{Catalog: catalog, Settings: store, sessions: map[string]*session{}, now: time.Now, upstream: newUpstream(), stop: make(chan struct{})}
+	s := &Service{Catalog: catalog, Settings: store, sessions: map[string]*session{}, now: time.Now, upstream: newUpstream(), stop: make(chan struct{}), ProbeBudget: &media.WorkBudget{}, subtitleSlots: make(chan struct{}, 2)}
 	if store != nil {
 		// 访客观看一关，所有访客的播放立刻终止。
-		store.Subscribe(func(key string) {
+		s.unsubscribe = store.Subscribe(func(key string) {
 			if key == "access.guest" && !store.GetBool("access.guest") {
 				s.endWhere(func(sess *session) bool { return sess.owner.UserID == 0 })
 			}
 		})
 	}
-	go s.watch()
+	s.maintenance.Go(s.watch)
 	return s
 }
 
@@ -131,22 +159,47 @@ func (s *Service) sweep() {
 func (s *Service) endWhere(match func(*session) bool) {
 	s.mu.Lock()
 	var writes []pendingWrite
+	var jobs []string
 	for id, sess := range s.sessions {
 		if match(sess) {
 			if w, ok := s.progressOf(sess, true); ok {
 				writes = append(writes, w)
 			}
 			delete(s.sessions, id)
+			if sess.cancelSource != nil {
+				sess.cancelSource()
+			}
+			if sess.src.job != nil {
+				jobs = append(jobs, id)
+			}
 		}
 	}
 	s.mu.Unlock()
+	var stopping sync.WaitGroup
+	for _, id := range jobs {
+		stopping.Go(func() { s.engine.Stop(id) })
+	}
+	stopping.Wait()
 	s.flush(context.Background(), writes)
 }
 
 // Close 在程序退出时调用：停止看护，结束全部会话并保存进度。
 func (s *Service) Close() {
-	s.stopOnce.Do(func() { close(s.stop) })
-	s.endWhere(func(*session) bool { return true })
+	s.stopOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
+		close(s.stop)
+		if s.unsubscribe != nil {
+			s.unsubscribe()
+		}
+		s.endWhere(func(*session) bool { return true })
+		if s.engine != nil {
+			s.engine.Close()
+		}
+		s.maintenance.Wait()
+		s.upstream.CloseIdleConnections()
+	})
 }
 
 func newSessionID() (string, error) {
@@ -221,10 +274,12 @@ type pendingWrite struct {
 // 规则（docs/07-playback.md 8.2）：只对登录用户、非直播内容生效。播放到结尾或位置达到 90% 即算看完；
 // 否则位置不足 60 秒时不保存续播位置，本次累计观看也不足 60 秒时连观看历史都不记；其余情况保存位置。
 func (s *Service) progressOf(sess *session, final bool) (pendingWrite, bool) {
-	if sess.owner.UserID == 0 || sess.live || !sess.dirty {
+	if sess.owner.UserID == 0 || sess.live || !sess.dirty && !sess.remember {
 		return pendingWrite{}, false
 	}
 	sess.dirty = false
+	remember := sess.remember
+	sess.remember = false
 	sess.lastWrite = s.now()
 	p := library.Progress{DurationMs: sess.src.durationMs, FileID: sess.src.fileID, AudioIndex: sess.src.audioIndex, SubtitleRef: sess.subtitleRef}
 	switch {
@@ -233,7 +288,8 @@ func (s *Service) progressOf(sess *session, final bool) (pendingWrite, bool) {
 		sess.counted = true
 	case sess.positionMs < minimumMs:
 		if sess.watchedMs < minimumMs {
-			return pendingWrite{}, false
+			p.ChoicesOnly = true
+			return pendingWrite{userID: sess.owner.UserID, itemID: sess.itemID, progress: p}, remember
 		}
 	default:
 		p.PositionMs = sess.positionMs
@@ -289,6 +345,7 @@ func (s *Service) Progress(ctx context.Context, owner Owner, id string, report R
 	}
 	now := s.now()
 	s.apply(sess, report, now)
+	job, position := sess.src.job, sess.positionMs
 	var writes []pendingWrite
 	// 写库做节流：同一会话最多每 10 秒一次；暂停、播完时立即写。
 	if report.Paused || report.Ended || now.Sub(sess.lastWrite) >= writeInterval {
@@ -297,6 +354,9 @@ func (s *Service) Progress(ctx context.Context, owner Owner, id string, report R
 		}
 	}
 	s.mu.Unlock()
+	if job != nil {
+		job.Heartbeat(position, report.Paused)
+	}
 	s.flush(ctx, writes)
 	return nil
 }
@@ -323,7 +383,10 @@ func (s *Service) apply(sess *session, report Report, now time.Time) {
 	// 播完以后又拖回去接着看，就不再是"播完"的状态。
 	sess.ended = report.Ended
 	if report.Subtitle != "" {
-		if _, ok := sess.src.subtitles[report.Subtitle]; ok || report.Subtitle == "off" {
+		_, external := sess.src.subtitles[report.Subtitle]
+		_, embedded := sess.src.embedded[report.Subtitle]
+		if external || embedded || report.Subtitle == "off" {
+			sess.remember = sess.remember || sess.subtitleRef != report.Subtitle
 			sess.subtitleRef = report.Subtitle
 		}
 	}
@@ -346,7 +409,13 @@ func (s *Service) Stop(ctx context.Context, owner Owner, id string, report Repor
 		writes = append(writes, w)
 	}
 	delete(s.sessions, id)
+	if sess.cancelSource != nil {
+		sess.cancelSource()
+	}
 	s.mu.Unlock()
+	if sess.src.job != nil {
+		s.engine.Stop(id)
+	}
 	s.flush(ctx, writes)
 	return nil
 }

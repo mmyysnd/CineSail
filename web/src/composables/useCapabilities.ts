@@ -12,7 +12,7 @@ export interface Probe {
   screen: { long: number; short: number }
 }
 
-// 以"MP4 封装"为准的编码写法，结果同时适用于直接播放与后续阶段的 HLS。
+// 以 MP4 封装为准；VP8 / VP9 也可在 WebM 里直接播放。
 const VIDEO: { codec: string; base: string[]; deep: string[]; dv?: string[] }[] = [
   { codec: 'h264', base: ['video/mp4; codecs="avc1.640028"'], deep: [] },
   {
@@ -43,16 +43,22 @@ const AUDIO: { codec: string; types: string[] }[] = [
   { codec: 'eac3', types: ['audio/mp4; codecs="ec-3"'] },
 ]
 
-/**
- * 把探测结果归纳成上报给服务端的能力。
- * 这一版播放器只做直接播放，没有带 hls.js，所以不上报 mse：远端 HLS 只在浏览器原生支持时才直接播放。
- */
 export function summarize(probe: Probe): Capabilities {
   const any = (types: string[]) => types.some((type) => probe.canPlay(type) || probe.canStream(type))
   const containers: string[] = []
   if (probe.canPlay('video/mp4')) containers.push('mp4')
   if (probe.canPlay('video/webm')) containers.push('webm')
   if (probe.canPlay('application/vnd.apple.mpegurl')) containers.push('hls-native')
+  if (
+    [
+      'video/mp4; codecs="avc1.42E01E,mp4a.40.2"',
+      'video/mp4; codecs="av01.0.01M.08"',
+      'video/mp4; codecs="vp09.00.50.08"',
+      'audio/mp4; codecs="mp4a.40.2"',
+      'audio/mp4; codecs="fLaC"',
+    ].some(probe.canStream)
+  )
+    containers.push('mse')
 
   const video: VideoCap[] = []
   for (const entry of VIDEO) {
@@ -74,7 +80,11 @@ export function summarize(probe: Probe): Capabilities {
 
 function browserProbe(): Probe {
   const element = document.createElement('video')
-  const source = (globalThis as { MediaSource?: { isTypeSupported?(type: string): boolean } }).MediaSource
+  const platform = globalThis as typeof globalThis & {
+    ManagedMediaSource?: typeof MediaSource
+    WebKitMediaSource?: typeof MediaSource
+  }
+  const source = platform.MediaSource ?? platform.ManagedMediaSource ?? platform.WebKitMediaSource
   const ratio = globalThis.devicePixelRatio || 1
   const width = (globalThis.screen?.width ?? 1920) * ratio
   const height = (globalThis.screen?.height ?? 1080) * ratio
@@ -86,10 +96,47 @@ function browserProbe(): Probe {
   }
 }
 
-let cached: Capabilities | undefined
+async function probeCapabilities(): Promise<Capabilities> {
+  const probe = browserProbe()
+  const caps = summarize(probe)
+  const type = VIDEO.flatMap((video) => video.base).find(probe.canPlay)
+  if (!type || !navigator.mediaCapabilities?.decodingInfo) return caps
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const sizes = [...new Set([caps.maxWidth, 3840, 1920, 1280, 854])]
+    const supported = await Promise.race([
+      Promise.all(
+        sizes.map(async (width) => {
+          const result = await navigator.mediaCapabilities.decodingInfo({
+            type: 'file',
+            video: {
+              contentType: type,
+              width,
+              height: Math.round((width * 9) / 16),
+              bitrate: width * 3500,
+              framerate: 30,
+            },
+          })
+          return result.supported ? width : 0
+        }),
+      ),
+      new Promise<number[]>((resolve) => {
+        timer = setTimeout(() => resolve([]), 350)
+      }),
+    ])
+    const long = Math.max(0, ...supported)
+    return long ? { ...caps, maxWidth: long, maxHeight: long } : caps
+  } catch {
+    return caps
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+let cached: Promise<Capabilities> | undefined
 
 /** 当前浏览器的播放能力。探测一次，之后都用同一份。 */
-export function useCapabilities(): Capabilities {
-  cached ??= summarize(browserProbe())
+export function useCapabilities(): Promise<Capabilities> {
+  cached ??= probeCapabilities()
   return cached
 }

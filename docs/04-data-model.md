@@ -227,6 +227,7 @@ CREATE TABLE media_files (
   audio_atmos    INTEGER NOT NULL DEFAULT 0,
   streams        TEXT,                   -- JSON：全部视频、音频、字幕轨（结构见下）
   chapters       TEXT,                   -- JSON：[{startMs, title}]，1.0 仅保存
+  keyframes      TEXT,                   -- 本地片源的关键帧缓存 {key,times}，指纹或目标文件变化即失效（迁移 0004）
   probed_at      INTEGER,                -- NULL = 尚未探测
   probe_error    TEXT,
   added_at       INTEGER NOT NULL,

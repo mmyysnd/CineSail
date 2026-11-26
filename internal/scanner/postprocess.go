@@ -12,7 +12,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/media"
 )
 
-const resetProbeSQL = "UPDATE media_files SET container=NULL,duration_ms=NULL,bitrate=NULL,width=NULL,height=NULL,video_codec=NULL,video_profile=NULL,video_level=NULL,bit_depth=NULL,fps=NULL,hdr='',audio_codec=NULL,audio_channels=NULL,audio_atmos=0,streams=NULL,chapters=NULL,probed_at=NULL,probe_error=NULL WHERE id=?"
+const resetProbeSQL = "UPDATE media_files SET container=NULL,duration_ms=NULL,bitrate=NULL,width=NULL,height=NULL,video_codec=NULL,video_profile=NULL,video_level=NULL,bit_depth=NULL,fps=NULL,hdr='',audio_codec=NULL,audio_channels=NULL,audio_atmos=0,streams=NULL,chapters=NULL,keyframes=NULL,probed_at=NULL,probe_error=NULL WHERE id=?"
 
 func (e *Engine) probeFiles(ctx context.Context, libraryID int64, ids []int64, report *Report) error {
 	// Local STRM targets can disappear independently of the STRM text itself.
@@ -87,7 +87,17 @@ func (e *Engine) probeFiles(ctx context.Context, libraryID int64, ids []int64, r
 					}
 					source = target
 				}
+				var release func()
+				if budget := e.options.ProbeBudget; budget != nil {
+					release, err = budget.AcquireProbe(ctx)
+					if err != nil {
+						return
+					}
+				}
 				info, probeErr := e.prober.Probe(ctx, source)
+				if release != nil {
+					release()
+				}
 				if ctx.Err() != nil {
 					return
 				}
@@ -280,6 +290,13 @@ func (e *Engine) thumbnails(ctx context.Context, id int64, report *Report) error
 		return err
 	}
 	for n, job := range jobs {
+		for e.options.Transcoding != nil && e.options.Transcoding() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

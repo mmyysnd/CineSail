@@ -229,6 +229,9 @@ func required(src Source, caps Capabilities, policy auth.Policy, choice Choice) 
 		needAudio = true
 	}
 	if needAudio {
+		if src.VideoCodec != "" && !known(copyableVideo, src.VideoCodec) {
+			return Video
+		}
 		return Audio
 	}
 
@@ -255,6 +258,12 @@ func required(src Source, caps Capabilities, policy auth.Policy, choice Choice) 
 		needRemux = true
 	}
 	if needRemux {
+		if src.VideoCodec != "" && !known(copyableVideo, src.VideoCodec) {
+			return Video
+		}
+		if src.AudioCodec != "" && !known(copyableAudio, src.AudioCodec) {
+			return Audio
+		}
 		return Remux
 	}
 	return Direct

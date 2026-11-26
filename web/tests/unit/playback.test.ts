@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { summarize, type Probe } from '@/composables/useCapabilities'
 import { parsePrefs } from '@/stores/prefs'
-import { clock, pictureTag, playErrorKey } from '@/utils/playback'
+import { subtitleEntries } from '@/components/player/settings'
+import { ensureNamespace } from '@/i18n'
+import {
+  canFallback,
+  clock,
+  localStream,
+  nativeHLS,
+  pictureTag,
+  playErrorKey,
+  streamError,
+} from '@/utils/playback'
 
 function probe(play: string[], stream: string[] = [], hdr = false): Probe {
   return {
@@ -20,8 +30,9 @@ describe('summarize', () => {
     expect(caps.audio).toEqual(['aac'])
   })
 
-  it('不上报 mse，原生支持 HLS 时才上报 hls-native', () => {
-    expect(summarize(probe(['video/mp4'], ['avc1'])).containers).not.toContain('mse')
+  it('分别上报分片解码与原生 HLS 能力', () => {
+    expect(summarize(probe(['video/mp4'], ['avc1'])).containers).toContain('mse')
+    expect(summarize(probe(['video/mp4'])).containers).not.toContain('mse')
     expect(summarize(probe(['video/mp4', 'application/vnd.apple.mpegurl'])).containers).toContain(
       'hls-native',
     )
@@ -54,6 +65,60 @@ describe('parsePrefs', () => {
   it('读出保存的偏好', () => {
     const saved = parsePrefs('{"volume":0.3,"muted":true,"rate":1.5,"subtitleLang":"off"}')
     expect(saved).toMatchObject({ volume: 0.3, muted: true, rate: 1.5, subtitleLang: 'off' })
+  })
+
+  it('不把过时或无效的画质传给播放接口', () => {
+    expect(parsePrefs('{"quality":"720p"}').quality).toBe('720p')
+    expect(parsePrefs('{"quality":"4K"}').quality).toBe('')
+  })
+})
+
+describe('HLS 播放', () => {
+  it('同语言同格式的内嵌字幕与外挂字幕仍然分得清', async () => {
+    await ensureNamespace('player')
+    const track = {
+      language: 'en',
+      format: 'subrip',
+      text: true,
+      isDefault: false,
+      external: false,
+      forced: false,
+      url: '/sub',
+    }
+    const entries = subtitleEntries([
+      { ...track, ref: 'e:2' },
+      { ...track, ref: 'x:6', external: true },
+      { ...track, ref: 'e:4', url: undefined },
+    ])
+    expect(entries.map((entry) => entry.id)).toEqual(['e:2', 'x:6'])
+    expect(entries[0]?.label).not.toEqual(entries[1]?.label)
+  })
+  it('Safari 与 iOS 浏览器走原生，Chrome 和 Firefox 有 MSE 时走 hls.js', () => {
+    expect(nativeHLS(true, true, 'Macintosh Version/18 Safari/605.1')).toBe(true)
+    expect(nativeHLS(true, true, 'iPhone CriOS/120 Mobile Safari/604')).toBe(true)
+    expect(nativeHLS(true, true, 'Chrome/155.0 Safari/537.36')).toBe(false)
+    expect(nativeHLS(false, true, 'Firefox/159')).toBe(false)
+    expect(nativeHLS(true, false, 'other')).toBe(true)
+  })
+
+  it('只有本站播放响应中的已知错误能够说明失败原因', () => {
+    const origin = 'https://sail.example'
+    expect(localStream('/api/stream/abc/hls/index.m3u8', origin)).toBe(true)
+    expect(localStream('//other.example/api/stream/abc/bad', origin)).toBe(false)
+    expect(localStream('/elsewhere', origin)).toBe(false)
+    expect(streamError('{"error":{"code":"busy"}}')).toBe('busy')
+    expect(streamError(new TextEncoder().encode('{"error":{"code":"transcode_failed"}}').buffer)).toBe(
+      'transcode_failed',
+    )
+    expect(streamError('not a response')).toBeUndefined()
+    expect(streamError('{"error":{"code":"arbitrary"}}')).toBeUndefined()
+  })
+
+  it('同一次播放最多升级两次，视频转码已经是最后一级', () => {
+    expect(canFallback('direct', 0)).toBe(true)
+    expect(canFallback('remux', 1)).toBe(true)
+    expect(canFallback('audio', 2)).toBe(false)
+    expect(canFallback('video', 0)).toBe(false)
   })
 })
 
