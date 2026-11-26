@@ -15,12 +15,14 @@ import (
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/library"
 	"github.com/mmyysnd/CineSail/internal/media"
+	"github.com/mmyysnd/CineSail/internal/transcode"
 )
 
 // Prefs 是播放器记在本机的语言偏好。
 type Prefs struct {
 	AudioLang    string `json:"audioLang"`
 	SubtitleLang string `json:"subtitleLang"`
+	Quality      string `json:"quality"`
 }
 
 // StartRequest 是 POST /api/playback/start 的请求体。
@@ -44,6 +46,7 @@ type SwitchRequest struct {
 	Quality    string       `json:"quality"`
 	PositionMs int64        `json:"positionMs"`
 	Caps       Capabilities `json:"caps"`
+	FailedMode string       `json:"failedMode"`
 }
 
 // Caller 是一次播放请求的来历。
@@ -105,6 +108,7 @@ type SubtitleInfo struct {
 type SubtitlesInfo struct {
 	Selected string         `json:"selected"`
 	Burned   bool           `json:"burned"`
+	Dropped  bool           `json:"dropped,omitempty"`
 	Tracks   []SubtitleInfo `json:"tracks"`
 }
 
@@ -130,6 +134,8 @@ type Info struct {
 	Stream         Stream        `json:"stream"`
 	DurationMs     int64         `json:"durationMs,omitempty"`
 	StartMs        int64         `json:"startMs"`
+	VersionID      int64         `json:"versionId"`
+	Quality        string        `json:"quality"`
 	Item           ItemInfo      `json:"item"`
 	Video          *PictureInfo  `json:"video,omitempty"`
 	Source         *PictureInfo  `json:"source,omitempty"`
@@ -147,8 +153,6 @@ func playError(status int, code, message string) error {
 
 func badRequest(message string) error { return playError(400, "bad_request", message) }
 
-// engineUnavailable 是"这个视频要由服务器处理才能播，而服务器现在处理不了"。
-// 重新封装、转码与远端 HLS 的中继由后续阶段的转码引擎提供；在那之前一律如实拒绝，不凑合播放。
 func engineUnavailable(need Mode) error {
 	return &httpx.APIError{Status: 503, Code: "ffmpeg_missing", Message: "this playback needs server-side processing that is not available", Detail: map[string]any{"need": need.String()}}
 }
@@ -173,6 +177,9 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (I
 		return Info{}, badRequest("invalid start position")
 	}
 	choice := Choice{Quality: req.Quality}
+	if choice.Quality == "" && caller.Policy.VideoTranscode && known(qualities, req.Prefs.Quality) {
+		choice.Quality = req.Prefs.Quality
+	}
 	if req.FailedMode != "" {
 		mode, ok := parseMode(req.FailedMode)
 		if !ok || mode == Video {
@@ -184,17 +191,20 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (I
 	if err != nil {
 		return Info{}, err
 	}
-	p, err := s.decide(ctx, caller, item, selection{versionID: req.VersionID, audioIndex: req.AudioIndex, subtitle: req.Subtitle, prefs: req.Prefs, caps: req.Caps.Normalize(), choice: choice})
+	position := item.PositionMs
+	if req.StartMs != nil {
+		position = *req.StartMs
+	}
+	p, err := s.decide(ctx, caller, item, selection{versionID: req.VersionID, audioIndex: req.AudioIndex, subtitle: req.Subtitle, prefs: req.Prefs, caps: req.Caps.Normalize(), choice: choice, position: position})
 	if err != nil {
 		return Info{}, err
 	}
 	// 起始位置：请求里给了就用它，否则是上次看到的地方；离结尾不足 60 秒的从头开始。
-	start := item.PositionMs
-	if req.StartMs != nil {
-		start = *req.StartMs
-	}
-	if p.live || p.src.durationMs > 0 && p.src.durationMs-start < minimumMs {
+	start := position
+	if p.live || req.StartMs == nil && p.src.durationMs > 0 && p.src.durationMs-start < minimumMs {
 		start = 0
+	} else if p.src.durationMs > 0 {
+		start = min(start, p.src.durationMs)
 	}
 	p.info.StartMs = start
 
@@ -202,18 +212,31 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (I
 	if err != nil {
 		return Info{}, err
 	}
-	s.mu.Lock()
-	if limit := caller.Policy.MaxStreams; limit > 0 && s.active(caller.Owner, "") >= limit {
-		s.mu.Unlock()
-		return Info{}, playError(429, "stream_limit", "too many concurrent playback sessions")
+	p.src.revision = 1
+	if p.mode != Direct {
+		p.src.job, err = s.engine.Configure(ctx, id, p.src.spec, start)
+		if err != nil {
+			return Info{}, err
+		}
 	}
-	if p.src.proxied && s.proxying("") >= s.proxyLimit() {
+	s.mu.Lock()
+	if err = s.checkLimits(caller, "", p.src.proxied); err != nil {
 		s.mu.Unlock()
-		return Info{}, playError(503, "busy", "proxy concurrency limit reached")
+		if p.src.job != nil {
+			s.engine.Stop(id)
+		}
+		return Info{}, err
 	}
 	now := s.now()
+	lifetime, cancelSource := context.WithCancel(context.Background())
+	p.src.lifetime = lifetime
 	sess := &session{id: id, owner: caller.Owner, itemID: item.Card.ID, live: p.live, mode: p.mode, src: p.src, createdAt: now, lastActive: now, positionMs: start, subtitleRef: p.sub, lastWrite: now}
+	sess.cancelSource = cancelSource
+	sess.remember = req.AudioIndex != nil || req.VersionID != 0 || req.Subtitle != ""
 	sess.device, sess.client = describeClient(caller.UserAgent)
+	if choice.HasFailed {
+		sess.retries = 1
+	}
 	s.sessions[id] = sess
 	s.mu.Unlock()
 	slog.Info("playback started", "item", item.Card.ID, "mode", p.mode.String(), "remote", p.src.remote, "proxied", p.src.proxied, "user", caller.Owner.UserID)
@@ -231,8 +254,28 @@ func (s *Service) Switch(ctx context.Context, caller Caller, id string, req Swit
 		s.mu.Unlock()
 		return Info{}, err
 	}
-	itemID, current := sess.itemID, sess.src
-	currentSub := sess.subtitleRef
+	s.mu.Unlock()
+	sess.switchMu.Lock()
+	defer sess.switchMu.Unlock()
+	s.mu.Lock()
+	sess, err = s.find(caller.Owner, id)
+	if err != nil {
+		s.mu.Unlock()
+		return Info{}, err
+	}
+	itemID, current, currentSub := sess.itemID, sess.src, sess.subtitleRef
+	choice := Choice{Quality: req.Quality}
+	if choice.Quality == "" {
+		choice.Quality = current.quality
+	}
+	if req.FailedMode != "" {
+		previous, ok := parseMode(req.FailedMode)
+		if !ok || previous != sess.mode || previous == Video || sess.retries >= 2 {
+			s.mu.Unlock()
+			return Info{}, badRequest("invalid playback retry")
+		}
+		choice.FailedMode, choice.HasFailed = previous, true
+	}
 	s.mu.Unlock()
 
 	item, err := s.Catalog.PlayItem(ctx, caller.Viewer, itemID)
@@ -240,38 +283,83 @@ func (s *Service) Switch(ctx context.Context, caller Caller, id string, req Swit
 		s.endWhere(func(candidate *session) bool { return candidate.id == id })
 		return Info{}, sessionNotFound()
 	}
-	sel := selection{versionID: req.VersionID, audioIndex: req.AudioIndex, subtitle: req.Subtitle, caps: req.Caps.Normalize(), choice: Choice{Quality: req.Quality}}
-	if sel.versionID == 0 {
+	sel := selection{versionID: req.VersionID, audioIndex: req.AudioIndex, subtitle: req.Subtitle, caps: req.Caps.Normalize(), choice: choice, position: req.PositionMs}
+	if sel.versionID == 0 || sel.versionID == current.fileID {
 		sel.versionID = current.fileID
 		// 版本没换时，没提到的音轨沿用现在的。
 		if sel.audioIndex == nil && current.audioIndex >= 0 {
 			index := current.audioIndex
 			sel.audioIndex = &index
 		}
-	}
-	if sel.subtitle == "" {
-		sel.subtitle = currentSub
+		if sel.subtitle == "" {
+			sel.subtitle = currentSub
+		}
 	}
 	p, err := s.decide(ctx, caller, item, sel)
 	if err != nil {
 		return Info{}, err
 	}
 	p.info.StartMs = req.PositionMs
+	if p.live {
+		p.info.StartMs = 0
+	} else if p.src.durationMs > 0 {
+		p.info.StartMs = min(p.info.StartMs, p.src.durationMs)
+	}
+	p.src.revision = current.revision
+	if p.mode != Direct {
+		if current.job != nil && current.spec == p.src.spec && !choice.HasFailed {
+			p.src.job = current.job
+		} else if p.src.job, err = s.engine.Configure(ctx, id, p.src.spec, p.info.StartMs); err != nil {
+			return Info{}, err
+		}
+	}
 
 	s.mu.Lock()
 	sess, err = s.find(caller.Owner, id)
 	if err != nil {
 		s.mu.Unlock()
+		if p.src.job != nil {
+			s.engine.Stop(id)
+		}
 		return Info{}, err
 	}
 	if p.src.proxied && s.proxying(id) >= s.proxyLimit() {
 		s.mu.Unlock()
 		return Info{}, playError(503, "busy", "proxy concurrency limit reached")
 	}
+	if current.fileID != p.src.fileID || current.path != p.src.path || current.cacheKey != p.src.cacheKey || current.target != p.src.target || current.proxied != p.src.proxied || current.hls != p.src.hls || current.job != p.src.job {
+		if sess.cancelSource != nil {
+			sess.cancelSource()
+		}
+		p.src.lifetime, sess.cancelSource = context.WithCancel(context.Background())
+		p.src.revision++
+	} else {
+		p.src.lifetime = current.lifetime
+	}
+	sess.remember = sess.remember || current.fileID != p.src.fileID || current.audioIndex != p.src.audioIndex || currentSub != p.sub
 	sess.src, sess.mode, sess.live, sess.subtitleRef = p.src, p.mode, p.live, p.sub
-	sess.positionMs, sess.dirty = req.PositionMs, true
+	sess.positionMs, sess.dirty, sess.failure = p.info.StartMs, true, ""
+	if choice.HasFailed {
+		sess.retries++
+	}
 	s.mu.Unlock()
+	if current.job != nil && p.src.job == nil {
+		s.engine.Stop(id)
+	}
 	return s.address(p.info, id, p.src), nil
+}
+
+func (s *Service) checkLimits(caller Caller, except string, proxied bool) error {
+	if s.closed {
+		return playError(503, "busy", "server is shutting down")
+	}
+	if limit := caller.Policy.MaxStreams; limit > 0 && s.active(caller.Owner, except) >= limit {
+		return playError(429, "stream_limit", "too many concurrent playback sessions")
+	}
+	if proxied && s.proxying(except) >= s.proxyLimit() {
+		return playError(503, "busy", "proxy concurrency limit reached")
+	}
+	return nil
 }
 
 func (s *Service) proxyLimit() int {
@@ -286,8 +374,15 @@ func (s *Service) address(info Info, id string, src source) Info {
 	base := "/api/stream/" + id
 	info.SessionID = id
 	switch {
+	case src.job != nil:
+		info.Stream.URL = base + "/hls/" + src.job.ID() + "/index.m3u8"
 	case !src.remote:
 		info.Stream.URL = base + "/file"
+	case src.proxied && src.hls:
+		info.Stream.URL = base + "/proxy/hls/index.m3u8"
+		if src.revision > 1 {
+			info.Stream.URL += "?v=" + strconv.FormatUint(src.revision, 10)
+		}
 	case src.proxied:
 		info.Stream.URL = base + "/proxy"
 	default:
@@ -297,6 +392,8 @@ func (s *Service) address(info Info, id string, src source) Info {
 		track := &info.Subtitles.Tracks[i]
 		if _, ok := src.subtitles[track.Ref]; ok {
 			track.URL = base + "/subtitles/" + track.Ref + ".vtt?v=" + subtitleVersion(src.subtitles[track.Ref])
+		} else if _, ok := src.embedded[track.Ref]; ok {
+			track.URL = base + "/subtitles/" + track.Ref + ".vtt?v=" + cacheHash(src.cacheKey)
 		}
 	}
 	return info
@@ -310,6 +407,7 @@ type selection struct {
 	prefs      Prefs
 	caps       Capabilities
 	choice     Choice
+	position   int64
 }
 
 // pickFile 选出要播放的版本：指定的 → 上次用的 → 默认版本 → 第一个。
@@ -378,9 +476,10 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	if err != nil {
 		return plan{}, err
 	}
-	src := source{fileID: file.ID, fingerprint: file.Fingerprint, durationMs: file.DurationMs, audioIndex: -1, subtitles: map[string]library.PlaySubtitle{}}
-	facts := Source{Kind: "file", Container: file.Container, VideoCodec: file.VideoCodec, BitDepth: file.BitDepth, HDR: file.HDR, Width: file.Width, Height: file.Height, Bitrate: file.Bitrate, AudioIsDefault: true}
-	live := false
+	src := source{fileID: file.ID, fingerprint: file.Fingerprint, audioIndex: -1, subtitles: map[string]library.PlaySubtitle{}, embedded: map[string]media.Stream{}, quality: sel.choice.Quality}
+	if src.quality == "" {
+		src.quality = "auto"
+	}
 	switch {
 	case !file.IsStrm:
 		src.path = file.Path
@@ -388,14 +487,27 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		src.path = file.Target
 	case file.TargetKind == "http", file.TargetKind == "hls", file.TargetKind == "live":
 		src.remote, src.target = true, file.Target
-		facts.Remote = true
-		if file.TargetKind != "http" {
-			facts.Kind = file.TargetKind
+		if !file.Probed && s.prober.Available() {
+			if err := s.probeRemote(ctx, &file); err != nil && ctx.Err() != nil {
+				return plan{}, ctx.Err()
+			}
 		}
-		live = file.TargetKind == "live"
 	default:
 		// 不是可以直接播放的地址：要由"播放解析"插件处理，现在没有插件认领它。
 		return plan{}, playError(422, "unresolvable", "this link needs a resolver plugin")
+	}
+	facts := Source{Kind: "file", Remote: src.remote, Container: file.Container, VideoCodec: file.VideoCodec, BitDepth: file.BitDepth, HDR: file.HDR, Width: file.Width, Height: file.Height, Bitrate: file.Bitrate, AudioCodec: file.AudioCodec, AudioIsDefault: true}
+	src.durationMs = file.DurationMs
+	live := src.remote && (file.TargetKind == "live" || file.Probed && file.DurationMs == 0)
+	src.hls = src.remote && (file.TargetKind == "hls" || file.Container == "hls")
+	if src.hls {
+		facts.Kind = "hls"
+	} else if live {
+		facts.Kind = "live"
+	}
+	if src.remote && facts.Kind == "file" && sel.position > 0 {
+		supported, probeErr := s.remoteRange(ctx, src.target)
+		facts.NoRange = probeErr == nil && !supported
 	}
 	if !src.remote {
 		stat, err := os.Stat(src.path)
@@ -407,6 +519,7 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 			return plan{}, playError(404, "source_missing", "media file is missing or unreadable")
 		}
 		_ = probe.Close()
+		src.cacheKey = strconv.FormatInt(file.ID, 10) + ":" + file.Fingerprint + ":" + strconv.FormatInt(stat.Size(), 10) + ":" + strconv.FormatInt(stat.ModTime().UnixNano(), 10)
 		if facts.Container == "" {
 			facts.Container = containerFromName(src.path)
 		}
@@ -418,6 +531,9 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		if !known([]string{"mp4", "webm"}, facts.Container) {
 			facts.Container = ""
 		}
+	}
+	if facts.Container == "webm" && (strings.EqualFold(filepath.Ext(src.path), ".mkv") || src.remote && remoteExtension(src.target) == ".mkv") {
+		facts.Container = "mkv"
 	}
 	src.contentType = contentType(facts.Container)
 
@@ -451,13 +567,22 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	}
 
 	// 字幕：指定的 → 这个条目上次的选择 → 语言偏好（含"关闭"）→ 标记为默认的外挂字幕 → 关闭。
-	info := Info{Remote: src.remote, Live: live, DurationMs: file.DurationMs, HeartbeatSec: heartbeatSeconds, Versions: []VersionInfo{}, Qualities: []QualityInfo{{ID: "original", Available: true}}}
+	info := Info{Remote: src.remote, Live: live, DurationMs: file.DurationMs, VersionID: file.ID, Quality: src.quality, HeartbeatSec: heartbeatSeconds, Versions: []VersionInfo{}, Qualities: []QualityInfo{{ID: "original", Available: true}}}
+	if caller.Policy.VideoTranscode {
+		info.Qualities = []QualityInfo{{ID: "auto", Available: true}, {ID: "original", Available: true}}
+		for _, quality := range []string{"1080p", "720p", "480p"} {
+			info.Qualities = append(info.Qualities, QualityInfo{ID: quality, Available: file.Height == 0 || qualityHeights[quality] <= file.Height})
+		}
+	}
 	info.Subtitles.Tracks = []SubtitleInfo{}
 	graphic := map[string]bool{}
 	for _, stream := range file.Streams {
-		if stream.Type == "subtitle" {
+		if stream.Type == "subtitle" && !(src.remote && stream.Text) && (stream.Text || known([]string{"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "pgssub", "dvdsub", "dvbsub"}, stream.Codec)) {
 			ref := "e:" + strconv.Itoa(stream.Index)
 			graphic[ref] = !stream.Text
+			if stream.Text && s.prober != nil && s.prober.FFmpeg != "" {
+				src.embedded[ref] = stream
+			}
 			info.Subtitles.Tracks = append(info.Subtitles.Tracks, SubtitleInfo{SubtitleTrack: library.SubtitleTrack{Ref: ref, Language: stream.Language, Title: stream.Title, Format: stream.Codec, Text: stream.Text, IsDefault: stream.Default, Forced: stream.Forced}})
 		}
 	}
@@ -468,7 +593,8 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	}
 	usable := func(ref string) bool {
 		_, external := src.subtitles[ref]
-		return external || graphic[ref]
+		_, embedded := src.embedded[ref]
+		return external || embedded || graphic[ref]
 	}
 	subtitle, subtitleExplicit := "off", false
 	switch {
@@ -480,22 +606,20 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		}
 		subtitle, subtitleExplicit = sel.subtitle, true
 	case item.LastSubRef == "off":
-	case item.LastSubRef != "" && item.LastFileID == file.ID && usable(item.LastSubRef) && !graphic[item.LastSubRef]:
+	case item.LastSubRef != "" && item.LastFileID == file.ID && usable(item.LastSubRef):
 		subtitle = item.LastSubRef
 	case sel.prefs.SubtitleLang == "off":
 	default:
-		for _, sub := range file.Subtitles {
-			ref := "x:" + strconv.FormatInt(sub.ID, 10)
-			if sel.prefs.SubtitleLang != "" && sameLanguage(sub.Language, sel.prefs.SubtitleLang) {
-				subtitle = ref
+		for _, sub := range info.Subtitles.Tracks {
+			if usable(sub.Ref) && sameLanguage(sub.Language, sel.prefs.SubtitleLang) {
+				subtitle = sub.Ref
 				break
 			}
-			if sel.prefs.SubtitleLang == "" && sub.IsDefault && subtitle == "off" {
-				subtitle = ref
+			if sub.External && sub.IsDefault && subtitle == "off" {
+				subtitle = sub.Ref
 			}
 		}
 	}
-	// 内嵌的文本字幕要先由服务器提取出来才能显示，这一步由转码引擎提供；自动选不到它，指定它时如实拒绝。
 	if subtitleExplicit && subtitle != "off" && !usable(subtitle) {
 		return plan{}, engineUnavailable(Remux)
 	}
@@ -514,9 +638,10 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	}
 	decision, err := decideWith(chosen)
 	if !explicit && chosen != fallback && (err != nil || decision.Mode != Direct) {
-		// 自动选中的音轨不该让本来能播的视频播不了。
-		chosen = fallback
-		decision, err = decideWith(chosen)
+		baseline, fallbackErr := decideWith(fallback)
+		if fallbackErr == nil && (err != nil || decision.Mode > baseline.Mode) {
+			chosen, decision, err = fallback, baseline, nil
+		}
 	}
 	if err != nil {
 		return plan{}, err
@@ -524,18 +649,47 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	if decision.SubtitleDropped {
 		subtitle = "off"
 	}
+	info.Subtitles.Dropped, info.Subtitles.Burned = decision.SubtitleDropped, graphic[subtitle]
 	src.audioIndex = chosen
 
 	if decision.Mode != Direct {
 		// 远端片源直接播放失败后再来：先分清是地址本身不通，还是确实需要服务器处理。
-		if src.remote && sel.choice.HasFailed {
-			if err := s.reachable(ctx, src.target); err != nil {
+		if src.remote && file.TargetKind != "live" && sel.choice.HasFailed {
+			if _, err := s.remoteRange(ctx, src.target); err != nil {
 				return plan{}, err
 			}
 		}
-		return plan{}, engineUnavailable(decision.Mode)
-	}
-	if src.remote {
+		if s.engine == nil || s.prober == nil || s.prober.FFmpeg == "" {
+			return plan{}, engineUnavailable(decision.Mode)
+		}
+		input := src.path
+		if src.remote {
+			input = src.target
+		}
+		spec := transcode.Spec{Input: input, Mode: decision.Mode.String(), Quality: src.quality, Remote: src.remote, Live: live, Fingerprint: src.cacheKey, VideoCodec: file.VideoCodec, HDR: file.HDR, BitDepth: file.BitDepth, Width: file.Width, Height: file.Height, MaxWidth: sel.caps.MaxWidth, MaxHeight: sel.caps.MaxHeight, AudioIndex: chosen, Channels: file.Channels, FPS: file.FPS, Bitrate: file.Bitrate, DurationMs: file.DurationMs, MaxBitrateKbps: caller.Policy.MaxBitrateKbps, SubtitleIndex: -1}
+		ordinal := 0
+		for _, track := range file.Streams {
+			if track.Type != "video" {
+				continue
+			}
+			if !spec.HasVideoIndex || track.Default {
+				spec.VideoIndex, spec.VideoOrdinal, spec.HasVideoIndex = track.Index, ordinal, true
+			}
+			if track.Default {
+				break
+			}
+			ordinal++
+		}
+		for _, track := range tracks {
+			if track.Index == chosen {
+				spec.Channels = track.Channels
+			}
+		}
+		if info.Subtitles.Burned {
+			spec.SubtitleIndex, _ = strconv.Atoi(strings.TrimPrefix(subtitle, "e:"))
+		}
+		src.spec = spec
+	} else if src.remote {
 		parsed, err := url.Parse(src.target)
 		if err != nil || parsed.Host == "" {
 			return plan{}, playError(502, "source_unreachable", "remote address is not usable")
@@ -545,20 +699,20 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		if !src.proxied && caller.Secure && strings.EqualFold(parsed.Scheme, "http") {
 			return plan{}, playError(403, "proxy_required", "this source can only be played through the server relay")
 		}
-		// 远端 HLS 经服务器中继要改写播放列表，同样由后续阶段提供。
-		if src.proxied && facts.Kind == "hls" {
-			return plan{}, engineUnavailable(Remux)
-		}
 	}
 
 	info.Mode, info.Proxied = decision.Mode.String(), src.proxied
 	info.Stream.Type = "file"
-	if facts.Kind == "hls" {
+	if facts.Kind == "hls" || decision.Mode != Direct {
 		info.Stream.Type = "hls"
 	}
 	if file.VideoCodec != "" {
 		picture := PictureInfo{Codec: file.VideoCodec, Width: file.Width, Height: file.Height, HDR: file.HDR}
 		delivered := picture
+		if decision.Mode == Video {
+			delivered.Codec, delivered.HDR = "h264", ""
+			delivered.Width, delivered.Height = transcode.OutputSize(src.spec)
+		}
 		info.Source, info.Video = &picture, &delivered
 	}
 	info.Audio = AudioInfo{Index: chosen, Tracks: []library.AudioTrack{}}
@@ -624,21 +778,54 @@ func contentType(container string) string {
 }
 
 // reachable 用一次很小的范围请求确认远端地址还通不通。地址来自服务端保存的 .strm，不来自浏览器。
-func (s *Service) reachable(ctx context.Context, target string) error {
+func (s *Service) remoteRange(ctx context.Context, target string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return playError(502, "source_unreachable", "remote address is not usable")
+		return false, playError(502, "source_unreachable", "remote address is not usable")
 	}
 	req.Header.Set("Range", "bytes=0-0")
 	resp, err := s.upstream.Do(req)
 	if err != nil {
-		return playError(502, "source_unreachable", "remote source did not respond")
+		return false, playError(502, "source_unreachable", "remote source did not respond")
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return playError(502, "source_unreachable", "remote source answered with an error")
+		return false, playError(502, "source_unreachable", "remote source answered with an error")
 	}
-	return nil
+	return resp.StatusCode == http.StatusPartialContent, nil
+}
+
+func remoteExtension(target string) string {
+	parsed, err := url.Parse(target)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(filepath.Ext(parsed.Path))
+}
+
+func (s *Service) probeRemote(ctx context.Context, file *library.PlayFile) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	snapshot := *file
+	key := strconv.FormatInt(file.ID, 10) + ":" + file.Fingerprint + ":" + file.Target
+	info, err := s.probes.run(ctx, key, func(ctx context.Context) (media.Info, error) {
+		release, err := s.ProbeBudget.AcquireProbe(ctx)
+		if err != nil {
+			return media.Info{}, err
+		}
+		defer release()
+		result, err := s.prober.ProbeRemote(ctx, snapshot.Target)
+		if err == nil && result.VideoCodec != "" {
+			err = s.Catalog.SaveRemoteProbe(ctx, snapshot, result)
+		}
+		return result, err
+	})
+	if err == nil && info.VideoCodec != "" {
+		file.Container, file.VideoCodec, file.BitDepth, file.HDR = info.Container, info.VideoCodec, info.BitDepth, info.HDR
+		file.DurationMs, file.Width, file.Height, file.FPS, file.Bitrate = info.DurationMs, info.Width, info.Height, info.FPS, info.Bitrate
+		file.AudioCodec, file.Channels, file.Streams, file.Probed = info.AudioCodec, info.AudioChannels, info.Streams, true
+	}
+	return err
 }

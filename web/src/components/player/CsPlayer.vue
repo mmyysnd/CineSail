@@ -1,27 +1,16 @@
 <script setup lang="ts">
 import Artplayer from 'artplayer'
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { PlaybackChoice, PlaybackInfo } from '@/api/types'
 import { fillIcons, strokeIcons, type IconName } from '@/components/base/icons'
 import { lang, t } from '@/i18n'
-
-/** 要播放的流。key 变了就换流（同一个播放器实例，全屏状态不丢）。 */
-export interface PlayerSource {
-  key: string
-  url: string
-  startSeconds: number
-  poster?: string
-}
-
-/** 一条可以直接显示的文本字幕。 */
-export interface PlayerSubtitle {
-  ref: string
-  label: string
-  url: string
-}
+import { mountCaptions } from './captions'
+import { syncSettings } from './settings'
+import { mountStream, type PlayerSource, type StreamFailure } from './stream'
 
 const props = defineProps<{
   source: PlayerSource
-  subtitles: PlayerSubtitle[]
+  info: PlaybackInfo
   /** 选中的字幕（ref），off 表示关闭。 */
   subtitle: string
   hasNext: boolean
@@ -34,13 +23,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 可以播放了：给出时长（秒，量不到时为 0）。 */
   ready: [duration: number]
-  /** <video> 报错：code 是 MediaError 的代码（2 网络、3 解码、4 格式或地址不可用）。 */
-  failure: [code: number]
+  failure: [failure: StreamFailure]
   play: []
   pause: []
   seeked: []
   ended: []
-  subtitle: [ref: string]
+  choice: [choice: PlaybackChoice]
   volume: [volume: number, muted: boolean]
   rate: [rate: number]
   next: []
@@ -55,6 +43,14 @@ const topHost = shallowRef<HTMLElement | null>(null)
 /** 播放器本体：浮在画面上的面板放进这里，全屏时也看得到。 */
 const playerHost = shallowRef<HTMLElement | null>(null)
 let art: Artplayer | undefined
+let release: (() => void) | undefined
+let captions: ReturnType<typeof mountCaptions> | undefined
+let activeKey = ''
+let readyKey = ''
+let offset = 0
+const loadingSubs = ref(false)
+const overlayNote = ref('')
+let noteTimer: number | undefined
 
 // 快退、快进一次 10 秒；出错后不自行重连，交给外层决定怎么办。
 Artplayer.SEEK_STEP = 10
@@ -69,55 +65,40 @@ function icon(name: IconName, size: number): string {
   return `${head} ${stroke}>${strokeIcons[name as keyof typeof strokeIcons]}</svg>`
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+function refreshMenus() {
+  if (art)
+    syncSettings(
+      art,
+      props.info,
+      props.subtitle,
+      offset,
+      (value) => {
+        offset = value
+        captions?.setOffset(value)
+      },
+      (choice) => emit('choice', choice),
+      icon,
+    )
 }
 
-// ── 字幕
-function applySubtitle(ref: string) {
-  if (!art) return
-  const track = props.subtitles.find((s) => s.ref === ref)
-  if (!track) {
-    art.subtitle.show = false
-    return
-  }
+function applySubtitle() {
+  captions?.close()
+  captions = undefined
+  loadingSubs.value = false
+  const track = props.info.subtitles.tracks.find((entry) => entry.ref === props.subtitle)
+  if (!art || !track?.url || props.info.subtitles.burned) return
+  loadingSubs.value = true
   art.subtitle.show = true
-  // 字幕由本站转换：已经去掉标签并转义过，这里不再转义一次。
-  void art.subtitle.switch(track.url, { type: 'vtt', escape: false }).catch(() => undefined)
-}
-
-interface SubtitleChoice {
-  html: string
-  ref: string
-  default: boolean
-}
-
-function syncSubtitleSetting() {
-  if (!art) return
-  if (art.setting.find('cs-subtitle')) art.setting.remove('cs-subtitle')
-  if (!props.subtitles.length) return
-  const current = props.subtitles.find((s) => s.ref === props.subtitle)
-  const choices: SubtitleChoice[] = [
-    { html: escapeHtml(t('pl.off')), ref: 'off', default: !current },
-    ...props.subtitles.map((s) => ({
-      html: escapeHtml(s.label),
-      ref: s.ref,
-      default: s.ref === current?.ref,
-    })),
-  ]
-  art.setting.add({
-    name: 'cs-subtitle',
-    html: escapeHtml(t('pl.subs')),
-    icon: icon('cc', 20),
-    tooltip: escapeHtml(current?.label ?? t('pl.off')),
-    selector: choices,
-    onSelect(item) {
-      const choice = item as unknown as SubtitleChoice
-      applySubtitle(choice.ref)
-      emit('subtitle', choice.ref)
-      return choice.html
-    },
+  captions = mountCaptions(art.video, art.template.$subtitle, track.url, offset, (ok) => {
+    loadingSubs.value = false
+    if (!ok) notice(t('pl.subtitleFailed'))
   })
+}
+
+function notice(text: string) {
+  overlayNote.value = text
+  window.clearTimeout(noteTimer)
+  noteTimer = window.setTimeout(() => (overlayNote.value = ''), 3200)
 }
 
 // ── 控制栏上的"下一集"与"选集"
@@ -158,14 +139,6 @@ function syncControls() {
   }
 }
 
-/** 换流之后：跳到起始位置并开始播放。 */
-function begin(start: number) {
-  if (!art) return
-  if (start > 0) art.currentTime = start
-  art.playbackRate = props.rate
-  void art.play().catch(() => undefined)
-}
-
 function onKey(event: KeyboardEvent) {
   if (!art || event.ctrlKey || event.metaKey || event.altKey) return
   const target = event.target as HTMLElement | null
@@ -194,16 +167,28 @@ onMounted(() => {
   if (!stage.value) return
   const top = document.createElement('div')
   const accent = getComputedStyle(stage.value).getPropertyValue('--accent').trim()
-  const current = props.subtitles.find((s) => s.ref === props.subtitle)
   art = new Artplayer({
     container: stage.value,
     url: props.source.url,
+    type: 'cinesail',
+    customType: {
+      cinesail(video, url) {
+        const source = props.source
+        if (!art || url !== source.url) return
+        release?.()
+        activeKey = source.key
+        release = mountStream(video, source, (failure) => {
+          if (activeKey === source.key) emit('failure', failure)
+        })
+      },
+    },
     poster: props.source.poster ?? '',
     theme: accent,
     lang: lang.value === 'zh-CN' ? 'zh-cn' : 'en',
     volume: props.volume,
     muted: props.muted,
-    autoplay: true,
+    autoplay: false,
+    isLive: props.source.live,
     pip: true,
     setting: true,
     playbackRate: true,
@@ -220,7 +205,6 @@ onMounted(() => {
     fastForward: true,
     gesture: true,
     autoMini: false,
-    subtitle: current ? { url: current.url, type: 'vtt', encoding: 'utf-8', escape: false, style: {} } : {},
     icons: {
       play: icon('play', 24),
       pause: icon('pause', 24),
@@ -253,13 +237,24 @@ onMounted(() => {
   focus()
   player.on('blur', focus)
 
-  player.on('ready', () => {
-    syncSubtitleSetting()
+  player.on('video:loadedmetadata', () => {
+    const { key, startSeconds, live } = props.source
+    if (activeKey !== key || !startSeconds || live) return
+    player.currentTime = Number.isFinite(player.duration)
+      ? Math.min(startSeconds, player.duration)
+      : startSeconds
+  })
+  player.on('video:canplay', () => {
+    const source = props.source
+    if (activeKey !== source.key || readyKey === source.key) return
+    readyKey = source.key
+    refreshMenus()
     syncControls()
-    begin(props.source.startSeconds)
+    applySubtitle()
+    player.playbackRate = props.rate
+    if (!source.paused) void player.play().catch(() => undefined)
     emit('ready', Number.isFinite(player.duration) ? player.duration : 0)
   })
-  player.on('error', () => emit('failure', player.video.error?.code ?? 0))
   player.on('video:play', () => emit('play'))
   player.on('video:pause', () => emit('pause'))
   player.on('video:seeked', () => emit('seeked'))
@@ -271,31 +266,41 @@ onMounted(() => {
 
 watch(
   () => props.source.key,
-  async () => {
+  () => {
     if (!art) return
     const player = art
     const source = props.source
+    release?.()
+    release = undefined
+    activeKey = ''
+    readyKey = ''
+    player.pause()
     player.template.$player.classList.remove('art-error')
     player.mask.show = false
-    try {
-      await player.switchUrl(source.url)
-    } catch {
-      // 出错由 error 事件报告。
-      return
-    }
-    if (art !== player || props.source.key !== source.key) return
     player.poster = source.poster ?? ''
-    syncSubtitleSetting()
-    syncControls()
-    applySubtitle(props.subtitle)
-    begin(source.startSeconds)
-    emit('ready', Number.isFinite(player.duration) ? player.duration : 0)
+    player.url = source.url
   },
 )
 watch(() => [props.hasNext, props.hasEpisodes], syncControls)
+watch(
+  () => [props.info, props.subtitle],
+  () => {
+    refreshMenus()
+    if (readyKey === props.source.key) applySubtitle()
+  },
+)
+watch(
+  () => props.info.item.id,
+  () => {
+    offset = 0
+  },
+)
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey)
+  window.clearTimeout(noteTimer)
+  release?.()
+  captions?.close()
   topHost.value = null
   playerHost.value = null
   try {
@@ -307,6 +312,8 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  refreshMenus,
+  notice,
   /** 当前位置（秒）。 */
   position: () => art?.currentTime ?? 0,
   /** 时长（秒）；量不到时为 0。 */
@@ -325,5 +332,10 @@ defineExpose({
 <template>
   <div ref="stage" class="pl-stage" />
   <Teleport v-if="topHost" :to="topHost"><slot name="top" /></Teleport>
-  <Teleport v-if="playerHost" :to="playerHost"><slot name="overlay" /></Teleport>
+  <Teleport v-if="playerHost" :to="playerHost">
+    <div v-if="loadingSubs || overlayNote" class="pl-resume glass" role="status">
+      {{ loadingSubs ? t('pl.subtitleLoading') : overlayNote }}
+    </div>
+    <slot name="overlay" :show-tip="!loadingSubs && !overlayNote" />
+  </Teleport>
 </template>

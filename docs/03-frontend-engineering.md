@@ -64,7 +64,7 @@ web/
 | 包 | 内容 | 加载时机 |
 |---|---|---|
 | 主包 | 外壳、首页、分类、详情、搜索、我的、基础组件 | 首屏 |
-| `player` | Artplayer、hls.js、播放页 | 首次进入播放页（在详情页空闲时预取） |
+| `player` | Artplayer、播放页；hls.js 独立按需加载 | 进入播放页；只有非原生 HLS 播放才加载 hls.js |
 | `console` | 后台全部页面与 `console` 语言包 | 首次进入 `/console` |
 | `auth` | 登录、注册、向导、海报墙 | 进入对应页面 |
 | 语言包 | 每种语言每个命名空间一个文件 | 按当前语言加载 |
@@ -215,17 +215,17 @@ web/
 4. 就绪后跳到续播位置，显示续播提示。
 5. 每 10 秒以及暂停、拖动、切换可见性、离开页面时上报进度（离开时用 `navigator.sendBeacon`）。
 6. 切换音轨、画质、内嵌图形字幕：调用 `POST /api/playback/:sid/switch` 取得新流地址，保持当前位置重新加载。切换文本字幕只切换字幕轨，不重建播放。
-7. **自动降级**：`<video>` 报解码或格式错误时，自动以 `failedMode` 重新请求一次 `start`（让服务端选择下一级播放方式）；仍失败则显示失败层。
+7. **自动降级**：解码或格式错误通过同一会话的 `switch` 携带 `failedMode`，在当前位置最多尝试两次。明确的权限、并发或处理错误直接说明原因；原生播放器拿不到 HTTP 错误正文时，查询该会话的 `status`。
 8. 片尾：剧集有下一集时显示"即将播放下一集"倒计时（10 秒，可取消）；结束时上报"已看完"。
 9. 离开页面：销毁 Artplayer 与 hls.js，调用 `POST /api/playback/:sid/stop`。
 
 `useCapabilities` 探测内容：容器（mp4、webm、原生 HLS、MSE）；视频编码（H.264、HEVC、AV1、VP9，区分 8 位与 10 位、是否支持 HDR 与杜比视界）；音频编码（AAC、MP3、Opus、FLAC、AC-3、E-AC-3）；最大分辨率（取屏幕与 `MediaCapabilities` 的结果）。使用 `video.canPlayType`、`MediaSource.isTypeSupported`、`navigator.mediaCapabilities.decodingInfo`。
 
-**阶段 6 的落实情况**
+**阶段 6–7 的落实情况**
 
 - 文件：`components/player/CsPlayer.vue`（Artplayer 的封装）、`views/player/PlayerView.vue`（会话、进度、失败处理、顶部栏、续播提示与下一集倒计时）、`views/player/ErrorLayer.vue`、`views/player/EpisodePanel.vue`、`styles/player.css`、`api/playback.ts`、`composables/useCapabilities.ts`、`stores/prefs.ts`、`utils/playback.ts`。顶部栏和续播提示内容很少，直接写在 `PlayerView` 里，没有单独拆文件。
 - 播放器代码（含 Artplayer）单独成一个分包，进入 `/play/:id` 时才加载，不在首屏脚本里。
-- 这一版只有直接播放：没有带 hls.js（第 3 步的 `hls` 分支、第 6 步的切换随阶段 7 加入）。设置菜单里是字幕、播放速度、画面比例；音轨、画质、版本三项随阶段 7 加入。
+- 阶段 7：音轨、画质、版本按片源和权限提供。切换时保留当前位置和暂停状态。文本字幕单独加载；等内嵌字幕时视频照放，切出页面时取消等待。图形字幕在服务端烧录，没有权限时关闭这条字幕并提示。
 - 自动降级最多 2 次；断网（或浏览器报网络错误）时显示"网络中断"的失败层，网络恢复后自动从停下的位置接着放。
 - 进度上报返回 404（服务器重启过，或暂停太久会话被回收）时，在原位置悄悄重建会话，画面不中断。
 - 换集（下一集、选集面板）用 `router.replace`，同一个播放器实例换流，全屏不退出；返回时回到进入播放器之前的页面，直接打开播放地址的则去详情页。

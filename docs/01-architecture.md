@@ -65,7 +65,8 @@
 | 前端运行时 | `vue` | 3.5.46 |
 | 前端运行时 | `vue-router` | 5.5.1 |
 | 前端运行时 | `pinia` | 4.1.0 |
-| 前端运行时 | `artplayer` | 5.3.0（阶段 6 引入；播放器内核，单独分包。`hls.js` 随阶段 7 引入） |
+| 前端运行时 | `artplayer` | 5.3.0（播放器内核，单独分包） |
+| 前端运行时 | `hls.js` | 1.7.4（仅在需要 MSE 播放 HLS 时加载；原生播放器与 Artplayer 本身不能在这些浏览器里解析 HLS） |
 | 前端开发时 | `vite` | 8.3.8 |
 | 前端开发时 | `@vitejs/plugin-vue` | 6.0.11 |
 | 前端开发时 | `typescript` | 6.0.3 |
@@ -81,7 +82,7 @@
 说明：
 
 - **TypeScript 用 6.0 而不是最新的 7.0**：代码规范检查工具 `typescript-eslint` 8.74 只支持到 TypeScript 6.0。等它支持 7.x 后再升级。
-- `artplayer`、`hls.js`、`@playwright/test` 以及后端的各个依赖，在用到它们的阶段再引入并补记版本。
+- `@playwright/test` 等后续依赖在用到它们的阶段再引入并补记版本。
 - `go.mod` 里有一行 `ignore ./web/node_modules`：前端依赖里夹带了少量 Go 文件，这一行让 `go vet ./...`、`go test ./...` 不把它们当成本项目的代码。
 - 阶段 2 新增依赖的原因：标准库不提供 SQLite 驱动、Argon2id、跨平台操作系统文件锁与终端隐藏输入，也不提供 Brotli 编码器；其余路由、日志、JSON、随机数、gzip 均使用标准库。没有新增前端依赖。
 - 阶段 3 使用 `fsnotify` 实现 Linux、Windows、macOS 的目录事件监听：标准库没有可跨平台使用的文件事件接口。图片缩放使用标准库双线性采样；无法解码的格式按图片接口约定原样返回，暂不引入 `x/image`。

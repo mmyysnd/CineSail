@@ -27,6 +27,9 @@ type PlayFile struct {
 	Width       int
 	Height      int
 	VideoCodec  string
+	AudioCodec  string
+	Channels    int
+	FPS         float64
 	BitDepth    int
 	HDR         string
 	Probed      bool
@@ -80,7 +83,7 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 	item := PlayItem{Card: card, Year: card.Year, LastAudio: -1}
 	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,coalesce(f.version_label,''),f.is_default,f.path,f.is_strm,coalesce(f.target,''),coalesce(f.target_kind,''),
 		coalesce(f.container,''),coalesce(f.duration_ms,0),coalesce(f.bitrate,0),coalesce(f.width,0),coalesce(f.height,0),coalesce(f.video_codec,''),coalesce(f.bit_depth,0),f.hdr,
-		f.probed_at IS NOT NULL,f.fingerprint,coalesce(f.streams,'')
+		f.probed_at IS NOT NULL AND f.probe_error IS NULL,f.fingerprint,coalesce(f.streams,''),coalesce(f.audio_codec,''),coalesce(f.audio_channels,0),coalesce(f.fps,0)
 		FROM media_files f JOIN items i ON i.id=f.item_id WHERE f.item_id=? AND f.missing_since IS NULL AND `+v.visible("i")+`
 		ORDER BY f.part_number IS NULL,f.part_number,f.is_default DESC,coalesce(f.width,0)*coalesce(f.height,0) DESC,coalesce(f.bitrate,0) DESC,f.id`, id)
 	if err != nil {
@@ -90,7 +93,7 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 		var f PlayFile
 		var streams string
 		if err = rows.Scan(&f.ID, &f.Label, &f.IsDefault, &f.Path, &f.IsStrm, &f.Target, &f.TargetKind, &f.Container, &f.DurationMs, &f.Bitrate, &f.Width, &f.Height,
-			&f.VideoCodec, &f.BitDepth, &f.HDR, &f.Probed, &f.Fingerprint, &streams); err != nil {
+			&f.VideoCodec, &f.BitDepth, &f.HDR, &f.Probed, &f.Fingerprint, &streams, &f.AudioCodec, &f.Channels, &f.FPS); err != nil {
 			break
 		}
 		if streams != "" {
@@ -377,8 +380,9 @@ func (s *Service) resumeFor(ctx context.Context, v Viewer, card Card) (*Resume, 
 
 // Progress 是一次要写入的观看进度。
 type Progress struct {
-	PositionMs int64
-	DurationMs int64
+	ChoicesOnly bool
+	PositionMs  int64
+	DurationMs  int64
 	// Played 表示这一次看完了：标记已看；CountPlay 为真时播放次数加一（每个播放会话只加一次）。
 	Played    bool
 	CountPlay bool
@@ -405,6 +409,13 @@ func (s *Service) SaveProgress(ctx context.Context, userID, itemID int64, p Prog
 	var subtitle any
 	if p.SubtitleRef != "" {
 		subtitle = p.SubtitleRef
+	}
+	if p.ChoicesOnly {
+		_, err := s.Database.Write.ExecContext(ctx, `INSERT INTO user_data(user_id,item_id,media_file_id,audio_index,subtitle_ref)
+			SELECT ?,i.id,?,?,? FROM items i JOIN users u ON u.id=? WHERE i.id=?
+			ON CONFLICT(user_id,item_id) DO UPDATE SET media_file_id=excluded.media_file_id,audio_index=excluded.audio_index,subtitle_ref=excluded.subtitle_ref`,
+			userID, p.FileID, audio, subtitle, userID, itemID)
+		return err
 	}
 	_, err := s.Database.Write.ExecContext(ctx, `INSERT INTO user_data(user_id,item_id,position_ms,duration_ms,played,play_count,last_played_at,media_file_id,audio_index,subtitle_ref)
 		SELECT ?,i.id,?,?,?,?,?,?,?,? FROM items i JOIN users u ON u.id=? WHERE i.id=?

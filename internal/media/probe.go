@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,15 +127,41 @@ func (p *Prober) Probe(ctx context.Context, path string) (Info, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := lowPriorityCommand(ctx, p.FFprobe, "-v", "error", "-protocol_whitelist", "file,crypto,data", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", path)
+	return p.probe(ctx, path, "file,crypto,data")
+}
+
+func (p *Prober) ProbeRemote(ctx context.Context, target string) (Info, error) {
+	if !p.Available() {
+		return Info{}, ErrFFmpegMissing
+	}
+	address, err := url.Parse(target)
+	if err != nil || address.Hostname() == "" {
+		return Info{}, errors.New("invalid remote media address")
+	}
+	protocols := "http,https,tcp,tls,crypto"
+	switch address.Scheme {
+	case "http", "https":
+	case "rtmp", "rtmps", "rtsp", "rtsps", "rtp", "udp", "mms", "mmsh", "mmst":
+		protocols += ",rtmp,rtmps,rtsp,rtsps,rtp,udp,mms,mmsh,mmst"
+	default:
+		return Info{}, errors.New("unsupported remote media protocol")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return p.probe(ctx, target, protocols, "-rw_timeout", "10000000")
+}
+
+func (p *Prober) probe(ctx context.Context, input, protocols string, options ...string) (Info, error) {
+	args := append([]string{"-v", "error", "-protocol_whitelist", protocols}, options...)
+	cmd := lowPriorityCommand(ctx, p.FFprobe, append(args, "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", "-i", input)...)
 	var out limitedBuffer
 	out.limit = 8 << 20
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return Info{}, fmt.Errorf("probe local media: %w", ctx.Err())
+			return Info{}, ctx.Err()
 		}
-		return Info{}, fmt.Errorf("probe local media: %w", err)
+		return Info{}, fmt.Errorf("probe media: %w", err)
 	}
 	return NormalizeProbe(out.Bytes())
 }

@@ -29,7 +29,7 @@ func subtitleVersion(sub library.PlaySubtitle) string {
 	if err != nil {
 		return "0"
 	}
-	return strconv.FormatInt(stat.ModTime().Unix(), 36) + strconv.FormatInt(stat.Size(), 36)
+	return strconv.FormatInt(stat.ModTime().UnixNano(), 36) + "-" + strconv.FormatInt(stat.Size(), 36)
 }
 
 // ServeSubtitle 把会话里的一条外挂文本字幕即时转成 WebVTT。只读取媒体文件夹，不在那里写任何东西。
@@ -40,27 +40,47 @@ func (s *Service) ServeSubtitle(w http.ResponseWriter, r *http.Request, owner Ow
 		return err
 	}
 	ref, ok := strings.CutSuffix(name, ".vtt")
-	sub, known := src.subtitles[ref]
-	if !ok || !known {
+	if !ok {
 		return playError(404, "not_found", "subtitle not found")
 	}
-	file, err := os.Open(sub.Path)
+	var body []byte
+	ctx, cancel := src.requestContext(r.Context())
+	defer cancel()
+	if sub, found := src.subtitles[ref]; found {
+		body, err = s.externalSubtitle(src, sub)
+	} else if track, found := src.embedded[ref]; found && !src.remote {
+		body, err = s.embeddedSubtitle(ctx, src, track.Index)
+	} else {
+		return playError(404, "not_found", "subtitle not found")
+	}
 	if err != nil {
-		return playError(404, "not_found", "subtitle not found")
+		return err
 	}
-	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, maxSubtitleBytes+1))
-	if err != nil || len(raw) > maxSubtitleBytes {
-		return playError(404, "not_found", "subtitle not available")
-	}
-	body := ToWebVTT(raw, sub.Format)
-	h := w.Header()
-	h.Set("Content-Type", "text/vtt; charset=utf-8")
-	h.Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-cache")
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
 	}
 	return nil
+}
+
+func (s *Service) externalSubtitle(src source, sub library.PlaySubtitle) ([]byte, error) {
+	name := "external-" + cacheHash(src.cacheKey+":"+sub.Path+":"+subtitleVersion(sub)) + ".vtt"
+	if body, ok := s.readSubCache(name); ok {
+		return body, nil
+	}
+	file, err := os.Open(sub.Path)
+	if err != nil {
+		return nil, playError(404, "not_found", "subtitle not found")
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxSubtitleBytes+1))
+	if err != nil || len(raw) > maxSubtitleBytes {
+		return nil, playError(404, "not_found", "subtitle not available")
+	}
+	body := ToWebVTT(raw, sub.Format)
+	s.cacheExternal(name, body)
+	return body, nil
 }
 
 // DecodeText 识别字幕文件的文字编码并转成 UTF-8。
@@ -117,7 +137,7 @@ type cue struct {
 var (
 	markupTags   = regexp.MustCompile(`</?[A-Za-z][^<>]*>`)
 	overrideTags = regexp.MustCompile(`\{[^{}]*\}`)
-	drawingMode  = regexp.MustCompile(`\\p[1-9]`)
+	drawingMode  = regexp.MustCompile(`\\p(\d+)`)
 )
 
 // ToWebVTT 把 SRT、ASS、SSA 或 WebVTT 字幕转成浏览器能直接用的 WebVTT：统一编码，只留文字与时间。
@@ -216,16 +236,34 @@ func parseASS(text string) []cue {
 				body = parts[i]
 			}
 		}
-		if !valid || drawingMode.MatchString(body) {
+		if !valid {
 			continue
 		}
-		body = overrideTags.ReplaceAllString(body, "")
+		body = plainASS(body)
 		body = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(body)
 		if c, keep := newCue(start, end, body); keep {
 			cues = append(cues, c)
 		}
 	}
 	return cues
+}
+
+func plainASS(body string) string {
+	var plain strings.Builder
+	start, drawing := 0, false
+	for _, tag := range overrideTags.FindAllStringIndex(body, -1) {
+		if !drawing {
+			plain.WriteString(body[start:tag[0]])
+		}
+		for _, mode := range drawingMode.FindAllStringSubmatch(body[tag[0]:tag[1]], -1) {
+			drawing = strings.Trim(mode[1], "0") != ""
+		}
+		start = tag[1]
+	}
+	if !drawing {
+		plain.WriteString(body[start:])
+	}
+	return plain.String()
 }
 
 func cutPrefixFold(line, prefix string) (string, bool) {
