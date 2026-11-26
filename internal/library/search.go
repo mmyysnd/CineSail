@@ -411,7 +411,7 @@ func (s *Service) Search(ctx context.Context, v Viewer, q SearchQuery) (SearchRe
 	return out, nil
 }
 
-// Trending 返回"大家在搜"的标题：近期从搜索结果里被点进去最多的条目，不够时用最近添加的内容补足。
+// Trending 返回"大家在搜"的标题：近期从搜索结果里被点进去最多的条目，不够时先用近期热播的补足，再用最近添加的内容。
 // 只取访问者看得到的条目。
 func (s *Service) Trending(ctx context.Context, v Viewer) ([]string, error) {
 	titles := []string{}
@@ -442,7 +442,30 @@ func (s *Service) Trending(ctx context.Context, v Viewer) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 补足：先用最近添加的电影与剧集，仍然不够（比如只看得到普通视频分类）再用普通视频。
+	// 补足一：近期热播——最近 30 天里看过的人最多的影片；看的是分集时算在剧集上。
+	if len(titles) < trendingSize {
+		hot, err := s.Database.Read.QueryContext(ctx, `SELECT t.title FROM user_data u JOIN items i ON i.id=u.item_id JOIN items t ON t.id=coalesce(i.series_id,i.id)
+			WHERE u.last_played_at>=? AND t.type IN `+searchTypes+` AND `+v.visible("t")+`
+			GROUP BY t.id ORDER BY count(DISTINCT u.user_id) DESC,max(u.last_played_at) DESC,t.id DESC LIMIT ?`, since, trendingSize*2)
+		if err != nil {
+			return nil, err
+		}
+		for hot.Next() {
+			var title string
+			if err = hot.Scan(&title); err != nil {
+				break
+			}
+			add(title)
+		}
+		_ = hot.Close()
+		if err == nil {
+			err = hot.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	// 补足二：最近添加的电影与剧集，仍然不够（比如只看得到普通视频分类）再用普通视频。
 	for _, video := range []bool{false, true} {
 		if len(titles) >= trendingSize {
 			break
