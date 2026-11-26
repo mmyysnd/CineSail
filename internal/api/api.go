@@ -14,19 +14,22 @@ import (
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/images"
 	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/playback"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
 )
 
 // Server 提供接口需要的领域服务。
 type Server struct {
-	Database   *db.DB
-	Settings   *settings.Store
-	Auth       *auth.Service
-	Setup      *setup.Service
-	Version    string
-	Libraries  *library.Service
-	Images     *images.Service
+	Database  *db.DB
+	Settings  *settings.Store
+	Auth      *auth.Service
+	Setup     *setup.Service
+	Version   string
+	Libraries *library.Service
+	Images    *images.Service
+	// Playback 管理播放会话；没有配置时（测试里）在第一次建立路由时自动创建。
+	Playback   *playback.Service
 	setupLimit *auth.Limiter
 	hitLimit   *auth.Limiter
 	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
@@ -40,6 +43,9 @@ func (s *Server) Router() *httpx.Router {
 	s.catalog = s.Libraries
 	if s.catalog == nil {
 		s.catalog = &library.Service{Database: s.Database}
+	}
+	if s.Playback == nil {
+		s.Playback = playback.New(s.catalog, s.Settings)
 	}
 	router := httpx.NewRouter(func(level httpx.Access, w http.ResponseWriter, r *http.Request) bool {
 		path := r.URL.Path
@@ -83,6 +89,7 @@ func (s *Server) Router() *httpx.Router {
 	s.registerSearch(router)
 	s.registerImages(router)
 	s.registerWall(router)
+	s.registerPlayback(router)
 	router.Handle("/api/", httpx.Public, notFound)
 	return router
 }

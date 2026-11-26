@@ -5,6 +5,7 @@ import {
   type RouterHistory,
   type RouteRecordRaw,
 } from 'vue-router'
+import { ensureNamespace } from '@/i18n'
 import { useSiteStore } from '@/stores/site'
 import { useAuthStore } from '@/stores/auth'
 import { safeNext } from '@/utils/account'
@@ -31,6 +32,16 @@ export const routes: RouteRecordRaw[] = [
     name: 'history',
     component: () => import('@/views/front/Me.vue'),
     props: { tab: 'history' },
+  },
+  // 播放页全屏、没有外壳；播放器的代码与文案到这里才加载，不进首屏。
+  {
+    path: '/play/:id',
+    name: 'play',
+    component: async () => {
+      await ensureNamespace('player')
+      return import('@/views/player/PlayerView.vue')
+    },
+    meta: { bare: true },
   },
   { path: '/setup', name: 'setup', component: () => import('@/views/auth/Setup.vue'), meta: { bare: true } },
   { path: '/login', name: 'login', component: () => import('@/views/auth/Login.vue'), meta: { bare: true } },

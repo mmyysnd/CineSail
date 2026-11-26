@@ -24,6 +24,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/images"
 	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/playback"
 	"github.com/mmyysnd/CineSail/internal/scanner"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
@@ -42,6 +43,8 @@ func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Han
 type catalog struct {
 	libraries *library.Service
 	images    *images.Service
+	// playback 为空时（测试里）由接口层自行创建。
+	playback *playback.Service
 }
 
 func newCatalog(database *db.DB, cfg config.Config) catalog {
@@ -76,7 +79,7 @@ func handler(database *db.DB, store *settings.Store, cfg config.Config, c catalo
 			}
 		}
 	}
-	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService}
+	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService, Playback: c.playback}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", server.Router())
 	mux.Handle("/", httpx.SPA(webui.FS()))
@@ -140,6 +143,9 @@ func Run(ctx context.Context, cfg config.Config) error {
 			slog.Warn("build search index", "err", err)
 		}
 	}()
+	// 播放会话只在内存里：退出时结束全部会话，把还没写下的进度存好。
+	shelf.playback = playback.New(shelf.libraries, store)
+	defer shelf.playback.Close()
 	return serve(ctx, ln, handler(database, store, cfg, shelf, engine))
 }
 

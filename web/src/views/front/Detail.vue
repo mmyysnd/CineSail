@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
 import { fetchEpisodes, fetchItem, fetchRelated } from '@/api/library'
 import type { Episode, ItemCard, ItemDetail } from '@/api/types'
+import Btn from '@/components/base/Btn.vue'
 import IconBtn from '@/components/base/IconBtn.vue'
 import Art from '@/components/media/Art.vue'
 import CastStrip from '@/components/media/CastStrip.vue'
@@ -21,6 +22,7 @@ import { t } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useShellStore } from '@/stores/shell'
 import { useSiteStore } from '@/stores/site'
+import { progressPercent } from '@/utils/format'
 import { SIZES } from '@/utils/image'
 import NotFound from './NotFound.vue'
 
@@ -197,6 +199,26 @@ watch(episodes, async (list) => {
 // ── 电影、普通视频：选中的版本
 const version = ref<number>()
 
+// ── 播放按钮：有进度时接着放，剧集写明接着放哪一集。
+const resume = computed(() => item.value?.resume)
+const resuming = computed(() => Boolean(resume.value && resume.value.positionMs > 0))
+const playTo = computed(() => {
+  const target = resume.value
+  if (!target) return undefined
+  return { path: `/play/${target.itemId}`, query: version.value ? { v: String(version.value) } : undefined }
+})
+const playLabel = computed(() => {
+  const target = resume.value
+  const code = /^S(d+) E(d+)$/.exec(target?.label ?? '')
+  if (!resuming.value) return t('act.play')
+  return code ? t('act.resumeEp', { s: code[1]!, e: code[2]! }) : t('act.resume')
+})
+const minutesLeft = computed(() => {
+  const target = resume.value
+  if (!target || !resuming.value || target.durationMs <= target.positionMs) return 0
+  return Math.max(1, Math.round((target.durationMs - target.positionMs) / 60000))
+})
+
 // ── 已看
 async function onPlayed() {
   const target = item.value
@@ -294,9 +316,11 @@ onBeforeUnmount(() => {
             {{ t(expanded ? 'detail.less' : 'detail.more') }}
           </button>
         </div>
-        <!-- 这一排现在只有个人操作（收藏、已看）：没有登录的访问者整排不显示，也不留空位。 -->
-        <div v-if="auth.user" class="hero-act">
-          <FavButton :item="item" />
+        <div v-if="playTo || auth.user" class="hero-act">
+          <Btn v-if="playTo" variant="solid" size="lg" icon="play" :icon-size="20" :to="playTo">
+            {{ playLabel }}
+          </Btn>
+          <FavButton v-if="auth.user" :item="item" />
           <IconBtn
             v-if="item.user"
             icon="check"
@@ -306,6 +330,10 @@ onBeforeUnmount(() => {
             large
             @click="onPlayed"
           />
+        </div>
+        <div v-if="resume && minutesLeft > 0" class="d-prog">
+          <div class="prog"><i :style="{ width: `${progressPercent(resume)}%` }" /></div>
+          <span>{{ t('resume.left', { n: minutesLeft }) }}</span>
         </div>
       </div>
     </div>
@@ -440,6 +468,23 @@ onBeforeUnmount(() => {
 .d-more:hover {
   color: var(--accent);
 }
+.d-prog {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 18px;
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  max-width: 360px;
+}
+.d-prog .prog {
+  position: static;
+  flex: 1;
+  background: var(--d-prog-track);
+}
+.d-prog .prog i {
+  background: var(--d-prog);
+}
 .d-body {
   position: relative;
   z-index: 2;
@@ -520,6 +565,9 @@ onBeforeUnmount(() => {
     text-align: left;
   }
   .d-info .hero-act {
+    width: 100%;
+  }
+  .d-prog {
     width: 100%;
   }
   .d-info .hero-act .btn.solid {

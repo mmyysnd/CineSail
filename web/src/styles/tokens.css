@@ -69,6 +69,34 @@
   --fav: #ff6b81; /* 已收藏的心形 */
   --seen: rgba(20, 20, 22, 0.7); /* 分集缩略图上"已看"对勾的底 */
   --pa-ring: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2); /* 人物头像的内描边 */
+  /* 播放器：固定深色，压在画面上的各层 */
+  --pl-bg: #000;
+  --pl-ink: #fff;
+  --pl-ink-86: rgba(255, 255, 255, 0.86);
+  --pl-ink-66: rgba(255, 255, 255, 0.66);
+  --pl-ink-60: rgba(255, 255, 255, 0.6);
+  --pl-ink-50: rgba(255, 255, 255, 0.5);
+  --pl-line-20: rgba(255, 255, 255, 0.2);
+  --pl-line-14: rgba(255, 255, 255, 0.14);
+  --pl-line-12: rgba(255, 255, 255, 0.12);
+  --pl-fill-28: rgba(255, 255, 255, 0.28);
+  --pl-fill-22: rgba(255, 255, 255, 0.22);
+  --pl-fill-18: rgba(255, 255, 255, 0.18);
+  --pl-fill-16: rgba(255, 255, 255, 0.16);
+  --pl-fill-14: rgba(255, 255, 255, 0.14);
+  --pl-fill-10: rgba(255, 255, 255, 0.1);
+  --pl-fill-08: rgba(255, 255, 255, 0.08);
+  --pl-pill: rgba(40, 40, 44, 0.6);
+  --pl-state: rgba(40, 40, 44, 0.55);
+  --pl-panel: rgba(26, 27, 30, 0.78);
+  --pl-widget: rgba(30, 31, 35, 0.72);
+  --pl-tip: rgba(30, 31, 35, 0.86);
+  --pl-on: rgba(240, 197, 136, 0.14);
+  --pl-top-shade: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent);
+  --pl-bottom-shade: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.34) 45%, transparent);
+  --pl-knob-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  --pl-pop-shadow: 0 24px 70px -12px rgba(0, 0, 0, 0.7);
+  --pl-sub-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 14px rgba(0, 0, 0, 0.7);
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
 }
 
@@ -313,4 +341,14 @@
     --hairline-strong: rgba(0, 0, 0, 0.16);
     --accent: #a2701c;
   }
+}
+
+/* 详情页的续播进度条：浅色主题下画在浅色背景上，换一组颜色。 */
+:root {
+  --d-prog-track: var(--progress-track);
+  --d-prog: var(--progress);
+}
+[data-theme='light'] {
+  --d-prog-track: rgba(0, 0, 0, 0.14);
+  --d-prog: var(--accent);
 }

@@ -76,6 +76,8 @@ type Card struct {
 type HeroItem struct {
 	Card
 	Overview string `json:"overview,omitempty"`
+	// Resume 是"播放"按钮指向的条目；没有可播放的内容时缺省。
+	Resume *Resume `json:"resume,omitempty"`
 }
 
 // HomeRow 是首页的一行。
@@ -203,6 +205,9 @@ type Detail struct {
 	Directors     []Person  `json:"directors"`
 	Seasons       []Season  `json:"seasons,omitempty"`
 	Versions      []Version `json:"versions,omitempty"`
+	// Resume 是"播放"按钮指向的条目与续播位置；Next 是分集的下一集。
+	Resume *Resume  `json:"resume,omitempty"`
+	Next   *NextRef `json:"next,omitempty"`
 	// Path 只对管理员给出。
 	Path string `json:"path,omitempty"`
 }
@@ -527,7 +532,7 @@ func scoredIDs(items []scored, limit int) []int64 {
 	return ids
 }
 
-// Home 返回首页的大图与各行。行的顺序：最近添加、各个电影与剧集分类、片库高分、普通视频分类；空行不返回。
+// Home 返回首页的大图与各行。行的顺序：继续观看（仅登录用户）、最近添加、各个电影与剧集分类、片库高分、普通视频分类；空行不返回。
 func (s *Service) Home(ctx context.Context, v Viewer) (Home, error) {
 	const hasRating = " AND i.rating IS NOT NULL AND i.rating>0"
 	const hasBackdrop = " AND coalesce(i.backdrop,'')<>''"
@@ -580,7 +585,11 @@ func (s *Service) Home(ctx context.Context, v Viewer) (Home, error) {
 		}
 	}
 
-	all := append(append(append([]int64{}, recentIDs...), topIDs...), heroIDs...)
+	resumeIDs, err := s.resumeIDs(ctx, v)
+	if err != nil {
+		return Home{}, err
+	}
+	all := append(append(append(append([]int64{}, recentIDs...), topIDs...), heroIDs...), resumeIDs...)
 	for _, ids := range latest {
 		all = append(all, ids...)
 	}
@@ -608,13 +617,18 @@ func (s *Service) Home(ctx context.Context, v Viewer) (Home, error) {
 		return Home{}, err
 	}
 	for _, c := range take(heroIDs) {
-		home.Hero = append(home.Hero, HeroItem{Card: c, Overview: overviews[c.ID]})
+		resume, err := s.resumeFor(ctx, v, c)
+		if err != nil {
+			return Home{}, err
+		}
+		home.Hero = append(home.Hero, HeroItem{Card: c, Overview: overviews[c.ID], Resume: resume})
 	}
 	add := func(row HomeRow) {
 		if len(row.Items) > 0 {
 			home.Rows = append(home.Rows, row)
 		}
 	}
+	add(HomeRow{Key: "resume", Kind: "resume", Style: "wide", Items: take(resumeIDs)})
 	add(HomeRow{Key: "recent", Kind: "recent", Style: "poster", Items: take(recentIDs)})
 	libraryRow := func(lib Ref, style string) {
 		ref := lib
@@ -796,6 +810,21 @@ func (s *Service) Detail(ctx context.Context, v Viewer, id int64) (Detail, error
 		}
 	case "movie", "episode", "video":
 		if d.Versions, err = s.versions(ctx, id); err != nil {
+			return Detail{}, err
+		}
+		if card.Type == "episode" {
+			next, err := s.nextEpisode(ctx, v, id)
+			if err != nil {
+				return Detail{}, err
+			}
+			if next != nil {
+				d.Next = &NextRef{ItemID: next.ItemID}
+			}
+		}
+	}
+	// 没有可播放的文件时不给播放指向，界面上也就没有播放按钮。
+	if card.Type == "series" || len(d.Versions) > 0 {
+		if d.Resume, err = s.resumeFor(ctx, v, card); err != nil {
 			return Detail{}, err
 		}
 	}

@@ -21,6 +21,7 @@ node_modules/
 /testdata/media/
 /testdata/library/
 /testdata/showcase/
+/testdata/playdemo/
 /web/test-results/
 /web/playwright-report/
 /web/coverage/

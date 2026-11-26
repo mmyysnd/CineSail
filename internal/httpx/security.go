@@ -146,12 +146,23 @@ func validHost(host string) bool {
 	return err == nil && parsed.Host == host && parsed.Hostname() != ""
 }
 
+// playbackBeacon 认出离开页面时用 sendBeacon 发来的进度上报：浏览器不让它带自定义请求头。
+// 这两个地址里带着 128 位随机的播放会话 id，别的网站猜不到，处理时还要再核对会话的归属；来源头仍照常检查。
+func playbackBeacon(r *http.Request) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/playback/")
+	if !ok || r.Method != http.MethodPost {
+		return false
+	}
+	sid, action, ok := strings.Cut(rest, "/")
+	return ok && len(sid) == 32 && (action == "progress" || action == "stop")
+}
+
 func csrfAllowed(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
 	}
-	if r.Header.Get("X-Requested-With") != "CineSail" {
+	if r.Header.Get("X-Requested-With") != "CineSail" && !playbackBeacon(r) {
 		return false
 	}
 	origin := r.Header.Get("Origin")
