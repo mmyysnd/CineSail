@@ -297,6 +297,32 @@ func TestSearchTrendingAndHits(t *testing.T) {
 	if err := s.Database.Read.QueryRowContext(ctx, "SELECT hits FROM search_hits WHERE item_id=101").Scan(&hits); err != nil || hits != 1 {
 		t.Fatalf("hits after a long gap = %d %v", hits, err)
 	}
+	// 点击不够时先用近期热播的补足：看过的人多的在前，看的是分集算在剧集上；三十天前看的不算；私藏分类里的只有管理员看得到。
+	watch := func(user string, item int64, at int64) {
+		t.Helper()
+		if _, err := s.Database.Write.ExecContext(ctx, `INSERT INTO user_data(user_id,item_id,last_played_at) SELECT id,?,? FROM users WHERE username=?
+			ON CONFLICT(user_id,item_id) DO UPDATE SET last_played_at=excluded.last_played_at`, item, at, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Database.Write.ExecContext(ctx, "DELETE FROM search_hits"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Database.Write.ExecContext(ctx, "UPDATE user_data SET last_played_at=NULL"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	watch("reader", 103, now-10)
+	watch("admin", 103, now-20)
+	watch("reader", 204, now-5)
+	watch("admin", 301, now-1)
+	watch("reader", 104, old)
+	if got := trending(reader); got != "Charlie,Show,Echo,Delta,Bravo,Alpha,Clip" {
+		t.Errorf("trending filled with recently watched = %s", got)
+	}
+	if got := trending(admin); got != "Charlie,Secret,Show,Echo,Delta,Bravo,Alpha,Clip" {
+		t.Errorf("admin trending filled with recently watched = %s", got)
+	}
 	// 访客开启时不登录也可以搜索和上报点击，响应里不带个人数据。
 	if err := s.Settings.Set(ctx, "access.guest", true); err != nil {
 		t.Fatal(err)
