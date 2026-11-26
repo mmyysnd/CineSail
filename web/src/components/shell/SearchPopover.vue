@@ -13,7 +13,7 @@ import { wideImage } from '@/utils/image'
 // 搜索预览的内容：桌面搜索框下面的浮层和手机的全屏搜索层用的是同一份。
 const props = defineProps<{
   state: SuggestState
-  /** 这份结果对应的搜索词：标题里被它命中的部分会标出来。 */
+  /** 这份结果对应的搜索词（"没有找到某某"里用）。 */
   query: string
   result: Suggest | null
   /** 可以用方向键选中的各项，顺序就是显示的顺序。 */
@@ -51,7 +51,7 @@ function keyOf(option: SuggestOption): string {
   return option.kind === 'person' ? `p${option.person.id}` : 'all'
 }
 
-/** 影片标题下的一行小字：类别、年份，因为演员才搜到的再加上"某某 出演"。 */
+/** 影片标题下的一行小字：类别、年份，因为演员才搜到的再加上"某某 出演"（因为原名才搜到的，原名跟在后面）。 */
 function sub(item: SearchItem): string {
   const kind =
     item.type === 'series' ? t('kind.series') : item.type === 'video' ? t('kind.video') : t('kind.movie')
@@ -91,8 +91,13 @@ watch(
           sizes="42px"
         />
         <div class="sp-tx">
-          <b><Marked :text="option.item.title" :query="query" /></b>
-          <span>{{ sub(option.item) }}</span>
+          <b><Marked :text="option.item.title" :marks="option.item.marks" /></b>
+          <span>
+            {{ sub(option.item) }}
+            <span v-if="option.item.original" class="sp-orig">
+              <Marked :text="option.item.original.title" :marks="option.item.original.marks" />
+            </span>
+          </span>
         </div>
         <span v-if="option.item.rating" class="rate">
           <Icon name="star" :size="12" />{{ option.item.rating.toFixed(1) }}
@@ -110,7 +115,7 @@ watch(
       >
         <PersonAvatar :name="option.person.name" :src="option.person.image" :size="40" />
         <div class="sp-tx">
-          <b><Marked :text="option.person.name" :query="query" /></b>
+          <b><Marked :text="option.person.name" :marks="option.person.marks" /></b>
           <span>{{ t('search.works', { n: option.person.count }) }}</span>
         </div>
       </RouterLink>
@@ -271,6 +276,9 @@ watch(
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sp-tx .sp-orig {
+  margin-left: 0.6em;
 }
 .sp-all {
   display: flex;

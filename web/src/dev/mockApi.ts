@@ -14,6 +14,7 @@ import type {
   Person,
   SearchCounts,
   SearchItem,
+  SearchMark,
   SearchPerson,
   SearchResult,
   Season,
@@ -440,7 +441,8 @@ function related(item: ItemCard): ItemCard[] {
     .map(personal)
 }
 
-// ── 搜索：与真实接口同样的评分（前缀 100、包含 80、按顺序出现 40；演员命中减半），不做容错
+// ── 搜索：只按字面匹配标题与演员（开头 90、包含 70、按顺序出现 40；演员命中减半）。
+// 真实接口还认拼音、拼音首字母、原名和错别字，并且按词来算"开头"；那些规则由服务端的测试覆盖，这里不重做。
 function foldText(text: string): string[] {
   const plain = text.normalize('NFKD').toLowerCase()
   return Array.from(plain).filter((char) => !/[\p{M}\p{Z}\p{P}\p{S}\p{C}]/u.test(char))
@@ -451,11 +453,30 @@ function scoreOf(text: string, query: string[]): number {
   const joined = folded.join('')
   const q = query.join('')
   if (!q || !joined) return 0
-  if (joined.startsWith(q)) return 100
-  if (joined.includes(q)) return 80
+  if (joined.startsWith(q)) return 90
+  if (joined.includes(q)) return 70
   let matched = 0
   for (const char of folded) if (char === query[matched]) matched++
   return matched >= query.length ? 40 : 0
+}
+
+/** 命中的位置：先找连续的一段，没有就按顺序逐字找；只做最简单的不分大小写比较。 */
+function marksOf(text: string, query: string): SearchMark[] {
+  const q = query.trim().toLowerCase()
+  const lower = text.toLowerCase()
+  if (!q || lower.length !== text.length) return []
+  const at = lower.indexOf(q)
+  if (at >= 0) return [[at, at + q.length]]
+  const marks: SearchMark[] = []
+  let next = 0
+  for (let i = 0; i < lower.length && next < q.length; i++) {
+    if (lower[i] !== q[next]) continue
+    const last = marks[marks.length - 1]
+    if (last && last[1] === i) last[1] = i + 1
+    else marks.push([i, i + 1])
+    next++
+  }
+  return next === q.length ? marks : []
 }
 
 function searchAll(text: string): { items: SearchItem[]; people: SearchPerson[] } {
@@ -474,7 +495,13 @@ function searchAll(text: string): { items: SearchItem[]; people: SearchPerson[] 
       if (seen) seen.person.count++
       else {
         found.set(person.id, {
-          person: { id: person.id, name: person.name, count: 1, image: person.image },
+          person: {
+            id: person.id,
+            name: person.name,
+            count: 1,
+            image: person.image,
+            marks: marksOf(person.name, text),
+          },
           score,
         })
       }
@@ -500,7 +527,11 @@ function searchAll(text: string): { items: SearchItem[]; people: SearchPerson[] 
     )
     .map((entry) => entry.person)
   return {
-    items: hits.map((hit) => ({ ...personal(hit.item), ...(hit.via ? { via: { person: hit.via } } : {}) })),
+    items: hits.map((hit) => ({
+      ...personal(hit.item),
+      marks: marksOf(hit.item.title, text),
+      ...(hit.via ? { via: { person: hit.via } } : {}),
+    })),
     people,
   }
 }

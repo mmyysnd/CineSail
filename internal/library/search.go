@@ -28,18 +28,27 @@ type SearchVia struct {
 	Person string `json:"person"`
 }
 
-// SearchItem 是搜索结果里的一个条目。
-type SearchItem struct {
-	Card
-	Via *SearchVia `json:"via,omitempty"`
+// SearchOriginal 说明一个条目是原始标题被搜到的：Title 是原始标题，Marks 是其中命中的部分。
+type SearchOriginal struct {
+	Title string   `json:"title"`
+	Marks [][2]int `json:"marks"`
 }
 
-// SearchPerson 是搜索结果里的一位演员；Count 是访问者能看到的作品数。
+// SearchItem 是搜索结果里的一个条目。Marks 是标题里被查询命中的各段（[起, 止)，按浏览器里字符串的下标）。
+type SearchItem struct {
+	Card
+	Marks    [][2]int        `json:"marks"`
+	Via      *SearchVia      `json:"via,omitempty"`
+	Original *SearchOriginal `json:"original,omitempty"`
+}
+
+// SearchPerson 是搜索结果里的一位演员；Count 是访问者能看到的作品数，Marks 是姓名里被命中的各段。
 type SearchPerson struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Count int    `json:"count"`
-	Image string `json:"image,omitempty"`
+	ID    int64    `json:"id"`
+	Name  string   `json:"name"`
+	Count int      `json:"count"`
+	Image string   `json:"image,omitempty"`
+	Marks [][2]int `json:"marks"`
 }
 
 // Suggest 是搜索下拉预览。
@@ -249,13 +258,17 @@ func (s *Service) searchHits(ctx context.Context, v Viewer, text string) (search
 }
 
 // searchItems 把命中的条目装配成卡片。卡片统一从 cards 取，可见性在那里再过一遍。
-func (s *Service) searchItems(ctx context.Context, v Viewer, hits []search.Hit) ([]SearchItem, error) {
+func (s *Service) searchItems(ctx context.Context, v Viewer, marker *search.Marker, hits []search.Hit) ([]SearchItem, error) {
 	ids := make([]int64, len(hits))
 	via := map[int64]string{}
+	original := map[int64]string{}
 	for i, hit := range hits {
 		ids[i] = hit.ID
 		if hit.Via != "" {
 			via[hit.ID] = hit.Via
+		}
+		if hit.Original != "" {
+			original[hit.ID] = hit.Original
 		}
 	}
 	cards, err := s.cards(ctx, v, ids)
@@ -264,16 +277,19 @@ func (s *Service) searchItems(ctx context.Context, v Viewer, hits []search.Hit) 
 	}
 	items := make([]SearchItem, len(cards))
 	for i, card := range cards {
-		items[i] = SearchItem{Card: card}
+		items[i] = SearchItem{Card: card, Marks: marker.Marks(card.Title)}
 		if person := via[card.ID]; person != "" {
 			items[i].Via = &SearchVia{Person: person}
+		}
+		if title := original[card.ID]; title != "" {
+			items[i].Original = &SearchOriginal{Title: title, Marks: marker.Marks(title)}
 		}
 	}
 	return items, nil
 }
 
 // searchPeople 取命中演员的姓名、头像与作品数。作品数只算访问者看得到的条目；一部都看不到的人不返回。
-func (s *Service) searchPeople(ctx context.Context, v Viewer, hits []search.PersonHit) ([]SearchPerson, error) {
+func (s *Service) searchPeople(ctx context.Context, v Viewer, marker *search.Marker, hits []search.PersonHit) ([]SearchPerson, error) {
 	if len(hits) == 0 {
 		return []SearchPerson{}, nil
 	}
@@ -297,6 +313,7 @@ func (s *Service) searchPeople(ctx context.Context, v Viewer, hits []search.Pers
 			return nil, err
 		}
 		p.Image = personImageURL(p.ID, image)
+		p.Marks = marker.Marks(p.Name)
 		found[p.ID] = p
 	}
 	if err = rows.Err(); err != nil {
@@ -318,10 +335,11 @@ func (s *Service) Suggest(ctx context.Context, v Viewer, text string) (Suggest, 
 		return Suggest{}, err
 	}
 	out := Suggest{Total: len(result.Items)}
-	if out.Items, err = s.searchItems(ctx, v, result.Items[:min(len(result.Items), suggestItems)]); err != nil {
+	marker := search.NewMarker(text)
+	if out.Items, err = s.searchItems(ctx, v, marker, result.Items[:min(len(result.Items), suggestItems)]); err != nil {
 		return Suggest{}, err
 	}
-	if out.People, err = s.searchPeople(ctx, v, result.People[:min(len(result.People), suggestPeople)]); err != nil {
+	if out.People, err = s.searchPeople(ctx, v, marker, result.People[:min(len(result.People), suggestPeople)]); err != nil {
 		return Suggest{}, err
 	}
 	return out, nil
@@ -335,6 +353,7 @@ func (s *Service) Search(ctx context.Context, v Viewer, q SearchQuery) (SearchRe
 		return SearchResult{}, err
 	}
 	out := SearchResult{People: []SearchPerson{}, Items: []SearchItem{}}
+	marker := search.NewMarker(q.Text)
 	out.Counts.All, out.Counts.Person = len(result.Items), len(result.People)
 	for _, hit := range result.Items {
 		switch hit.Kind {
@@ -349,7 +368,7 @@ func (s *Service) Search(ctx context.Context, v Viewer, q SearchQuery) (SearchRe
 	if q.Type == "person" {
 		out.Total = len(result.People)
 		if q.Offset < out.Total {
-			out.People, err = s.searchPeople(ctx, v, result.People[q.Offset:min(out.Total, q.Offset+q.Limit)])
+			out.People, err = s.searchPeople(ctx, v, marker, result.People[q.Offset:min(out.Total, q.Offset+q.Limit)])
 		}
 		return out, err
 	}
@@ -380,12 +399,12 @@ func (s *Service) Search(ctx context.Context, v Viewer, q SearchQuery) (SearchRe
 	}
 	out.Total = len(hits)
 	if q.Offset < out.Total {
-		if out.Items, err = s.searchItems(ctx, v, hits[q.Offset:min(out.Total, q.Offset+q.Limit)]); err != nil {
+		if out.Items, err = s.searchItems(ctx, v, marker, hits[q.Offset:min(out.Total, q.Offset+q.Limit)]); err != nil {
 			return SearchResult{}, err
 		}
 	}
 	if q.Type == "all" && q.Offset == 0 {
-		if out.People, err = s.searchPeople(ctx, v, result.People[:min(len(result.People), searchPeople)]); err != nil {
+		if out.People, err = s.searchPeople(ctx, v, marker, result.People[:min(len(result.People), searchPeople)]); err != nil {
 			return SearchResult{}, err
 		}
 	}

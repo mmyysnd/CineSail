@@ -30,7 +30,9 @@ type Hit struct {
 	Kind  string
 	Score int
 	// Via 不为空表示标题没有更好的匹配，是因为这位演员才命中的。
-	Via       string
+	Via string
+	// Original 不为空表示是原始标题命中的（标题自己没有更好的匹配），内容就是原始标题。
+	Original  string
 	Year      int
 	Rating    float64
 	SortTitle string
@@ -57,10 +59,10 @@ type entry struct {
 	sortTitle string
 	year      int
 	rating    float64
-	title     string
-	titleSig  uint64
-	original  string
-	origSig   uint64
+	title     field
+	// original 只在原始标题与标题归一化后不同时才有内容；rawOriginal 是它没有归一化的原样。
+	original    field
+	rawOriginal string
 	// cast 是演员在所属分片 people 里的下标。
 	cast []int32
 }
@@ -68,8 +70,7 @@ type entry struct {
 type person struct {
 	id    int64
 	name  string
-	text  string
-	sig   uint64
+	text  field
 	works int
 }
 
@@ -96,24 +97,23 @@ func (x *Index) Replace(library int64, docs []Doc) {
 	seats := map[int64]int32{}
 	for _, d := range docs {
 		e := entry{id: d.ID, kind: d.Kind, sortTitle: d.SortTitle, year: d.Year, rating: d.Rating}
-		e.title = Fold(d.Title)
-		e.titleSig = signature(e.title)
+		e.title = newField(d.Title)
 		// 原始标题与标题归一化后相同的，不必再比一次。
-		if original := Fold(d.Original); original != e.title {
+		if original := newField(d.Original); original.text != e.title.text {
 			e.original = original
-			e.origSig = signature(original)
+			e.rawOriginal = d.Original
 		}
 		billed := map[int32]bool{}
 		for _, c := range d.Cast {
 			seat, ok := seats[c.PersonID]
 			if !ok {
-				text := Fold(c.Name)
-				if text == "" {
+				text := newField(c.Name)
+				if text.text == "" {
 					continue
 				}
 				seat = int32(len(sh.people))
 				seats[c.PersonID] = seat
-				sh.people = append(sh.people, person{id: c.PersonID, name: c.Name, text: text, sig: signature(text)})
+				sh.people = append(sh.people, person{id: c.PersonID, name: c.Name, text: text})
 			}
 			if !billed[seat] {
 				billed[seat] = true
@@ -137,8 +137,8 @@ func (x *Index) Remove(library int64) {
 
 // Search 在给定的分类里搜索。空查询（或归一化后什么都不剩）没有结果。
 //
-// 条目按标题与原始标题评分取高者；演员按姓名评分，命中演员的条目以一半分数加入并带上 Via。
-// 前三档（前缀、包含、按顺序出现）都没有任何命中时，才放宽到容错匹配。
+// 条目按标题评分，原始标题的命中降一等（见 demote），两者取高；演员按姓名评分，
+// 命中演员的条目以一半分数加入并带上 Via。容错以外的各档都没有任何命中时，才放宽到容错匹配。
 func (x *Index) Search(text string, libraries []int64) Result {
 	q := newQuery(text)
 	if q.text == "" {
@@ -195,15 +195,17 @@ func collect(q *query, shards []*shard, loose bool) Result {
 			work[i] = make([]int, len(q.runes)+1)
 		}
 	}
-	match := func(text string, sig uint64) int {
+	match := func(f *field) int {
 		if !loose {
-			return q.exact(text, sig)
+			return q.score(f, nil)
 		}
-		if q.near(text, sig, &work) {
+		if q.near(f.text, f.sig, &work) {
 			return ScoreNear
 		}
 		return 0
 	}
+	// 只输入了一个字母或数字时，不因为演员的名字对上了就把他的作品都带出来。
+	expand := !q.single()
 	result := Result{}
 	people := map[int64]int{}
 	for _, sh := range shards {
@@ -211,7 +213,7 @@ func collect(q *query, shards []*shard, loose bool) Result {
 		scores := make([]uint8, len(sh.people))
 		for i := range sh.people {
 			p := &sh.people[i]
-			score := match(p.text, p.sig)
+			score := match(&p.text)
 			if score == 0 {
 				continue
 			}
@@ -228,13 +230,19 @@ func collect(q *query, shards []*shard, loose bool) Result {
 		}
 		for i := range sh.docs {
 			d := &sh.docs[i]
-			score := match(d.title, d.titleSig)
-			if d.original != "" && score < ScorePrefix {
-				score = max(score, match(d.original, d.origSig))
+			score := match(&d.title)
+			original := ""
+			if d.original.text != "" && score < ScorePinyinPrefix {
+				if s := demote(match(&d.original)); s > score {
+					score, original = s, d.rawOriginal
+				}
 			}
 			via := ""
 			best := 0
 			for _, seat := range d.cast {
+				if !expand {
+					break
+				}
 				if s := int(scores[seat]); s > best {
 					best = s
 					if s/2 > score {
@@ -243,12 +251,12 @@ func collect(q *query, shards []*shard, loose bool) Result {
 				}
 			}
 			if via != "" {
-				score = best / 2
+				score, original = best/2, ""
 			}
 			if score == 0 {
 				continue
 			}
-			result.Items = append(result.Items, Hit{ID: d.id, Kind: d.kind, Score: score, Via: via, Year: d.year, Rating: d.rating, SortTitle: d.sortTitle})
+			result.Items = append(result.Items, Hit{ID: d.id, Kind: d.kind, Score: score, Via: via, Original: original, Year: d.year, Rating: d.rating, SortTitle: d.sortTitle})
 		}
 	}
 	return result

@@ -64,6 +64,7 @@ bash scripts/verify-stage4.sh # 一条命令看前台：构建、备好演示片
 bash scripts/verify-stage5.sh # 同上，另给管理员放几条演示用的收藏与观看记录，用来试搜索和“我的”；启动后会列出可以试的搜索词
 bash scripts/gen-fixtures.sh # 生成完整测试媒体和演示片库；加 --quick 只生成演示所需素材；加 --showcase 只生成看界面用的演示片库（testdata/showcase）
 go run ./tools/scanreport --kind movie --path testdata/library/movies # 只读识别电影清单；剧集用 series，普通视频用 video
+go run ./tools/genpinyin --src <放着 pinyin-data 两个文件的目录> # 重新生成搜索用的汉字拼音表（平时不需要；要补多音字时改 tools/genpinyin/polyphones.txt 后运行）
 go run ./tools/demodata --data <验证用的数据目录> --user admin # 往验证用的数据目录里放演示用的收藏与观看记录（播放功能做好之前看“我的”用；verify-stage5.sh 会自动调用）
 
 GOOS=linux GOARCH=amd64 scripts/build.sh   # 交叉编译 → dist/cinesail-linux-amd64

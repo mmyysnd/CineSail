@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { highlight } from '@/utils/highlight'
+import { type Mark, segments } from '@/utils/highlight'
 
 const props = defineProps<{
   text: string
-  /** 搜索词；被它命中的部分用强调色标出。 */
-  query: string
+  /** 被搜索词命中的各段（接口随结果给出）；这些部分用强调色标出。 */
+  marks?: readonly Mark[]
 }>()
 
-const segments = computed(() => highlight(props.text, props.query))
+const parts = computed(() => segments(props.text, props.marks))
 </script>
 
 <template>
-  <template v-for="(segment, i) in segments" :key="i">
-    <mark v-if="segment.hit">{{ segment.text }}</mark>
-    <template v-else>{{ segment.text }}</template>
+  <template v-for="(part, i) in parts" :key="i">
+    <mark v-if="part.hit">{{ part.text }}</mark>
+    <template v-else>{{ part.text }}</template>
   </template>
 </template>

@@ -101,11 +101,13 @@ else
 fi
 echo
 echo "可以试着搜："
+echo "  c             一个字母：先出片名拼音以 c 开头的，再出原名以 c 开头的"
+echo "  cx            拼音首字母（潮汐）；chaoxi 这样的全拼也可以"
 echo "  潮汐          片名的一部分"
 echo "  tidal         原名（Tidal Signal）"
 echo "  闻筝          演员的名字（结果里的影片会注明“闻筝 出演”）"
 echo "  潮夕信号      写错一个字，仍然找得到《潮汐信号》"
-echo "  cxxh          没有结果时的样子"
+echo "  qqqq          没有结果时的样子"
 echo "“我的”在右上角头像的菜单里：收藏、观看历史。"
 echo
 echo "本次数据目录：$data_dir"

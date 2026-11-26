@@ -291,7 +291,7 @@ onMounted(load)
             @click="shelf.remember(person.name)"
           >
             <PersonAvatar :name="person.name" :src="person.image" :size="108" />
-            <b><Marked :text="person.name" :query="q" /></b>
+            <b><Marked :text="person.name" :marks="person.marks" /></b>
             <span>{{ t('search.works', { n: person.count }) }}</span>
           </RouterLink>
           <div v-for="n in loadingMore ? 4 : 0" :key="`more-${n}`" class="person" aria-hidden="true">
@@ -312,7 +312,7 @@ onMounted(load)
               @click="shelf.remember(person.name)"
             >
               <PersonAvatar :name="person.name" :src="person.image" :size="92" />
-              <b><Marked :text="person.name" :query="q" /></b>
+              <b><Marked :text="person.name" :marks="person.marks" /></b>
               <span>{{ t('search.works', { n: person.count }) }}</span>
             </RouterLink>
           </div>

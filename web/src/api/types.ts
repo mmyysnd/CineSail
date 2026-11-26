@@ -84,9 +84,17 @@ export interface Person {
   image?: string
 }
 
-/** 搜索结果里的一个条目；因为演员才命中时带上是哪一位。 */
+/** 文字里被搜索词命中的一段：[起, 止)，是字符串的下标。 */
+export type SearchMark = [start: number, end: number]
+
+/**
+ * 搜索结果里的一个条目。marks 是标题里被命中的各段；
+ * 因为演员才命中时带上是哪一位（via），因为原始标题才命中时带上原始标题和其中命中的各段（original）。
+ */
 export interface SearchItem extends ItemCard {
+  marks: SearchMark[]
   via?: { person: string }
+  original?: { title: string; marks: SearchMark[] }
 }
 
 /** 搜索结果里的一位演员；count 是当前访问者看得到的作品数。 */
@@ -95,6 +103,8 @@ export interface SearchPerson {
   name: string
   count: number
   image?: string
+  /** 姓名里被命中的各段。 */
+  marks: SearchMark[]
 }
 
 /** 搜索下拉预览：最相关的几部影片与几位演员；total 是命中的影片总数。 */
