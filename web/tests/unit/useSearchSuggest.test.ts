@@ -24,10 +24,10 @@ interface Call {
 }
 
 function item(id: number, title: string): SearchItem {
-  return { id, type: 'movie', libraryId: 1, title, badges: [], art: {} }
+  return { id, type: 'movie', libraryId: 1, title, badges: [], art: {}, marks: [] }
 }
 function person(id: number, name: string): SearchPerson {
-  return { id, name, count: 2 }
+  return { id, name, count: 2, marks: [] }
 }
 function answer(items: SearchItem[], people: SearchPerson[] = [], total = items.length): Suggest {
   return { items, people, total }

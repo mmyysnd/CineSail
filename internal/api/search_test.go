@@ -42,7 +42,9 @@ func TestSearchSuggest(t *testing.T) {
 		people string
 		total  int
 	}{
-		{"标题前缀在前，字符按顺序出现的在后", "al", []int64{101, 103}, "", 2},
+		{"标题开头在前，字符按顺序出现的在后", "cli", []int64{401, 103}, "", 2},
+		{"只输入一两个字母时只看开头，不从词的中间找", "al", []int64{101}, "", 1},
+		{"一个字母：开头是它的才算，也不带出演员的作品", "s", []int64{201}, "Second Actor×1", 1},
 		{"大小写、全角、空白都不影响", " ＡＬＰＨＡ ", []int64{101}, "", 1},
 		{"原始标题", "original", []int64{101}, "", 1},
 		{"部分输入", "arli", []int64{103}, "", 1},
@@ -108,6 +110,43 @@ func TestSearchSuggest(t *testing.T) {
 	if got := suggest("clip", admin); len(got.Items) != 0 {
 		t.Errorf("deleted library still found: %v", itemIDs(got.Items))
 	}
+	// 中文片名可以用拼音、拼音首字母搜到；命中的位置随结果一起返回，原名命中的带上原名。
+	exec("INSERT INTO items(id,library_id,type,path,title,sort_title,original_title,added_at,updated_at) VALUES(601,1,'movie',?,'潮汐信号','chaoxixinhao','Tidal Signal',0,0)", "/"+mediaMarker+"/tide")
+	exec("INSERT INTO people(id,name) VALUES(60,'闻筝')")
+	exec("INSERT INTO credits(item_id,person_id,kind,position) VALUES(601,60,'actor',0)")
+	s.catalog.RefreshSearch(1)
+	for _, tc := range []struct{ q, marks, original, people string }{
+		{"潮汐", "[[0 2]]", "", ""},
+		{"cx", "[[0 2]]", "", ""},
+		{"chaoxixin", "[[0 3]]", "", ""},
+		{"xinhao", "[[2 4]]", "", ""},
+		{"tidal", "[]", "Tidal Signal [[0 5]]", ""},
+		{"signal", "[]", "Tidal Signal [[6 12]]", ""},
+		{"wz", "[]", "", "闻筝 [[0 2]]"},
+		{"潮夕信号", "[]", "", ""},
+	} {
+		got := suggest(tc.q, reader)
+		if len(got.Items) == 0 || got.Items[0].ID != 601 {
+			t.Errorf("suggest(%q) = %v, want 601 first", tc.q, itemIDs(got.Items))
+			continue
+		}
+		original, people := "", ""
+		if o := got.Items[0].Original; o != nil {
+			original = fmt.Sprint(o.Title, " ", o.Marks)
+		}
+		if len(got.People) > 0 {
+			people = fmt.Sprint(got.People[0].Name, " ", got.People[0].Marks)
+		}
+		if marks := fmt.Sprint(got.Items[0].Marks); marks != tc.marks || original != tc.original || people != tc.people {
+			t.Errorf("suggest(%q) marks = %s original = %q people = %q, want %s %q %q", tc.q, marks, original, people, tc.marks, tc.original, tc.people)
+		}
+	}
+	if rec := request(h, "GET", "/api/search/suggest?q=zzzz", "", reader); !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Errorf("empty suggest = %s", rec.Body.String())
+	}
+	if rec := request(h, "GET", "/api/search/suggest?q=clip", "", admin); strings.Contains(rec.Body.String(), "null") {
+		t.Errorf("suggest has null: %s", rec.Body.String())
+	}
 	// 预览最多 5 部影片、3 位演员；total 是全部命中的影片数。
 	for i := 1; i <= 7; i++ {
 		exec("INSERT INTO items(id,library_id,type,path,title,sort_title,added_at,updated_at) VALUES(?,1,'movie',?,?,?,0,0)", 500+i, fmt.Sprintf("/%s/extra-%d", mediaMarker, i), fmt.Sprintf("Extra %d", i), fmt.Sprintf("extra %d", i))
@@ -122,32 +161,46 @@ func TestSearchSuggest(t *testing.T) {
 
 // 搜索结果页：类别数量、类别筛选、排序、分页与参数校验。
 func TestSearchResults(t *testing.T) {
-	_, h, admin, reader := browseFixture(t)
+	s, h, admin, reader := browseFixture(t)
+	// 让几个条目共用一个词，好看排序与分页：开头命中的在前，其余按评分、年份。
+	for _, stmt := range []string{
+		"UPDATE items SET title='Act Alpha',original_title='Time Original' WHERE id=101",
+		"UPDATE items SET title='Bravo Act Time' WHERE id=102",
+		"UPDATE items SET title='Charlie Act' WHERE id=103",
+		"UPDATE items SET title='Delta Act' WHERE id=104",
+		"UPDATE items SET title='Echo Time' WHERE id=105",
+		"UPDATE items SET title='Show Time' WHERE id=201",
+		"UPDATE items SET title='Secret Act' WHERE id=301",
+	} {
+		if _, err := s.Database.Write.ExecContext(context.Background(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
 	search := func(query string, cookie *http.Cookie) library.SearchResult {
 		t.Helper()
 		return fetch[library.SearchResult](t, h, "/api/search?"+query, cookie)
 	}
-	all := search("q=a", reader)
+	all := search("q=act", reader)
 	if all.Counts != (library.SearchCounts{All: 4, Movie: 4, Person: 2}) || all.Total != 4 || !sameIDs(itemIDs(all.Items), 101, 103, 102, 104) || personNames(all.People) != "Lead Actor×1,Second Actor×1" {
-		t.Errorf("search(a) = %+v %v [%s] total %d", all.Counts, itemIDs(all.Items), personNames(all.People), all.Total)
+		t.Errorf("search(act) = %+v %v [%s] total %d", all.Counts, itemIDs(all.Items), personNames(all.People), all.Total)
 	}
 	for _, tc := range []struct {
 		query string
 		total int
 		ids   []int64
 	}{
-		{"q=a&sort=relevance", 4, []int64{101, 103, 102, 104}},
-		{"q=a&sort=year", 4, []int64{103, 101, 102, 104}},
-		{"q=a&sort=rating", 4, []int64{103, 101, 102, 104}},
-		{"q=a&sort=name", 4, []int64{101, 102, 103, 104}},
-		{"q=a&type=movie", 4, []int64{101, 103, 102, 104}},
-		{"q=a&type=series", 0, []int64{}},
-		{"q=o", 4, []int64{101, 201, 102, 105}},
-		{"q=o&type=series", 1, []int64{201}},
-		{"q=o&type=movie&sort=name", 3, []int64{101, 102, 105}},
+		{"q=act&sort=relevance", 4, []int64{101, 103, 102, 104}},
+		{"q=act&sort=year", 4, []int64{103, 101, 102, 104}},
+		{"q=act&sort=rating", 4, []int64{103, 101, 102, 104}},
+		{"q=act&sort=name", 4, []int64{101, 102, 103, 104}},
+		{"q=act&type=movie", 4, []int64{101, 103, 102, 104}},
+		{"q=act&type=series", 0, []int64{}},
+		{"q=time", 4, []int64{101, 201, 102, 105}},
+		{"q=time&type=series", 1, []int64{201}},
+		{"q=time&type=movie&sort=name", 3, []int64{101, 102, 105}},
 		{"q=c&type=video", 1, []int64{401}},
-		{"q=a&limit=2&offset=1", 4, []int64{103, 102}},
-		{"q=a&offset=10", 4, []int64{}},
+		{"q=act&limit=2&offset=1", 4, []int64{103, 102}},
+		{"q=act&offset=10", 4, []int64{}},
 		{"q=", 0, []int64{}},
 		{"", 0, []int64{}},
 	} {
@@ -157,28 +210,28 @@ func TestSearchResults(t *testing.T) {
 		}
 	}
 	// 类别为演员时返回演员并按演员分页；数量仍然齐全。
-	people := search("q=a&type=person", reader)
+	people := search("q=act&type=person", reader)
 	if people.Total != 2 || len(people.Items) != 0 || personNames(people.People) != "Lead Actor×1,Second Actor×1" || people.Counts.All != 4 {
 		t.Errorf("people = %+v", people)
 	}
-	if page := search("q=a&type=person&limit=1&offset=1", reader); page.Total != 2 || personNames(page.People) != "Second Actor×1" {
+	if page := search("q=act&type=person&limit=1&offset=1", reader); page.Total != 2 || personNames(page.People) != "Second Actor×1" {
 		t.Errorf("people page = %+v", page)
 	}
 	// 演员区只跟着"全部"的第一页；翻页与其他类别不重复返回。
-	if page := search("q=a&offset=1", reader); len(page.People) != 0 {
+	if page := search("q=act&offset=1", reader); len(page.People) != 0 {
 		t.Errorf("people repeated on a later page: %+v", page.People)
 	}
-	if page := search("q=a&type=movie", reader); len(page.People) != 0 {
+	if page := search("q=act&type=movie", reader); len(page.People) != 0 {
 		t.Errorf("people returned for a title type: %+v", page.People)
 	}
 	// 管理员多一个私藏分类里的条目。
-	if got := search("q=e&sort=rating", admin); got.Counts.All != 5 || got.Items[0].ID != 301 {
+	if got := search("q=act&sort=rating", admin); got.Counts.All != 5 || got.Items[0].ID != 301 {
 		t.Errorf("admin search = %+v %v", got.Counts, itemIDs(got.Items))
 	}
-	if got := search("q=e", reader); got.Counts.All != 4 {
+	if got := search("q=act", reader); got.Counts.All != 4 {
 		t.Errorf("reader search counts = %+v", got.Counts)
 	}
-	for _, query := range []string{"q=a&type=people", "q=a&type=episode", "q=a&sort=added", "q=a&limit=0", "q=a&offset=-1", "q=a&limit=x"} {
+	for _, query := range []string{"q=act&type=people", "q=act&type=episode", "q=act&sort=added", "q=act&limit=0", "q=act&offset=-1", "q=act&limit=x"} {
 		if rec := request(h, "GET", "/api/search?"+query, "", reader); rec.Code != 400 || !strings.Contains(rec.Body.String(), `"bad_request"`) {
 			t.Errorf("search?%s = %d %s, want 400", query, rec.Code, rec.Body.String())
 		}

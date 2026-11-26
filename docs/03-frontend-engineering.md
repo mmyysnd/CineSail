@@ -43,7 +43,7 @@ web/
 │  ├─ composables/            useAsync、useInfiniteList、useAutoMore（滚到底自动加载下一页）、useItemActions（收藏与已看）、useSearchSuggest（搜索预览，连同最近搜索与"大家在搜"）、usePopover、useModal、useHotkeys、useScrollNav、useOnline、useCapabilities
 │  ├─ dev/                    开发期工具：组件陈列页、模拟数据、陈列页自己的文案（见第 12 节，不进入正式构建）
 │  ├─ plugins-host/           浏览器端插件加载与接口（见 plugin-spec.md 第 9 节）
-│  └─ utils/                  format（时长、体积、码率、编码与音轨字幕的写法）、image（图片宽度档位与 srcset）、libraryFilter（分类页筛选条件的读写）、storage（本地偏好读写）、highlight（搜索命中的高亮）、recentSearches（最近搜索的本地记录）
+│  └─ utils/                  format（时长、体积、码率、编码与音轨字幕的写法）、image（图片宽度档位与 srcset）、libraryFilter（分类页筛选条件的读写）、storage（本地偏好读写）、highlight（照接口给的位置把搜索命中的文字切成几段）、recentSearches（最近搜索的本地记录）
 └─ tests/                     单元测试（vitest）与端到端测试（playwright）
 ```
 
@@ -245,7 +245,7 @@ web/
 ## 11. 质量门槛
 
 - `vue-tsc --noEmit`、`eslint`、`prettier --check` 全部通过。
-- 单元测试覆盖：`i18n`、`utils/format`（含观看历史的按天分组标题）、`utils/image`、`utils/libraryFilter`、搜索高亮（`utils/highlight`）、最近搜索（`utils/recentSearches`）、搜索预览的时序与键盘选择（`useSearchSuggest`）、路由守卫、`useAsync` / `useInfiniteList`、播放方式标签的文案生成。
+- 单元测试覆盖：`i18n`、`utils/format`（含观看历史的按天分组标题）、`utils/image`、`utils/libraryFilter`、搜索高亮的切分（`utils/highlight`）、最近搜索（`utils/recentSearches`）、搜索预览的时序与键盘选择（`useSearchSuggest`）、路由守卫、`useAsync` / `useInfiniteList`、播放方式标签的文案生成。
 - 端到端测试覆盖关键路径（见 `10-testing.md`）。
 - 构建时检查：`en` 与 `zh-CN` 的键完全一致；源码里不出现未经 `t()` 的中文或英文界面字符串（用 ESLint 规则检查模板中的裸文本）。
 
@@ -256,6 +256,6 @@ web/
 - `/dev/gallery`：组件陈列页，展示令牌（颜色、字号、圆角）、全部图标、每个基础组件的各种状态（默认、禁用、处理中、出错；悬停与聚焦用鼠标和 Tab 键实际操作来看），以及图片容器的四种样子（加载中、已加载、没有图、地址打不开）和三种卡片行（宽卡带进度、海报卡、带名次的 Top 10），用于与原型对照。页面顶部有一组开关：外观（含"跟随系统"）、语言、导航栏压在大图上、显示媒体分类 / 搜索框 / 账户入口、已登录、管理员身份。陈列页自己的文案在 `src/dev/locales/<语言>/gallery.ts`，不进入正式语言包。
 - `?mock=1`：启用本地模拟数据（本次浏览器会话内保持，`?mock=0` 关闭），不需要后端和片库就能看到首页、分类页、详情页、搜索与"我的"的各种形态。分两层：
   - `src/dev/mock.ts` 提供数据并填充站点信息与登录用户：四个分类、一批条目（电影分类有 152 部，分类页会连着加载三次：60 → 120 → 152）。海报是运行时生成的渐变图，其中特意留了没有图的和一张地址打不开的，用来看缺图兜底。
-  - `src/dev/mockApi.ts` 接管 `fetch`：浏览用到的接口（`/api/home`、`/api/libraries/:id` 及其 `items`、`/api/items/:id` 及其 `episodes`、`related`）、登录页海报墙的 `/api/wall`、收藏与已看三个写入接口，以及阶段 5 的搜索四个接口（`suggest`、`search`、`trending`、`hit`）和"我的"四个接口（收藏列表、观看历史、移除一条、清空）由它按 `05-api.md` 的形状回答，类型直接用 `api/types.ts`，所以接口类型一改，这里对不上就过不了类型检查；没有列出的接口照常发给服务端。每个回答故意晚 260ms，好看清加载中的样子；收藏、已看与观看历史只记在内存里，刷新后复原；没登录时不带个人状态、"我的"与写入接口回 `401`，与真实接口一致。模拟的搜索按与真实接口相同的三档评分匹配标题与演员（演员命中减半并带 `via`），不看原名、不做容错——够看界面的各种状态；完整的规则由服务端的测试覆盖，这里不重做一遍。
+  - `src/dev/mockApi.ts` 接管 `fetch`：浏览用到的接口（`/api/home`、`/api/libraries/:id` 及其 `items`、`/api/items/:id` 及其 `episodes`、`related`）、登录页海报墙的 `/api/wall`、收藏与已看三个写入接口，以及阶段 5 的搜索四个接口（`suggest`、`search`、`trending`、`hit`）和"我的"四个接口（收藏列表、观看历史、移除一条、清空）由它按 `05-api.md` 的形状回答，类型直接用 `api/types.ts`，所以接口类型一改，这里对不上就过不了类型检查；没有列出的接口照常发给服务端。每个回答故意晚 260ms，好看清加载中的样子；收藏、已看与观看历史只记在内存里，刷新后复原；没登录时不带个人状态、"我的"与写入接口回 `401`，与真实接口一致。模拟的搜索只按字面匹配标题与演员（开头、包含、按顺序出现三档；演员命中减半并带 `via`），命中的位置也只做最简单的不分大小写比较；不认拼音、不看原名、不做容错——够看界面的各种状态；完整的规则由服务端的测试覆盖，这里不重做一遍。
   - 特意留的几种情况：带特别篇的剧（202）、没有分集标题的剧（204）、有 8 季的剧（205，看季选择放不下时怎样改成下拉）、一部电影两个版本（101）、还没读到媒体信息的远端片源（102）与本地文件（103）、没有缩略图的分集、没有简介的视频、演员有头像与没头像的各一些。
   - 模拟数据里还有真实接口要到后面阶段才给的东西（首页的"继续观看"行、分布在好几天里的观看记录）：这是为了提前看卡片和观看历史按天分组的样子，正式页面不依赖它。

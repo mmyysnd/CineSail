@@ -154,7 +154,7 @@ scanner → media, library, plugin
 - 不可见与不存在不作区分：一律 `404 not_found`，不泄露"这个条目存在但你看不到"。
 - `Viewer` 的零值不含任何可见分类，查询一律查不到内容：忘记初始化只会少给，不会多给。
 - 装配卡片的公共出口（`cards`）对传入的 id 再过一遍这段条件，上游查询即使有疏漏也不会把不可见的条目带出去。
-- 搜索索引（`internal/search`）在内存里按媒体分类分片，自己不认识访问者：每次搜索只把 `Viewer` 里可见的分类交给它，命中的条目再经 `cards` 装配。演员的作品数也只算访问者看得到的条目，一部都看不到的演员不返回。规则见 `05-api.md` 第 6 节。
+- 搜索索引（`internal/search`）在内存里按媒体分类分片，自己不认识访问者：每次搜索只把 `Viewer` 里可见的分类交给它，命中的条目再经 `cards` 装配。演员的作品数也只算访问者看得到的条目，一部都看不到的演员不返回。规则见 `05-api.md` 第 6 节。拼音搜索用的读音表（`internal/search/pinyin.dat` 约 41 KB，加 `pinyin_gen.go` 里的音节表与多音字表）是生成后提交进仓库、编进程序的数据，不是运行时依赖：由 `tools/genpinyin` 从 pinyin-data 项目（MIT 许可，许可文本在 `tools/genpinyin/pinyin-data-LICENSE`）生成，多音字的补充清单在 `tools/genpinyin/polyphones.txt`。没有为此引入拼音库——需要的只是"字 → 读音"一张表，自己带上更小，也不多一个依赖。
 - 不登录也能读到的内容（目前只有登录页海报墙）用"所有人"这个访问者：`PublicViewer` 只包含访客设置和每一个普通账户都看得到的分类，查询照样使用上面那段条件。
 
 新增任何返回条目或其图片的接口时，照此接入，并在 `internal/api/browse_test.go` 的隔离测试里补上这条路径（海报墙的边界在 `internal/api/wall_test.go`）。
