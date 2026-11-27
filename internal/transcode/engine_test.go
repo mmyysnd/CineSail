@@ -97,6 +97,35 @@ func TestDiskPressureAndPaths(t *testing.T) {
 	expectCode(t, err, "ffmpeg_missing")
 }
 
+func TestPartialFragmentWaitsForMuxerConfirmation(t *testing.T) {
+	engine := testEngine(t)
+	job, err := engine.Configure(t.Context(), strings.Repeat("c", 32), sampleSpec("remux"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	job.proc = &Process{done: make(chan struct{})}
+	defer func() { job.proc = nil }()
+	path := filepath.Join(job.dir, segmentName(0))
+	if err = os.WriteFile(path, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ready, err := job.asset(segmentName(0), 0, 1); err != nil || ready {
+		t.Fatalf("unsealed fragment served: ready=%v err=%v", ready, err)
+	}
+	if err = os.WriteFile(filepath.Join(job.dir, "work.m3u8"), []byte("#EXTM3U\n#EXTINF:6,\nseg-00000.m4s\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, ready, err := job.asset(segmentName(0), 0, 1)
+	if err != nil || !ready {
+		t.Fatalf("sealed fragment unavailable: ready=%v err=%v", ready, err)
+	}
+	job.mu.Unlock()
+	file.close()
+	job.mu.Lock()
+}
+
 func TestVideoLimitAndCachePressure(t *testing.T) {
 	database, err := db.Open(t.Context(), t.TempDir())
 	if err != nil {

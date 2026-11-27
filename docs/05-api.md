@@ -51,6 +51,8 @@
 
 播放相关的错误代码见 `07-playback.md` 第 9 节。
 
+数据库锁或写连接队列等待超时返回 `503 busy`，`detail.reason = "database_busy"`。界面对可安全重复的请求自动再试一次；不重放创建、重置密码、备份等可能已经生效的操作，也不把转码或代理名额不足当作数据库繁忙。
+
 ## 2. 公共数据结构
 
 ```ts
@@ -149,7 +151,7 @@ interface SetupRequest {
 
 校验：用户名 3–32 位，仅字母、数字、`.`、`_`、`-`，不区分大小写唯一；密码至少 8 位，最长 128 位；显示名称 1–40 字符。
 
-密码长度按 Unicode 字符数计算，首尾空格是密码的一部分；用户名、显示名称与路径才去除首尾空白。JSON 请求最大 64 KiB，不接受未知字段、多段 JSON 或错误类型。
+密码长度按 Unicode 字符数计算，首尾空格是密码的一部分；用户名、显示名称与路径才去除首尾空白。JSON 请求体统一上限为 1 MiB（含空白与分块传输，超出为 `413 too_large`），不接受未知字段、多段 JSON 或错误类型。播放心跳的 `text/plain` 信标同样受限。插件包另有专用接口与上限，随阶段 11 加入。
 
 登录失败统一返回 `invalid_credentials`，不区分"用户不存在"与"密码错误"。
 
@@ -413,6 +415,7 @@ interface Trending { items: string[] }   // 标题，最多 8 个，不重复
 | 方法与路径 | 级别 | 说明 |
 |---|---|---|
 | `POST /api/playback/start` | 浏览 | 建立播放会话，返回流地址 |
+| `GET /api/items/:id/source-status?versionId=` | 浏览 | 本地片源恢复检查：只返回 `{ready: boolean}`；省略版本时取默认版本。不可见、非本地或非本条目的版本均为 `404`。不访问远端、不建立播放会话 |
 | `POST /api/playback/:sid/switch` | 浏览 | 切换音轨、画质、字幕烧录或版本，返回新的流地址 |
 | `POST /api/playback/:sid/progress` | 浏览 | 上报进度并维持会话 |
 | `POST /api/playback/:sid/stop` | 浏览 | 结束会话 |
@@ -511,6 +514,9 @@ interface ConsoleLive {
   sessions: PlaybackSession[]            // 先开始的在前
   system: { memoryTotal: number; samples: SystemSample[] }   // 从旧到新，最多 60 个（3 分钟）
   transcode: { available: boolean; video: number; videoLimit: number; hardware: 'software' | 'nvenc' | 'qsv' | 'vaapi' | 'videotoolbox'; cacheBytes: number; cacheLimitBytes: number }
+  dataDiskLow: boolean                   // 数据盘剩余不足 200 MiB；与扫描、备份的判断相同
+  cacheDiskLow: boolean                  // 缓存盘剩余不足 1 GiB；不影响直接播放
+  latestActivityId: number               // 无活动时是 0；有新活动才重新取概览
   scans: LibraryScanState[]              // 按分类顺序；不带 lastScan
   tasks: TaskState[]
 }
@@ -564,7 +570,7 @@ interface RecentItem { id: number; type: 'movie' | 'series' | 'video'; title: st
 
 ```ts
 interface ScanReport { durationMs: number; added: number; updated: number; removed: number; warnings: { code: string; path: string }[] }
-interface ScanProgress { phase: 'idle' | 'traverse' | 'persist' | 'probe' | 'thumbnail'; completed: number; total: number }
+interface ScanProgress { phase: 'idle' | 'traverse' | 'persist' | 'probe' | 'thumbnail' | 'disk_low'; completed: number; total: number; watchUnavailable?: boolean }
 interface Library extends LibraryRef {
   position: number; folders: string[]; watch: boolean; dailyScan: boolean; localMeta: boolean
   scanState: 'idle' | 'queued' | 'scanning'; lastScanAt?: number; lastScan?: ScanReport; createdAt: number

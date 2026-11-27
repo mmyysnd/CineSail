@@ -182,6 +182,8 @@ const messages = {
   'errors.username_taken': '这个用户名已被使用。',
   'errors.validation': '请检查填写的内容。',
   'errors.bad_request': '请检查填写的内容。',
+  'errors.busy': '服务器正忙，请稍后重试。',
+  'errors.too_large': '提交的内容太大，请缩短后重试。',
   'errors.not_found': '没有找到所需内容。',
   'errors.rate_limited': '尝试过于频繁，请稍后重试。',
   'errors.wait.other': '尝试过于频繁，请在 {n} 分钟后重试。',

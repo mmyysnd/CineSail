@@ -109,6 +109,7 @@ type Service struct {
 	now           func() time.Time
 	upstream      *http.Client
 	stop          chan struct{}
+	watchChanged  chan struct{}
 	stopOnce      sync.Once
 	unsubscribe   func()
 	maintenance   sync.WaitGroup
@@ -127,7 +128,7 @@ type Service struct {
 
 // New 建立播放服务并启动看护：定期销毁长时间没有活动的会话。
 func New(catalog *library.Service, store *settings.Store) *Service {
-	s := &Service{Catalog: catalog, Settings: store, sessions: map[string]*session{}, now: time.Now, upstream: newUpstream(), stop: make(chan struct{}), ProbeBudget: &media.WorkBudget{}, subtitleSlots: make(chan struct{}, 2)}
+	s := &Service{Catalog: catalog, Settings: store, sessions: map[string]*session{}, now: time.Now, upstream: newUpstream(), stop: make(chan struct{}), watchChanged: make(chan struct{}, 1), ProbeBudget: &media.WorkBudget{}, subtitleSlots: make(chan struct{}, 2)}
 	if store != nil {
 		// 访客观看一关，所有访客的播放立刻终止。
 		s.unsubscribe = store.Subscribe(func(key string) {
@@ -140,14 +141,37 @@ func New(catalog *library.Service, store *settings.Store) *Service {
 	return s
 }
 
+func (s *Service) wakeWatch() {
+	select {
+	case s.watchChanged <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Service) watch() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
 	for {
+		s.mu.Lock()
+		var oldest time.Time
+		for _, sess := range s.sessions {
+			if oldest.IsZero() || sess.lastActive.Before(oldest) {
+				oldest = sess.lastActive
+			}
+		}
+		for _, ended := range s.terminated {
+			if oldest.IsZero() || ended.at.Before(oldest) {
+				oldest = ended.at
+			}
+		}
+		var deadline <-chan time.Time
+		if !oldest.IsZero() {
+			deadline = time.After(oldest.Add(idleLifetime).Sub(s.now()))
+		}
+		s.mu.Unlock()
 		select {
 		case <-s.stop:
 			return
-		case <-ticker.C:
+		case <-s.watchChanged:
+		case <-deadline:
 			s.sweep()
 		}
 	}
@@ -156,10 +180,10 @@ func (s *Service) watch() {
 // sweep 销毁超过 idleLifetime 没有任何活动的会话，销毁前把进度写进数据库。
 func (s *Service) sweep() {
 	deadline := s.now().Add(-idleLifetime)
-	s.endWhere(func(sess *session) bool { return sess.lastActive.Before(deadline) })
+	s.endWhere(func(sess *session) bool { return !sess.lastActive.After(deadline) })
 	s.mu.Lock()
 	for id, ended := range s.terminated {
-		if ended.at.Before(deadline) {
+		if !ended.at.After(deadline) {
 			delete(s.terminated, id)
 		}
 	}
@@ -363,7 +387,7 @@ func (s *Service) Progress(ctx context.Context, owner Owner, id string, report R
 	}
 	now := s.now()
 	s.apply(sess, report, now)
-	job, position := sess.src.job, sess.positionMs
+	src, position := sess.src, sess.positionMs
 	var writes []pendingWrite
 	// 写库做节流：同一会话最多每 10 秒一次；暂停、播完时立即写。
 	if report.Paused || report.Ended || now.Sub(sess.lastWrite) >= writeInterval {
@@ -372,11 +396,13 @@ func (s *Service) Progress(ctx context.Context, owner Owner, id string, report R
 		}
 	}
 	s.mu.Unlock()
-	if job != nil {
-		job.Heartbeat(position, report.Paused)
+	if src.job != nil {
+		src.job.Heartbeat(position, report.Paused)
 	}
 	s.flush(ctx, writes)
-	return nil
+	err = src.localError()
+	s.recordStreamError(id, src.revision, err)
+	return err
 }
 
 // apply 把一次上报记到会话上。调用时必须持有锁。

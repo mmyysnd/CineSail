@@ -67,6 +67,8 @@ bash scripts/verify-stage7.sh --guest # 同上，增加“播放实验”分类�
 bash scripts/verify-stage8.sh # 看管理后台（地址栏输入 /console）：内容同 verify-stage6.sh，但“纪录片”分类留给主人在后台亲手新建，另备一个普通用户（viewer / cinesail-demo）用来试“普通用户进不了后台”；启动后会列出怎么试，用手机看可设置 HOST=0.0.0.0
 bash scripts/verify-stage9.sh # 看后台的“用户”与“设置”：内容同 verify-stage6.sh，四个分类都建好，普通用户留给主人在后台亲手新建；启动后会列出怎么试（新建受限用户、重置密码、访客开关、各项设置、立即备份、检查更新），用手机看可设置 HOST=0.0.0.0
 bash scripts/gen-fixtures.sh # 生成完整测试媒体和演示片库；加 --quick 只生成演示所需素材；加 --showcase 只生成看界面用的演示片库（testdata/showcase）；加 --playdemo 只生成试播放器用的片库（testdata/playdemo）
+bash scripts/verify-stage10.sh # 用演示副本试掉盘与自动续播，终端会打印可以安全改名的测试文件夹；不需要拔真实硬盘
+bash scripts/gen-library.sh --movies 6000 --episodes 4000 # 生成一万文件的规模测试片库
 go run ./tools/scanreport --kind movie --path testdata/library/movies # 只读识别电影清单；剧集用 series，普通视频用 video
 go run ./tools/genpinyin --src <放着 pinyin-data 两个文件的目录> # 重新生成搜索用的汉字拼音表（平时不需要；要补多音字时改 tools/genpinyin/polyphones.txt 后运行）
 go run ./tools/demodata --data <验证用的数据目录> --user admin # 往验证用的数据目录里放演示用的收藏与观看记录（播放功能做好之前看“我的”用；verify-stage5.sh 会自动调用）

@@ -34,7 +34,7 @@ func TestFreshSchemaAndPools(t *testing.T) {
 			t.Fatalf("table %s: %d %v", table, n, err)
 		}
 	}
-	for _, pool := range []*sql.DB{d.Read, d.Write} {
+	for _, pool := range []*sql.DB{d.Read, d.Write.DB} {
 		var fk, timeout int
 		if err := pool.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
 			t.Fatalf("foreign keys: %v %d", err, fk)

@@ -126,7 +126,8 @@ describe('HLS 播放', () => {
 describe('播放器里的文字', () => {
   it('每个错误代码有对应的说明，没列出的用通用的一句', () => {
     expect(playErrorKey('transcode_required')).toBe('pl.err.transcode_required')
-    expect(playErrorKey('source_unreachable')).toBe('pl.errD')
+    expect(playErrorKey('source_unreachable')).toBe('pl.err.source_unreachable')
+    expect(playErrorKey('source_missing')).toBe('pl.err.source_missing')
     expect(playErrorKey('whatever')).toBe('pl.err.other')
   })
 

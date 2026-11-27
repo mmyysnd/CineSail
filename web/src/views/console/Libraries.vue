@@ -350,6 +350,7 @@ async function saveOrder(previous: Library[]) {
           </div>
           <p>{{ tn('c.lib.count', library.itemCount) }}　{{ tn('c.lib.folders', library.folders.length) }}</p>
           <p class="dim">{{ scanText2(library) }}</p>
+          <p v-if="library.progress?.watchUnavailable">{{ t('c.lib.watchUnavailable') }}</p>
         </div>
       </div>
       <button type="button" class="mod s4 libcard add" :style="{ '--i': items.length }" @click="create">

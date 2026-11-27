@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/auth"
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/playback"
+	"github.com/mmyysnd/CineSail/internal/sysinfo"
 	"github.com/mmyysnd/CineSail/internal/tasks"
 )
 
@@ -163,8 +165,21 @@ func (s *Server) overviewLive(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorResponse(w, err)
 		return
 	}
+	cacheDir := s.Deploy.CacheDir
+	if cacheDir == "" {
+		cacheDir = filepath.Join(s.dataDir(), "cache")
+	}
+	dataFree, dataErr := s.diskFree(s.dataDir())
+	cacheFree, cacheErr := s.diskFree(cacheDir)
+	latest, err := s.Activity.LatestID(ctx)
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
 	httpx.WriteJSON(w, 200, map[string]any{
 		"sessions": sessions, "system": s.System.Status(), "transcode": s.Playback.TranscodeStats(), "scans": scans, "tasks": s.taskStates(),
+		"dataDiskLow": dataErr == nil && dataFree < sysinfo.MinDataFree, "cacheDiskLow": cacheErr == nil && cacheFree < sysinfo.MinCacheFree,
+		"latestActivityId": latest,
 	})
 }
 

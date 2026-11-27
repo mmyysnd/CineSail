@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
 )
 
@@ -44,7 +45,7 @@ func NewSession(userID int64, remember bool, sessionDays int, ip, ua string) (*S
 }
 
 // InsertSession 可放入初始化或注册的同一个数据库事务。
-func InsertSession(ctx context.Context, tx *sql.Tx, session *Session) error {
+func InsertSession(ctx context.Context, tx *db.WriteTx, session *Session) error {
 	_, err := tx.ExecContext(ctx, "INSERT INTO sessions(id,user_id,persistent,created_at,expires_at,last_seen_at,ip,user_agent) VALUES(?,?,?,?,?,?,?,?)", session.ID, session.UserID, session.Persistent, session.CreatedAt.Unix(), session.ExpiresAt.Unix(), session.LastSeenAt.Unix(), session.IP, session.UserAgent)
 	if err != nil {
 		return err

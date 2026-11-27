@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -50,6 +51,7 @@ type Server struct {
 	setupLimit *auth.Limiter
 	hitLimit   *auth.Limiter
 	ffmpegSeen ffmpegCache
+	diskFree   func(string) (uint64, error)
 	backupLock sync.Mutex
 	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
 	catalog *library.Service
@@ -68,6 +70,9 @@ func (s *Server) Router() *httpx.Router {
 	}
 	if s.System == nil {
 		s.System = sysinfo.NewSampler()
+	}
+	if s.diskFree == nil {
+		s.diskFree = sysinfo.DiskFree
 	}
 	if s.Activity == nil {
 		s.Activity = activity.New(s.Database)
@@ -99,7 +104,7 @@ func (s *Server) Router() *httpx.Router {
 				}
 			}
 		}
-		return httpx.Authorize(level, w, r)
+		return httpx.Authorize(level, w, r) && limitBody(w, r)
 	})
 	router.Handle("GET /api/health", httpx.Public, health)
 	router.Handle("GET /api/bootstrap", httpx.Public, s.bootstrap)
@@ -133,15 +138,42 @@ func notFound(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteError(w, http.StatusNotFound, "not_found", "not found")
 }
 
+const maxJSONBody = 1 << 20
+
+func limitBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return true
+	}
+	if r.ContentLength > maxJSONBody {
+		httpx.WriteError(w, 413, "too_large", "request too large")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+	if r.ContentLength < 0 {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return invalidBody(w, err)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return true
+}
+
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 	if mediaType := strings.Split(r.Header.Get("Content-Type"), ";")[0]; !strings.EqualFold(strings.TrimSpace(mediaType), "application/json") {
 		httpx.WriteError(w, 400, "bad_request", "JSON content type required")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	return decodeJSON(w, r, value, false)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, value any, allowEmpty bool) bool {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(value)
+	if allowEmpty && errors.Is(err, io.EOF) {
+		return true
+	}
 	if err == nil {
 		var extra any
 		err = decoder.Decode(&extra)
@@ -149,6 +181,10 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 			return true
 		}
 	}
+	return invalidBody(w, err)
+}
+
+func invalidBody(w http.ResponseWriter, err error) bool {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		httpx.WriteError(w, 413, "too_large", "request too large")

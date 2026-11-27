@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/db"
 )
 
 // Purged 是一次清理的结果。
@@ -101,7 +103,7 @@ func (s *Service) PurgeMissing(ctx context.Context, before time.Time) (Purged, e
 
 // removeOrphans 删除 root 下名字是编号、而 table 里已经没有这个编号的文件夹。
 // 名字不是编号的东西不是本程序生成的，一律不动。
-func (s *Service) removeOrphans(ctx context.Context, tx *sql.Tx, root, table string) (int, error) {
+func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, root, table string) (int, error) {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil

@@ -27,6 +27,7 @@ const at = (...parts: [number, number, number, number, number]) => new Date(...p
 beforeAll(async () => {
   await setLang('zh-CN', false)
   await ensureNamespace('console')
+  await ensureNamespace('player')
 })
 
 describe('console time labels', () => {
@@ -138,6 +139,18 @@ describe('activity entries', () => {
     const gone = entry('scan.done', { libraryId: 9, added: 0, updated: 0, removed: 0 })
     expect(activityText(gone)).toBe('「已移除的分类」扫描完成：新增 0，更新 0，移除 0')
     expect(activityIcon(gone)).toBe('refresh')
+    expect(activityText(entry('item.added', { count: 1, title: '远帆', libraryName: '电影' }))).toBe(
+      '《远帆》已加入「电影」',
+    )
+    expect(activityText(entry('item.added', { count: 42, libraryName: '电影' }))).toBe(
+      '「电影」新增 42 个条目',
+    )
+    expect(activityText(entry('playback.failed', { title: '远帆', reason: 'transcode_failed' }))).toBe(
+      '《远帆》播放失败：视频处理失败。',
+    )
+    expect(
+      scanText({ state: 'scanning', progress: { phase: 'disk_low', completed: 0, total: 0 } }, now),
+    ).toBe('已暂停，等待数据盘腾出空间')
   })
   it('covers account, maintenance and system events, and tolerates unknown ones', () => {
     expect(activityText(entry('auth.login', { username: 'admin', ip: '10.0.0.2' }))).toBe(

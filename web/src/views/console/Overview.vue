@@ -15,6 +15,7 @@ import type {
   TaskState,
 } from '@/api/types'
 import Btn from '@/components/base/Btn.vue'
+import Banner from '@/components/base/Banner.vue'
 import Confirm from '@/components/base/Confirm.vue'
 import Icon from '@/components/base/Icon.vue'
 import IconBtn from '@/components/base/IconBtn.vue'
@@ -22,7 +23,7 @@ import Tag from '@/components/base/Tag.vue'
 import { toast } from '@/components/base/toast'
 import Art from '@/components/media/Art.vue'
 import ErrorState from '@/components/media/ErrorState.vue'
-import { t, tn, type MessageKey } from '@/i18n'
+import { ensureNamespace, t, tn, type MessageKey } from '@/i18n'
 import { channelLabel, codecLabel, formatBitrate, hdrLabel } from '@/utils/format'
 import { clock } from '@/utils/playback'
 import ConsolePage from './ConsolePage.vue'
@@ -60,6 +61,7 @@ async function load() {
     const [whole, current] = await Promise.all([
       fetchOverview(controller.signal),
       fetchLive(controller.signal),
+      ensureNamespace('player'),
     ])
     overview.value = whole
     live.value = current
@@ -98,7 +100,11 @@ async function poll() {
     live.value = current
     now.value = Date.now()
     announce(current.tasks)
-    if (before && settled(before, current)) await reloadOverview()
+    if (
+      current.latestActivityId !== (overview.value.activity[0]?.id ?? 0) ||
+      (before && settled(before, current))
+    )
+      await reloadOverview()
   } catch {
     // 一次没取到不打扰管理员；登录失效由全局处理带回登录页。
   } finally {
@@ -401,6 +407,9 @@ async function run(task: TaskState) {
     <ErrorState v-if="error && !overview" :busy="loading" @retry="load" />
 
     <div v-else-if="overview" class="board reveal">
+      <Banner v-if="live?.dataDiskLow" tone="bad" icon="database">{{ t('c.ov.dataDiskLow') }}</Banner>
+      <Banner v-if="live?.cacheDiskLow" tone="warn" icon="database">{{ t('c.ov.cacheDiskLow') }}</Banner>
+      <Banner v-if="live && !live.transcode.available" tone="warn">{{ t('c.ov.ffmpegMissing') }}</Banner>
       <section class="mod bare" :style="{ '--i': 0 }">
         <div class="stats">
           <div v-for="stat in stats" :key="stat.icon" class="stat">

@@ -162,13 +162,16 @@ func (s *Service) RefreshSearch(libraryID int64) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := s.loadSearchLibrary(ctx, index, libraryID); err != nil {
-		st.mu.Lock()
+	err := s.loadSearchLibrary(ctx, index, libraryID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if err != nil {
 		if st.stale == nil {
 			st.stale = map[int64]bool{}
 		}
 		st.stale[libraryID] = true
-		st.mu.Unlock()
+	} else {
+		delete(st.stale, libraryID)
 	}
 }
 

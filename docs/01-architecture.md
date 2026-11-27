@@ -171,10 +171,10 @@ scanner → media, library, plugin
 ### SQLite 使用约定
 
 - 打开时设置：`journal_mode=WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_timeout=5000`、`temp_store=MEMORY`。
-- 两个连接池：**写连接 1 个**（所有写操作串行，避免 "database is locked"），**读连接若干**（默认 4）。
+- 两个连接池：**写连接 1 个**，**读连接默认 4 个**；页缓存预算分别为 8 MiB 和每个读连接 6 MiB，总计 32 MiB。借写连接与获取写锁有 5 秒等待上限，不给已经开始的事务强加 5 秒执行时间。在线备份从读连接取得一致快照，不占写连接。
 - 扫描入库使用批量事务（每 200 条或每 2 秒提交一次），不长时间占用写连接。
 - 迁移文件 `internal/db/migrations/0001_init.sql`、`0002_xxx.sql`…… 内嵌进程序，启动时按序号执行并记录在 `schema_migrations` 表。**已发布的迁移文件不得修改**，只能追加。迁移前自动备份一次数据库（见 `08-operations.md`）。
-- 启动时运行 `PRAGMA integrity_check`；不完整或版本高于当前程序的库拒绝启动。写事务采用 immediate 锁，初始化与账户保护规则在事务内复查。
+- 已有库启动时先只读检查版本并运行 `PRAGMA quick_check`；备份与恢复执行完整的 `PRAGMA integrity_check`。损坏、比程序新、或缺失却留有旧库痕迹时拒绝启动，不退回初始化。写事务采用 immediate 锁，初始化与账户保护规则在事务内复查。
 
 ## 5. 配置
 

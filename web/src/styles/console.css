@@ -161,6 +161,9 @@
 .console .board.reveal > * {
   animation-delay: calc(var(--i, 0) * 45ms);
 }
+.console .board > .banner {
+  grid-column: 1 / -1;
+}
 .console .mod {
   grid-column: span 12;
   padding: 22px;

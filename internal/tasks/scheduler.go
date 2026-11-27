@@ -32,6 +32,7 @@ const (
 const (
 	// catchUpDelay：启动时发现错过了计划时间，这么久之后补跑一次。
 	catchUpDelay = 5 * time.Minute
+	diskRetry    = 30 * time.Second
 	// deferInterval 与 deferLimit：有人在播放时推迟的间隔，以及最多推迟多久。
 	deferInterval = 30 * time.Minute
 	deferLimit    = 24 * time.Hour
@@ -123,6 +124,7 @@ type task struct {
 	planned  time.Time // 这一次原定的时间，用来算已经推迟了多久
 	deferred bool
 	running  bool
+	waitDisk bool
 }
 
 // Scheduler 按各任务的下一次执行时间休眠，没有定时轮询。
@@ -253,12 +255,20 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	if err := s.arm(ctx); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("scheduler has closed")
+	}
+	stop := context.AfterFunc(ctx, s.cancel)
+	s.unsubscribe = func() { stop() }
 	if s.opts.Settings != nil {
-		s.unsubscribe = s.opts.Settings.Subscribe(func(key string) {
+		unsubscribe := s.opts.Settings.Subscribe(func(key string) {
 			if key == "backup.time" || key == "backup.enabled" {
 				s.rearm(DBBackup)
 			}
 		})
+		s.unsubscribe = func() { stop(); unsubscribe() }
 	}
 	s.work.Go(s.loop)
 	return nil
@@ -277,25 +287,32 @@ func (s *Scheduler) arm(ctx context.Context) error {
 		return errors.New("scheduler already started")
 	}
 	s.started = true
+	var persist []*task
 	for _, t := range s.tasks {
 		if state, ok := saved[t.name]; ok {
 			t.state = state
 		}
-		missed := t.state.NextRunAt > 0 && !time.Unix(t.state.NextRunAt, 0).After(now)
+		missed := (t.state.NextRunAt > 0 && !time.Unix(t.state.NextRunAt, 0).After(now)) || t.state.LastStartedAt > t.state.LastFinishedAt
 		switch {
 		case !t.enabled():
 			t.due = time.Time{}
 		case t.name == CacheCleanup:
 			t.due = now
+		case skippedLowDisk(t):
+			t.waitDisk = true
+			t.due = now.Add(diskRetry)
 		case missed:
 			t.due = now.Add(catchUpDelay)
+			t.planned = t.due
+			continue
 		default:
 			t.due = next(t.schedule(), now)
 		}
 		t.planned = t.due
+		persist = append(persist, t)
 	}
 	s.mu.Unlock()
-	for _, t := range s.tasks {
+	for _, t := range persist {
 		s.saveNext(t)
 	}
 	return nil
@@ -352,8 +369,16 @@ func (s *Scheduler) advance(ctx context.Context) time.Duration {
 			s.mu.Unlock()
 			return wait
 		}
-		planned := pick.planned
+		planned, due, waitDisk := pick.planned, pick.due, pick.waitDisk
 		s.mu.Unlock()
+		if waitDisk && s.dataDiskLow() {
+			s.mu.Lock()
+			if pick.waitDisk && pick.due.Equal(due) {
+				pick.due = now.Add(diskRetry)
+			}
+			s.mu.Unlock()
+			continue
+		}
 
 		if pick.defers && s.opts.Playback != nil && now.Sub(planned) < deferLimit && s.opts.Playback.Active() {
 			// 有人正在观看：过半小时再看，最多推迟一天。
@@ -368,6 +393,9 @@ func (s *Scheduler) advance(ctx context.Context) time.Duration {
 			s.execute(ctx, pick)
 			pick.lock.Unlock()
 		}
+		if ctx.Err() != nil {
+			return idleWait
+		}
 		// 手动执行正占着的话，这一轮不再重复，直接排下一个周期。
 		s.reschedule(pick)
 	}
@@ -378,7 +406,11 @@ func (s *Scheduler) advance(ctx context.Context) time.Duration {
 func (s *Scheduler) reschedule(t *task) {
 	now := s.opts.Now()
 	s.mu.Lock()
-	if t.enabled() {
+	enabled := t.enabled()
+	t.waitDisk = enabled && skippedLowDisk(t)
+	if t.waitDisk {
+		t.due = now.Add(diskRetry)
+	} else if enabled {
 		t.due = next(t.schedule(), now)
 	} else {
 		t.due = time.Time{}
@@ -389,6 +421,10 @@ func (s *Scheduler) reschedule(t *task) {
 	s.saveNext(t)
 }
 
+func skippedLowDisk(t *task) bool {
+	return t.name == DBBackup && t.state.LastStatus == "skipped" && t.state.LastDetail["reason"] == "disk_low"
+}
+
 // rearm 在周期或开关变了之后重新排时间，并唤醒调度循环。
 func (s *Scheduler) rearm(name string) {
 	for _, t := range s.tasks {
@@ -396,6 +432,10 @@ func (s *Scheduler) rearm(name string) {
 			s.reschedule(t)
 		}
 	}
+	s.notify()
+}
+
+func (s *Scheduler) notify() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
@@ -418,19 +458,17 @@ func (s *Scheduler) Trigger(name string) (State, error) {
 		return State{}, ErrUnknown
 	}
 	s.mu.Lock()
-	closed := s.closed
-	s.mu.Unlock()
-	if closed || !t.lock.TryLock() {
+	if s.closed || !t.lock.TryLock() {
+		s.mu.Unlock()
 		return State{}, ErrRunning
 	}
-	s.mu.Lock()
 	t.running = true
-	s.mu.Unlock()
 	s.work.Go(func() {
 		defer t.lock.Unlock()
 		s.execute(s.ctx, t)
 		s.settle(t)
 	})
+	s.mu.Unlock()
 	return s.snapshot(t), nil
 }
 
@@ -440,10 +478,18 @@ func (s *Scheduler) Run(ctx context.Context, name string) (State, error) {
 	if t == nil {
 		return State{}, ErrUnknown
 	}
-	if !t.lock.TryLock() {
+	s.mu.Lock()
+	if s.closed || !t.lock.TryLock() {
+		s.mu.Unlock()
 		return State{}, ErrRunning
 	}
+	s.work.Add(1)
+	s.mu.Unlock()
+	defer s.work.Done()
 	defer t.lock.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer func() { stop(); cancel() }()
 	s.execute(ctx, t)
 	s.settle(t)
 	return s.snapshot(t), nil
@@ -452,10 +498,11 @@ func (s *Scheduler) Run(ctx context.Context, name string) (State, error) {
 // settle 在手动执行之后调用：被推迟的任务既然已经做完，就回到正常周期。
 func (s *Scheduler) settle(t *task) {
 	s.mu.Lock()
-	deferred := t.deferred
+	deferred := t.deferred || t.waitDisk || skippedLowDisk(t)
 	s.mu.Unlock()
 	if deferred {
 		s.reschedule(t)
+		s.notify()
 	}
 }
 
@@ -466,11 +513,17 @@ func (s *Scheduler) execute(ctx context.Context, t *task) {
 	t.running = true
 	t.state.LastStartedAt = started.Unix()
 	s.mu.Unlock()
-	s.write("INSERT INTO task_state(name,last_started_at) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET last_started_at=excluded.last_started_at", t.name, started.Unix())
+	s.write("INSERT INTO task_state(name,last_started_at) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET last_started_at=excluded.last_started_at,last_finished_at=NULL", t.name, started.Unix())
 
 	runCtx, cancel := context.WithTimeout(ctx, runTimeout)
 	detail, skipped, err := guarded(runCtx, t.run)
 	cancel()
+	if ctx.Err() != nil && err != nil {
+		s.mu.Lock()
+		t.running = false
+		s.mu.Unlock()
+		return
+	}
 
 	status := "ok"
 	switch {

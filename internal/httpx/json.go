@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+
+	"github.com/mmyysnd/CineSail/internal/db"
 )
 
 // APIError 是可以安全公开的失败；底层数据库和文件错误不会进入响应。
@@ -24,7 +26,9 @@ func (e *APIError) Error() string { return e.Code }
 // ErrorResponse 将领域错误输出，未预期的错误只返回通用说明。
 func ErrorResponse(w http.ResponseWriter, err error) {
 	var failure *APIError
-	if !errors.As(err, &failure) {
+	if db.IsBusy(err) {
+		failure = &APIError{Status: http.StatusServiceUnavailable, Code: "busy", Message: "database is busy", Detail: map[string]any{"reason": "database_busy"}}
+	} else if !errors.As(err, &failure) {
 		failure = &APIError{Status: 500, Code: "internal", Message: "internal server error"}
 	}
 	if failure.RetryAfter > 0 {

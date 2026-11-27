@@ -64,6 +64,31 @@ describe('API client', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
     expect(await post('/api/auth/logout', {})).toBeUndefined()
   })
+  it('retries an idempotent update once only for an explicit database lock', async () => {
+    const busy = () =>
+      new Response(JSON.stringify({ error: { code: 'busy', detail: { reason: 'database_busy' } } }), {
+        status: 503,
+      })
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetch)
+    const path = '/api/me/favorites/1'
+    await request(path, { method: 'PUT' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    fetch.mockClear().mockImplementation(() => Promise.resolve(busy()))
+    await expect(request(path)).rejects.toMatchObject({ code: 'busy' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    fetch.mockClear()
+    await expect(post('/api/console/backups', {})).rejects.toMatchObject({ code: 'busy' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fetch
+      .mockClear()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'busy' } }), { status: 503 }))
+    await expect(request(path)).rejects.toMatchObject({ code: 'busy' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
   it('distinguishes a network failure from an intentional cancellation', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('connection refused')))
     await expect(request('/api/bootstrap')).rejects.toBeInstanceOf(ApiError)

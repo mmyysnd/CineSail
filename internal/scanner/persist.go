@@ -18,11 +18,13 @@ type storedFile struct {
 	ID, ItemID, ParentID, SeriesID int64
 	Path, Fingerprint, Type        string
 	Size, Mtime                    int64
+	Missing, Unprobed              bool
 }
 type storedItem struct {
 	ID                                         int64
 	Type, Path, Signature, ArtSignature, Thumb string
 	AddedAt                                    int64
+	Missing                                    bool
 }
 
 func identity(kind, path string) string { return kind + "\x00" + path }
@@ -40,14 +42,14 @@ func optionalNumber(value int) any {
 	return value
 }
 func (e *Engine) oldRecords(ctx context.Context, id int64) ([]storedFile, map[string]storedItem, error) {
-	rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.item_id,coalesce(i.parent_id,0),coalesce(i.series_id,0),f.path,f.fingerprint,i.type,f.size,f.mtime_ns FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? ORDER BY f.id`, id)
+	rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.item_id,coalesce(i.parent_id,0),coalesce(i.series_id,0),f.path,f.fingerprint,i.type,f.size,f.mtime_ns,f.missing_since IS NOT NULL,f.probed_at IS NULL FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? ORDER BY f.id`, id)
 	if err != nil {
 		return nil, nil, err
 	}
 	files := []storedFile{}
 	for rows.Next() {
 		var f storedFile
-		if err = rows.Scan(&f.ID, &f.ItemID, &f.ParentID, &f.SeriesID, &f.Path, &f.Fingerprint, &f.Type, &f.Size, &f.Mtime); err != nil {
+		if err = rows.Scan(&f.ID, &f.ItemID, &f.ParentID, &f.SeriesID, &f.Path, &f.Fingerprint, &f.Type, &f.Size, &f.Mtime, &f.Missing, &f.Unprobed); err != nil {
 			break
 		}
 		files = append(files, f)
@@ -56,7 +58,7 @@ func (e *Engine) oldRecords(ctx context.Context, id int64) ([]storedFile, map[st
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err = e.database.Read.QueryContext(ctx, "SELECT id,type,path,scan_signature,art_signature,coalesce(thumb,''),added_at FROM items WHERE library_id=?", id)
+	rows, err = e.database.Read.QueryContext(ctx, "SELECT id,type,path,scan_signature,art_signature,coalesce(thumb,''),added_at,missing_since IS NOT NULL FROM items WHERE library_id=?", id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -64,7 +66,7 @@ func (e *Engine) oldRecords(ctx context.Context, id int64) ([]storedFile, map[st
 	items := map[string]storedItem{}
 	for rows.Next() {
 		var item storedItem
-		if err = rows.Scan(&item.ID, &item.Type, &item.Path, &item.Signature, &item.ArtSignature, &item.Thumb, &item.AddedAt); err != nil {
+		if err = rows.Scan(&item.ID, &item.Type, &item.Path, &item.Signature, &item.ArtSignature, &item.Thumb, &item.AddedAt, &item.Missing); err != nil {
 			return nil, nil, err
 		}
 		items[identity(item.Type, item.Path)] = item
@@ -97,6 +99,9 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		_, _ = e.database.Write.ExecContext(cleanup, "UPDATE libraries SET scan_state='idle' WHERE id=?", id)
 		e.phase(id, "idle", 0, 0)
 	}()
+	if err = e.waitForSpace(ctx, id); err != nil {
+		return report, err
+	}
 	oldFiles, oldItems, err := e.oldRecords(ctx, id)
 	if err != nil {
 		return report, err
@@ -118,6 +123,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		return report, err
 	}
 	inventories := map[string]inventory{}
+	previousInventory := map[string]map[string]inventoryEntry{}
 	allEntries := map[string]inventoryEntry{}
 	items := []Item{}
 	protected := []string{}
@@ -127,6 +133,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		if loadErr != nil {
 			return report, loadErr
 		}
+		previousInventory[root] = cache
 		// An old schema may have records but no inventory yet.
 		inv := scopedInventory(ctx, root, cache, full, append([]string{e.database.DataDir}, e.options.ProtectedDirs...), scopes)
 		if !inv.Unavailable && len(inv.Entries) == 0 {
@@ -251,16 +258,26 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	}
 	seenIDs := map[int64]bool{}
 	probeIDs := []int64{}
+	newCount, newTitle := 0, ""
 	now := time.Now().UTC().Unix()
-	for batchStart := 0; batchStart < len(items); batchStart += 200 {
+	for batchStart := 0; batchStart < len(items); {
+		if err = e.waitForSpace(ctx, id); err != nil {
+			return report, err
+		}
 		batch := items[batchStart:min(len(items), batchStart+200)]
 		tx, beginErr := e.database.Write.BeginTx(ctx, nil)
 		if beginErr != nil {
 			return report, beginErr
 		}
 		writeErr := func() error {
+			defer tx.Rollback()
+			began := time.Now()
 			for index, item := range batch {
-				e.phase(id, "persist", batchStart+index, len(items))
+				if index > 0 && time.Since(began) >= 2*time.Second {
+					break
+				}
+				e.phase(id, "persist", batchStart, len(items))
+				batchStart++
 				key := identity(item.Type, item.Path)
 				itemID := desired[key]
 				old := oldByID[itemID]
@@ -324,13 +341,17 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 					}
 					desired[key] = itemID
 					report.Added++
+					if item.Type == "movie" || item.Type == "episode" || item.Type == "video" {
+						newCount++
+						newTitle = item.Title
+					}
 				} else if old.Signature != signature || full {
 					values = append(values, itemID)
 					if _, err := tx.ExecContext(ctx, `UPDATE items SET library_id=?,parent_id=?,series_id=?,type=?,path=?,title=?,sort_title=?,original_title=?,year=?,premiered=?,overview=?,tagline=?,rating=?,content_rating=?,runtime_ms=?,season_number=?,episode_number=?,episode_end=?,status=?,studios=?,countries=?,collection=?,external_ids=?,poster=?,backdrop=?,thumb=?,meta_source=?,added_at=?,updated_at=?,scan_signature=?,art_signature=?,missing_since=NULL WHERE id=? AND meta_locked=0`, values...); err != nil {
 						return err
 					}
 					report.Updated++
-				} else {
+				} else if old.Missing {
 					if _, err := tx.ExecContext(ctx, "UPDATE items SET missing_since=NULL WHERE id=?", itemID); err != nil {
 						return err
 					}
@@ -365,7 +386,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 						if err != nil {
 							return err
 						}
-					} else {
+					} else if changed || oldFile.Missing || oldFile.ItemID != itemID || oldFile.Path != version.Path || old.Signature != signature {
 						if _, err := tx.ExecContext(ctx, `UPDATE media_files SET item_id=?,path=?,size=?,mtime=?,mtime_ns=?,fingerprint=?,is_strm=?,target=?,target_kind=?,version_label=?,part_number=?,missing_since=NULL WHERE id=?`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), optionalNumber(version.PartNumber), fileID); err != nil {
 							return err
 						}
@@ -374,26 +395,29 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 						if _, err := tx.ExecContext(ctx, resetProbeSQL, fileID); err != nil {
 							return err
 						}
+					}
+					if (changed || oldFile.Unprobed) && (!version.IsStrm || version.TargetKind == "local") {
 						probeIDs = append(probeIDs, fileID)
 					}
-					if err := saveSubtitles(ctx, tx, fileID, version.Subtitles); err != nil {
-						return err
+					if changed || old.Signature != signature {
+						if err := saveSubtitles(ctx, tx, fileID, version.Subtitles); err != nil {
+							return err
+						}
 					}
 				}
 			}
-			return nil
+			return tx.Commit()
 		}()
 		if writeErr != nil {
-			_ = tx.Rollback()
 			return report, writeErr
-		}
-		if err = tx.Commit(); err != nil {
-			return report, err
 		}
 	}
 	// Files absent from accessible roots disappear immediately. Retain records
 	// for the later weekly maintenance task and restoration within thirty days.
 	for _, old := range oldFiles {
+		if err = e.waitForSpace(ctx, id); err != nil {
+			return report, err
+		}
 		if usedFiles[old.ID] {
 			continue
 		}
@@ -418,6 +442,9 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		report.Removed += int(n)
 	}
 	for _, old := range oldItems {
+		if err = e.waitForSpace(ctx, id); err != nil {
+			return report, err
+		}
 		if seenIDs[old.ID] {
 			continue
 		}
@@ -435,7 +462,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		}
 	}
 	for root, inv := range inventories {
-		if err = e.persistInventory(ctx, id, root, inv); err != nil {
+		if err = e.persistInventory(ctx, id, root, inv, previousInventory[root]); err != nil {
 			return report, err
 		}
 	}
@@ -443,7 +470,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	if e.options.Changed != nil {
 		e.options.Changed(id)
 	}
-	if err = e.probeFiles(ctx, id, probeIDs, &report); err != nil {
+	if err = e.probeFiles(ctx, id, probeIDs, protected, &report); err != nil {
 		return report, err
 	}
 	if err = e.refreshVersions(ctx, id, items, desired); err != nil {
@@ -459,6 +486,15 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	raw := jsonText(report)
 	if _, err = e.database.Write.ExecContext(ctx, "UPDATE libraries SET last_scan_at=?,last_scan=?,scan_state='idle' WHERE id=?", now, raw, id); err != nil {
 		return report, err
+	}
+	if newCount > 0 {
+		params := map[string]any{"libraryId": id, "count": newCount}
+		if newCount == 1 {
+			params["title"] = newTitle
+		}
+		if err = activity.New(e.database).Record(ctx, "info", "item.added", params, 0); err != nil {
+			return report, err
+		}
 	}
 	if err = activity.New(e.database).Record(ctx, "info", "scan.done", map[string]any{"libraryId": id, "added": report.Added, "updated": report.Updated, "removed": report.Removed, "durationMs": report.DurationMs, "warningCount": len(report.Warnings)}, 0); err != nil {
 		return report, err
@@ -485,7 +521,13 @@ func nullableRating(value float64) any {
 	}
 	return value
 }
-func saveMetadata(ctx context.Context, tx *sql.Tx, id int64, item Item) error {
+
+type scanTx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func saveMetadata(ctx context.Context, tx scanTx, id int64, item Item) error {
 	if item.Type != "movie" && item.Type != "series" && item.Type != "video" {
 		return nil
 	}
@@ -515,7 +557,7 @@ func saveMetadata(ctx context.Context, tx *sql.Tx, id int64, item Item) error {
 	}
 	return nil
 }
-func saveSubtitles(ctx context.Context, tx *sql.Tx, id int64, subtitles []Subtitle) error {
+func saveSubtitles(ctx context.Context, tx scanTx, id int64, subtitles []Subtitle) error {
 	keep := map[string]bool{}
 	for _, sub := range subtitles {
 		keep[sub.Path] = true

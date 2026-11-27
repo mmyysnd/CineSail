@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/mmyysnd/CineSail/internal/activity"
 	"github.com/mmyysnd/CineSail/internal/httpx"
@@ -60,16 +61,32 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, owner Owner, 
 	ctx, cancel := src.requestContext(r.Context())
 	defer cancel()
 	err = src.job.Serve(w, r.WithContext(ctx), name)
+	if err != nil && ctx.Err() == nil {
+		if missing := src.localError(); missing != nil {
+			err = missing
+		}
+	}
 	s.recordStreamError(id, src.revision, err)
 	return err
 }
 
 func (s *Service) Status(owner Owner, id string) (map[string]string, error) {
+	src, err := s.touch(owner, id)
+	if err != nil {
+		return nil, err
+	}
+	missing := src.localError()
+	if missing != nil {
+		s.recordStreamError(id, src.revision, missing)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, err := s.find(owner, id)
 	if err != nil {
 		return nil, err
+	}
+	if current.src.revision == src.revision && current.failure == "source_missing" && missing == nil {
+		current.failure = ""
 	}
 	result := map[string]string{}
 	if current.failure != "" {
@@ -80,13 +97,35 @@ func (s *Service) Status(owner Owner, id string) (map[string]string, error) {
 
 func (s *Service) recordStreamError(id string, revision uint64, err error) {
 	var failure *httpx.APIError
-	if !errors.As(err, &failure) || failure.Status == http.StatusNotFound {
+	if !errors.As(err, &failure) || failure.Code == "not_found" {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if current := s.sessions[id]; current != nil && current.src.revision == revision {
-		current.failure = failure.Code
+	current := s.sessions[id]
+	if current == nil || current.src.revision != revision || current.failure == failure.Code {
+		s.mu.Unlock()
+		return
+	}
+	current.failure = failure.Code
+	title := current.view.title
+	s.mu.Unlock()
+	s.recordFailure(context.Background(), title, err)
+}
+
+func (s *Service) recordFailure(ctx context.Context, title string, err error) {
+	var failure *httpx.APIError
+	if !errors.As(err, &failure) || s.Catalog == nil || s.Catalog.Database == nil {
+		return
+	}
+	switch failure.Code {
+	case "source_missing", "source_unreachable", "ffmpeg_missing", "transcode_failed", "unsupported", "unresolvable", "proxy_required", "transcode_required":
+	default:
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := activity.New(s.Catalog.Database).Record(ctx, "warn", "playback.failed", map[string]any{"title": title, "reason": failure.Code}, 0); err != nil {
+		slog.Warn("record playback failure", "reason", failure.Code, "err", err)
 	}
 }
 
@@ -115,13 +154,19 @@ func (group *flights[T]) run(ctx context.Context, key string, work func(context.
 		group.active[key] = entry
 		go func() {
 			defer cancel()
+			defer func() {
+				if recover() != nil {
+					entry.err = playError(500, "transcode_failed", "media preparation failed")
+					slog.Error("media preparation failed unexpectedly")
+				}
+				group.mu.Lock()
+				if group.active[key] == entry {
+					delete(group.active, key)
+				}
+				close(entry.done)
+				group.mu.Unlock()
+			}()
 			entry.value, entry.err = work(jobCtx)
-			group.mu.Lock()
-			if group.active[key] == entry {
-				delete(group.active, key)
-			}
-			close(entry.done)
-			group.mu.Unlock()
 		}()
 	}
 	entry.waiters++

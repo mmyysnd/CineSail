@@ -6,14 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
 
 // 各任务用到的上限，见 docs/08-operations.md 第 5 节与 6.4。
 const (
 	imageCacheLimit    = 2 << 30   // 图片缓存 2 GB
 	subtitleCacheLimit = 500 << 20 // 字幕缓存 500 MB
-	// minBackupFree：数据目录所在磁盘剩余空间不足这个数时暂停自动备份。
-	minBackupFree = 200 << 20
 	// missingGrace：文件消失超过这么久，条目连同进度与收藏被清除。
 	missingGrace = 30 * 24 * time.Hour
 	// activityKeep 是活动日志保留的条数。
@@ -54,9 +54,11 @@ func (s *Scheduler) cacheCleanup(ctx context.Context) (map[string]any, bool, err
 
 // backup 做一份数据库自动备份，并只保留最近的若干份。
 func (s *Scheduler) backup(ctx context.Context) (map[string]any, bool, error) {
-	if free, err := s.opts.DiskFree(s.opts.Database.DataDir); err == nil && free < minBackupFree {
-		// 磁盘快满时不再往里写备份；空间恢复后下一个周期照常进行。
-		if s.opts.Activity != nil {
+	if s.dataDiskLow() {
+		s.mu.Lock()
+		alreadyPaused := skippedLowDisk(s.find(DBBackup))
+		s.mu.Unlock()
+		if !alreadyPaused && s.opts.Activity != nil {
 			_ = s.opts.Activity.Record(ctx, "error", "disk.low", map[string]any{"target": "data"}, 0)
 		}
 		return map[string]any{"reason": "disk_low"}, true, nil
@@ -72,6 +74,11 @@ func (s *Scheduler) backup(ctx context.Context) (map[string]any, bool, error) {
 	removed, err := s.opts.Database.PruneAutoBackups(s.backupKeep())
 	detail["removed"] = removed
 	return detail, false, err
+}
+
+func (s *Scheduler) dataDiskLow() bool {
+	free, err := s.opts.DiskFree(s.opts.Database.DataDir)
+	return err == nil && free < sysinfo.MinDataFree
 }
 
 // sessionCleanup 清理过期的登录会话、过期的观看历史、多出来的活动日志和过期的插件缓存数据。
@@ -146,7 +153,11 @@ func (s *Scheduler) mediaCheck(ctx context.Context) (map[string]any, bool, error
 
 // optimize 整理数据库：更新查询统计，空闲页超过两成时收回空间，最后把预写日志并回主文件。
 func (s *Scheduler) optimize(ctx context.Context) (map[string]any, bool, error) {
-	write := s.opts.Database.Write
+	write, err := s.opts.Database.Write.Conn(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer write.Close()
 	if _, err := write.ExecContext(ctx, "PRAGMA optimize"); err != nil {
 		return nil, false, err
 	}

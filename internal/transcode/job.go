@@ -203,6 +203,12 @@ func (job *Job) asset(name string, first, end int) (asset, bool, error) {
 	}
 	var readers []io.Reader
 	var files []*os.File
+	if job.proc != nil {
+		job.readFrontier()
+	}
+	if (job.proc != nil || job.finished || job.err != nil) && end > job.first && end > job.frontier {
+		return asset{}, false, nil
+	}
 	closeAll := func() {
 		for _, file := range files {
 			_ = file.Close()
@@ -372,22 +378,30 @@ func (job *Job) start(first int) error {
 	return nil
 }
 
-func (job *Job) observe() {
-	if job.proc == nil {
+func (job *Job) readFrontier() {
+	previous := job.frontier
+	playlist, err := os.ReadFile(filepath.Join(job.dir, "work.m3u8"))
+	if err != nil {
 		return
 	}
-	previous := job.frontier
-	for count := 0; count < 1000; count++ {
-		if _, err := os.Stat(filepath.Join(job.dir, segmentName(job.frontier))); err != nil {
-			break
+	for line := range strings.SplitSeq(string(playlist), "\n") {
+		if index, ok := parseSegment(strings.TrimSpace(line)); ok {
+			job.frontier = max(job.frontier, index+1)
 		}
-		job.frontier++
 	}
 	if job.frontier != previous {
 		job.lastOutput = job.engine.now()
 	}
+}
+
+func (job *Job) observe() {
+	if job.proc == nil {
+		return
+	}
+	job.readFrontier()
 	select {
 	case <-job.proc.Done():
+		job.readFrontier()
 		proc := job.proc
 		job.proc = nil
 		job.running.Store(false)
@@ -408,8 +422,15 @@ func (job *Job) observe() {
 
 func (job *Job) halt() {
 	if job.proc != nil {
+		job.readFrontier()
 		job.proc.Stop()
 		job.proc = nil
+		entries, _ := os.ReadDir(job.dir)
+		for _, entry := range entries {
+			if index, ok := parseSegment(entry.Name()); ok && index >= job.frontier {
+				_ = os.Remove(filepath.Join(job.dir, entry.Name()))
+			}
+		}
 	}
 	job.running.Store(false)
 	job.throttled = false

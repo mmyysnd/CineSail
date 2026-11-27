@@ -45,7 +45,7 @@ func newUpstream() *http.Client {
 }
 
 // ServeFile 把会话对应的本地文件交给浏览器，支持按范围读取。文件由会话决定，请求里的任何参数都不影响它。
-func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, owner Owner, id string) error {
+func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, owner Owner, id string) (failure error) {
 	src, err := s.touch(owner, id)
 	if err != nil {
 		return err
@@ -53,6 +53,7 @@ func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, owner Owner,
 	if src.remote || src.path == "" || src.job != nil {
 		return sessionNotFound()
 	}
+	defer func() { s.recordStreamError(id, src.revision, failure) }()
 	file, err := os.Open(src.path)
 	if err != nil {
 		return playError(404, "source_missing", "media file is missing or unreadable")
@@ -73,6 +74,15 @@ func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, owner Owner,
 		h.Set("ETag", `"`+src.fingerprint+`"`)
 	}
 	http.ServeContent(w, r, "", stat.ModTime(), file)
+	return nil
+}
+
+func (src source) localError() error {
+	if !src.remote && src.path != "" {
+		if info, err := os.Stat(src.path); err != nil || !info.Mode().IsRegular() {
+			return playError(404, "source_missing", "media file is missing or unreadable")
+		}
+	}
 	return nil
 }
 

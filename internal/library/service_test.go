@@ -126,6 +126,18 @@ func TestLibraryCRUDOrderAndReadOnlyRemoval(t *testing.T) {
 	}
 }
 
+func TestRefreshingRemovedLibraryReleasesPendingSearchEntry(t *testing.T) {
+	service, _, _ := serviceFixture(t)
+	if err := service.WarmSearch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	service.search.stale = map[int64]bool{17: true}
+	service.RefreshSearch(17)
+	if len(service.search.stale) != 0 {
+		t.Fatal("removed library still needs a search refresh")
+	}
+}
+
 func TestLibraryOptionChangesAndFullScanning(t *testing.T) {
 	s, scan, root := serviceFixture(t)
 	ctx := context.Background()

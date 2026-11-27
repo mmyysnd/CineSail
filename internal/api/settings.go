@@ -32,9 +32,6 @@ type Deploy struct {
 // UpdateSource 是"检查更新"查询的地址：GitHub 上最新的正式发行版。
 const UpdateSource = "https://api.github.com/repos/mmyysnd/CineSail/releases/latest"
 
-// minBackupFree：数据目录所在磁盘剩余空间不足这个数时不做备份（与自动备份相同）。
-const minBackupFree = 200 << 20
-
 // editableSettings 是后台设置页可以修改的设置，以及各自属于哪个模块（活动记录里写"改了哪一块"）。
 // 初始化标记、访客播放设置、检查更新的结果不在这里：它们各有自己的入口。
 var editableSettings = map[string]string{
@@ -232,6 +229,11 @@ func newerVersion(latest, current string) bool {
 	return false
 }
 
+func outdatedFFmpeg(version string) bool {
+	parts, known := versionParts(version)
+	return known && (parts[0] < 6 || parts[0] == 6 && parts[1] < 1)
+}
+
 func (s *Server) ffmpeg(ctx context.Context) ffmpegInfo {
 	path := s.Playback.FFmpeg()
 	s.ffmpegSeen.mu.Lock()
@@ -246,10 +248,7 @@ func (s *Server) ffmpeg(ctx context.Context) ffmpegInfo {
 		defer cancel()
 		if version, err := media.FFmpegVersion(probe, path); err == nil {
 			info.Version = version
-			// 以日期命名的开发版认不出主版本号，不提醒。
-			if parts, ok := versionParts(version); ok && parts[0] < 1000 {
-				info.Outdated = parts[0] < 6 || parts[0] == 6 && parts[1] < 1
-			}
+			info.Outdated = outdatedFFmpeg(version)
 		} else if ctx.Err() != nil {
 			return info
 		}
@@ -373,7 +372,7 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.backupLock.Unlock()
-	if free, err := sysinfo.DiskFree(s.Database.DataDir); err == nil && free < minBackupFree {
+	if free, err := s.diskFree(s.dataDir()); err == nil && free < sysinfo.MinDataFree {
 		httpx.ErrorResponse(w, &httpx.APIError{Status: 507, Code: "disk_low", Message: "not enough space on the data volume"})
 		return
 	}

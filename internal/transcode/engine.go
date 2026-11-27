@@ -15,6 +15,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/media"
 	"github.com/mmyysnd/CineSail/internal/settings"
+	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
 
 type Spec struct {
@@ -50,9 +51,11 @@ type Engine struct {
 	serial      uint64
 	closed      bool
 	lastDiskLog time.Time
+	detecting   bool
 	// sized 与 sizedAt 是上一次量到的缓存占用及其时间（见 Stats）。
 	sized   int64
 	sizedAt time.Time
+	sizing  bool
 	load    func(context.Context, string) []int64
 	save    func(context.Context, string, []int64)
 }
@@ -113,7 +116,7 @@ func New(cacheDir, ffmpegPath string, store *settings.Store, warn func(string)) 
 		warn = func(reason string) { slog.Warn("transcode", "reason", reason) }
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	engine := &Engine{root: root, ffmpeg: ffmpegPath, ffprobe: media.NewProber(ffmpegPath).FFprobe, store: store, warn: warn, free: diskFree, now: time.Now, ctx: ctx, cancel: cancel,
+	engine := &Engine{root: root, ffmpeg: ffmpegPath, ffprobe: media.NewProber(ffmpegPath).FFprobe, store: store, warn: warn, free: sysinfo.DiskFree, now: time.Now, ctx: ctx, cancel: cancel,
 		wake: make(chan struct{}, 1), jobs: make(map[string]*Job), pipeline: NewPipeline(ffmpegPath, warn)}
 	engine.ProbeBudget = &media.WorkBudget{VideoActive: engine.VideoActive}
 	engine.workers.Go(engine.watch)
@@ -142,8 +145,16 @@ func plainDirectory(path string) error {
 func (engine *Engine) detect() {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
-	if !engine.closed && engine.ffmpeg != "" {
-		engine.workers.Go(func() { engine.pipeline.Detect(engine.ctx) })
+	if !engine.closed && !engine.detecting && engine.ffmpeg != "" {
+		engine.detecting = true
+		engine.workers.Go(func() {
+			defer func() {
+				engine.mu.Lock()
+				engine.detecting = false
+				engine.mu.Unlock()
+			}()
+			engine.pipeline.Detect(engine.ctx)
+		})
 	}
 }
 
@@ -239,7 +250,7 @@ func (engine *Engine) capacity(mode string, except *Job) error {
 		return failure(503, "busy", "transcode concurrency limit reached")
 	}
 	free, err := engine.free(engine.root)
-	if err != nil || free < 1<<30 {
+	if err != nil || free < sysinfo.MinCacheFree {
 		if now := engine.now(); engine.lastDiskLog.IsZero() || now.Sub(engine.lastDiskLog) >= time.Hour {
 			engine.lastDiskLog = now
 			engine.warn("playback.cache_disk_low")

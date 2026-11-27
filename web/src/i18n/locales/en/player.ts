@@ -9,8 +9,10 @@ const messages: Messages<typeof base> = {
   'pl.live': 'Live',
   'pl.transcode': 'Transcoding',
   'pl.errT': 'This video cannot be played',
-  'pl.errD':
-    'The media source is not responding. The file may have been moved or deleted, or the remote address has expired.',
+  'pl.err.source_missing':
+    'The media file cannot be read. Check that the drive is connected and the file is still in place. Stay on this page to resume when it is available.',
+  'pl.err.source_unreachable':
+    'The remote source is not responding. Try again later, or ask the administrator to check the source address.',
   'pl.retry': 'Try again',
   'pl.backDetail': 'Back to details',
   'pl.stillFail': 'Still unable to reach the media source',

@@ -5,6 +5,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,5 +56,28 @@ func TestServeAndGracefulShutdown(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop after cancellation")
+	}
+}
+
+func TestStartupFailureIsActionable(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	data := t.TempDir()
+	cfg := config.Config{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, DataDir: data, CacheDir: filepath.Join(data, "cache")}
+	if err = Run(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), listener.Addr().String()) || !strings.Contains(err.Error(), "--port") {
+		t.Fatalf("no remedy for occupied port: %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(data, "cinesail.db")); !os.IsNotExist(err) {
+		t.Fatalf("occupied port changed the database: %v", err)
+	}
+	cfg.DataDir = filepath.Join(data, "occupied")
+	if err = os.WriteFile(cfg.DataDir, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = Run(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), cfg.DataDir) || !strings.Contains(err.Error(), "read/write permission") {
+		t.Fatalf("no remedy for unavailable data directory: %v", err)
 	}
 }

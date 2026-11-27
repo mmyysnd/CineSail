@@ -7,58 +7,65 @@ import (
 )
 
 type attempt struct {
-	first        time.Time
+	expires      time.Time
 	count        int
 	blockedUntil time.Time
 }
 
 // Limiter 的计数只存在内存，过期项在访问时清理，不创建后台协程。
 type Limiter struct {
-	mu      sync.Mutex
-	entries map[string]attempt
-	now     func() time.Time
+	mu        sync.Mutex
+	entries   map[string]attempt
+	now       func() time.Time
+	nextSweep time.Time
 }
+
+const maxLimiterEntries = 10000
 
 // NewLimiter 创建有过期清理和容量上限的内存计数器。
 func NewLimiter() *Limiter { return &Limiter{entries: make(map[string]attempt), now: time.Now} }
-func (l *Limiter) clean(now time.Time, window time.Duration) {
-	for key, item := range l.entries {
-		if now.After(item.first.Add(window)) && !now.Before(item.blockedUntil) {
-			delete(l.entries, key)
-		}
-	}
-	if len(l.entries) >= 10000 {
-		var oldestKey string
-		oldest := now
+func (l *Limiter) entry(key string, now time.Time) (attempt, bool) {
+	if !now.Before(l.nextSweep) {
 		for key, item := range l.entries {
-			if item.first.Before(oldest) {
-				oldestKey = key
-				oldest = item.first
+			if !now.Before(item.expires) {
+				delete(l.entries, key)
 			}
 		}
-		delete(l.entries, oldestKey)
+		l.nextSweep = now.Add(time.Minute)
 	}
+	item, found := l.entries[key]
+	if found && !now.Before(item.expires) {
+		delete(l.entries, key)
+		return attempt{}, true
+	}
+	return item, found || len(l.entries) < maxLimiterEntries
 }
 func (l *Limiter) blocked(key string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	l.clean(now, time.Hour)
-	return max(0, int(math.Ceil(l.entries[key].blockedUntil.Sub(now).Seconds())))
+	item, room := l.entry(key, now)
+	if !room {
+		return max(1, int(math.Ceil(l.nextSweep.Sub(now).Seconds())))
+	}
+	return max(0, int(math.Ceil(item.blockedUntil.Sub(now).Seconds())))
 }
 func (l *Limiter) failure(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	l.clean(now, 10*time.Minute)
-	item := l.entries[key]
-	if item.first.IsZero() || now.Sub(item.first) >= 10*time.Minute && !now.Before(item.blockedUntil) {
-		item = attempt{first: now}
+	item, room := l.entry(key, now)
+	if !room {
+		return false
+	}
+	if item.expires.IsZero() {
+		item.expires = now.Add(10 * time.Minute)
 	}
 	item.count++
 	trigger := item.count == 10
 	if trigger {
 		item.blockedUntil = now.Add(15 * time.Minute)
+		item.expires = item.blockedUntil
 	}
 	l.entries[key] = item
 	return trigger
@@ -70,13 +77,15 @@ func (l *Limiter) Allow(key string, limit int, window time.Duration) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	l.clean(now, window)
-	item := l.entries[key]
-	if item.first.IsZero() || now.Sub(item.first) >= window {
-		item = attempt{first: now}
+	item, room := l.entry(key, now)
+	if !room {
+		return max(1, int(math.Ceil(l.nextSweep.Sub(now).Seconds())))
+	}
+	if item.expires.IsZero() {
+		item.expires = now.Add(window)
 	}
 	if item.count >= limit {
-		return max(1, int(math.Ceil(item.first.Add(window).Sub(now).Seconds())))
+		return max(1, int(math.Ceil(item.expires.Sub(now).Seconds())))
 	}
 	item.count++
 	l.entries[key] = item
