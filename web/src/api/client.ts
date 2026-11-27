@@ -13,7 +13,7 @@ export class ApiError extends Error {
   }
 }
 
-type ErrorListener = (error: ApiError) => void
+type ErrorListener = (error: ApiError, path: string) => void
 let errorListener: ErrorListener | undefined
 
 export function onApiError(listener: ErrorListener): void {
@@ -55,12 +55,14 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
       Number(response.headers.get('Retry-After')) || 0,
     )
     // 输入错误不触发全局登出，避免把登录失败当作会话过期。
+    // 后台接口返回"无权执行"说明这个账户已经不是管理员了，同样交给全局处理。
     if (
       error.code === 'unauthorized' ||
       error.code === 'account_disabled' ||
-      error.detail.reason === 'must_change_password'
+      error.detail.reason === 'must_change_password' ||
+      (error.code === 'forbidden' && path.startsWith('/api/console/'))
     ) {
-      errorListener?.(error)
+      errorListener?.(error, path)
     }
     throw error
   }

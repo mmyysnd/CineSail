@@ -11,6 +11,13 @@ import ErrorState from '@/components/media/ErrorState.vue'
 import { useAsync } from '@/composables/useAsync'
 import { t } from '@/i18n'
 
+const props = withDefaults(
+  defineProps<{
+    /** 列出文件夹的接口。初始化向导用默认值；初始化完成后那个接口永久关闭，后台传自己的管理员接口。 */
+    endpoint?: string
+  }>(),
+  { endpoint: '/api/setup/browse' },
+)
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ select: [path: string] }>()
 
@@ -18,7 +25,7 @@ const emit = defineEmits<{ select: [path: string] }>()
 const target = ref('')
 const body = ref<HTMLElement | null>(null)
 const { data, loading, error, reload } = useAsync((signal) =>
-  request<DirectoryListing>(`/api/setup/browse?path=${encodeURIComponent(target.value)}`, { signal }),
+  request<DirectoryListing>(`${props.endpoint}?path=${encodeURIComponent(target.value)}`, { signal }),
 )
 /** 最上层没有"上一级"。 */
 const canGoUp = computed(() => !!data.value?.path && data.value.path !== '/')

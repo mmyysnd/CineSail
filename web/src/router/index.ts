@@ -16,6 +16,14 @@ const devRoutes: RouteRecordRaw[] = import.meta.env.DEV
   ? [{ path: '/dev/gallery', name: 'dev-gallery', component: () => import('@/dev/Gallery.vue') }]
   : []
 
+/** 管理后台的页面。代码与文案都在第一次进入 /console 时才加载：前台访问者不会下载后台的任何东西。 */
+function consolePage(name: 'ConsoleShell' | 'ConsoleLogin' | 'Overview' | 'Libraries') {
+  return async () => {
+    const [pages] = await Promise.all([import('@/views/console'), ensureNamespace('console')])
+    return pages[name]
+  }
+}
+
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('@/views/front/Home.vue') },
   { path: '/lib/:id', name: 'library', component: () => import('@/views/front/Library.vue') },
@@ -57,9 +65,32 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/Password.vue'),
     meta: { bare: true },
   },
+  {
+    path: '/console/login',
+    name: 'console-login',
+    component: consolePage('ConsoleLogin'),
+    meta: { bare: true },
+  },
+  {
+    path: '/console',
+    component: consolePage('ConsoleShell'),
+    meta: { bare: true },
+    children: [
+      { path: '', name: 'console-overview', component: consolePage('Overview') },
+      { path: 'libraries', name: 'console-libraries', component: consolePage('Libraries') },
+      // 后台里不存在的地址回到概览。
+      { path: ':rest(.*)*', redirect: '/console' },
+    ],
+  },
   ...devRoutes,
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/front/NotFound.vue') },
 ]
+
+/** 控制台登录后去哪里：只接受后台内的地址，其余一律进概览。 */
+export function consoleNext(raw: unknown): string {
+  const next = safeNext(raw)
+  return /^\/console(?:[/?#]|$)/.test(next) && !/^\/console\/login(?:[/?#]|$)/.test(next) ? next : '/console'
+}
 
 /** 顺序与服务端权限一致。守卫可以单独测试，不依赖浏览器或网络。 */
 export function routeRedirect(
@@ -71,6 +102,12 @@ export function routeRedirect(
   if (!state.setupDone) return path === '/setup' ? undefined : '/setup'
   if (state.user?.mustChangePassword) return path === '/me/password' ? undefined : '/me/password'
   if (path === '/setup') return '/'
+  // 管理后台：只有管理员进得去；其他人（没登录的、普通用户）都停在控制台登录。
+  if (path === '/console' || path.startsWith('/console/')) {
+    const admin = state.user?.role === 'admin'
+    if (path === '/console/login') return admin ? consoleNext(next) : undefined
+    return admin ? undefined : `/console/login?next=${encodeURIComponent(fullPath)}`
+  }
   if (state.user && (path === '/login' || path === '/register')) return safeNext(next)
   if (path === '/register' && !state.access.registration) return '/login'
   if (!state.user && path === '/me/password') return `/login?next=${encodeURIComponent(fullPath)}`

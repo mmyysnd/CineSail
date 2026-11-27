@@ -1,0 +1,150 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import type { ActivityEntry, TaskState } from '@/api/types'
+import { ensureNamespace, setLang } from '@/i18n'
+import {
+  activityIcon,
+  activityText,
+  futureLabel,
+  pastLabel,
+  scanPercent,
+  scanText,
+  scheduleLabel,
+  sizeLabel,
+  taskPlan,
+  taskResult,
+  taskTone,
+  tookLabel,
+  uptimeLabel,
+} from '@/views/console/text'
+
+// 2026-11-27 14:30（本地时间）。
+const now = new Date(2026, 10, 27, 14, 30).getTime()
+const at = (...parts: [number, number, number, number, number]) => new Date(...parts).getTime() / 1000
+
+beforeAll(async () => {
+  await setLang('zh-CN', false)
+  await ensureNamespace('console')
+})
+
+describe('console time labels', () => {
+  it('writes past moments the way the overview shows them', () => {
+    expect(pastLabel(now / 1000 - 20, now)).toBe('刚刚')
+    expect(pastLabel(now / 1000 - 12 * 60, now)).toBe('12 分钟前')
+    expect(pastLabel(at(2026, 10, 27, 9, 0), now)).toBe('5 小时前')
+    expect(pastLabel(at(2026, 10, 26, 21, 14), now)).toBe('昨天 21:14')
+    expect(pastLabel(at(2026, 10, 20, 4, 0), now)).toBe('11月20日 04:00')
+  })
+  it('writes upcoming moments with only as much date as needed', () => {
+    expect(futureLabel(at(2026, 10, 27, 15, 0), now)).toBe('15:00')
+    expect(futureLabel(at(2026, 10, 28, 4, 0), now)).toBe('明天 04:00')
+    expect(futureLabel(at(2026, 11, 1, 5, 0), now)).toBe('12月1日 05:00')
+  })
+  it('describes uptime, sizes and scan durations', () => {
+    expect(uptimeLabel(now / 1000 - 30, now)).toBe('不到 1 分钟')
+    expect(uptimeLabel(now / 1000 - 45 * 60, now)).toBe('45 分钟')
+    expect(uptimeLabel(now / 1000 - (18 * 24 + 6) * 3600, now)).toBe('18 天 6 小时')
+    expect(sizeLabel(300 * 1024)).toBe('300 KB')
+    expect(sizeLabel(20 * 1024 ** 3)).toBe('20.0 GB')
+    expect(tookLabel(400)).toBe('1 秒')
+    expect(tookLabel(125_000)).toBe('2 分 5 秒')
+  })
+})
+
+describe('maintenance task lines', () => {
+  const task: TaskState = {
+    name: 'db_backup',
+    schedule: { every: 'day', time: '04:00' },
+    enabled: true,
+    running: false,
+    deferred: false,
+    keep: 7,
+    nextRunAt: at(2026, 10, 28, 4, 0),
+  }
+  it('describes each kind of schedule', () => {
+    expect(scheduleLabel({ every: 'hour' })).toBe('每小时')
+    expect(scheduleLabel({ every: 'week', weekday: 0, time: '03:30' })).toBe('每周日 03:30')
+    expect(scheduleLabel({ every: 'month', day: 1, time: '05:00' })).toBe('每月 1 日 05:00')
+  })
+  it('shows the plan, and why a task is not going to run', () => {
+    expect(taskPlan(task, now)).toBe('每天 04:00　保留 7 份　下次 明天 04:00')
+    expect(taskPlan({ ...task, enabled: false }, now)).toBe('每天 04:00　保留 7 份　自动执行已关闭')
+    expect(taskPlan({ ...task, keep: undefined, deferred: true }, now)).toBe(
+      '每天 04:00　已推迟：有人正在观看',
+    )
+  })
+  it('shows the last result with what it did', () => {
+    expect(taskResult(task, now)).toBe('尚未执行')
+    expect(taskTone(task)).toBe('')
+    const done: TaskState = {
+      ...task,
+      lastFinishedAt: at(2026, 10, 27, 4, 0),
+      lastStatus: 'ok',
+      lastDetail: { file: 'cinesail-auto-20261127.db', sizeBytes: 4.2 * 1024 ** 2, removed: 1 },
+    }
+    expect(taskResult(done, now)).toBe('上次 10 小时前　已完成　备份文件 4 MB')
+    expect(taskTone(done)).toBe('good')
+    const skipped: TaskState = { ...done, lastStatus: 'skipped', lastDetail: { reason: 'disk_low' } }
+    expect(taskResult(skipped, now)).toBe('上次 10 小时前　已跳过　磁盘空间不足')
+    expect(taskTone(skipped)).toBe('warn')
+    expect(taskResult({ ...done, running: true }, now)).toBe('正在执行')
+    expect(taskTone({ ...done, lastStatus: 'failed' })).toBe('bad')
+    const checked: TaskState = {
+      ...done,
+      name: 'media_check',
+      keep: undefined,
+      lastDetail: { items: 2, files: 3, artifacts: 0, folders: 1 },
+    }
+    expect(taskResult(checked, now)).toBe('上次 10 小时前　已完成　清理 5 项　1 个文件夹不可用')
+  })
+})
+
+describe('scan progress', () => {
+  it('reports the phase and a percentage only when the total is known', () => {
+    expect(scanText({ state: 'idle' }, now)).toBe('尚未扫描')
+    expect(scanPercent({ state: 'idle' })).toBeUndefined()
+    expect(scanText({ scanState: 'queued' }, now)).toBe('等待扫描')
+    expect(scanPercent({ scanState: 'queued' })).toBeNull()
+    const finding = {
+      state: 'scanning' as const,
+      progress: { phase: 'traverse' as const, completed: 0, total: 0 },
+    }
+    expect(scanText(finding, now)).toBe('正在查找文件')
+    expect(scanPercent(finding)).toBeNull()
+    const probing = {
+      state: 'scanning' as const,
+      progress: { phase: 'probe' as const, completed: 3, total: 12 },
+    }
+    expect(scanText(probing, now)).toBe('正在读取媒体信息　3 / 12')
+    expect(scanPercent(probing)).toBe(25)
+    expect(scanText({ state: 'idle', lastScanAt: now / 1000 - 300 }, now)).toBe('5 分钟前')
+  })
+})
+
+describe('activity entries', () => {
+  const entry = (type: string, params: Record<string, unknown> = {}): ActivityEntry => ({
+    id: 1,
+    at: 0,
+    level: 'info',
+    type,
+    params,
+  })
+  it('names the library, or says it is gone', () => {
+    const done = entry('scan.done', { libraryId: 1, libraryName: '电影', added: 2, updated: 0, removed: 1 })
+    expect(activityText(done)).toBe('「电影」扫描完成：新增 2，更新 0，移除 1')
+    expect(activityIcon(done)).toBe('plus')
+    const gone = entry('scan.done', { libraryId: 9, added: 0, updated: 0, removed: 0 })
+    expect(activityText(gone)).toBe('「已移除的分类」扫描完成：新增 0，更新 0，移除 0')
+    expect(activityIcon(gone)).toBe('refresh')
+  })
+  it('covers account, maintenance and system events, and tolerates unknown ones', () => {
+    expect(activityText(entry('auth.login', { username: 'admin', ip: '10.0.0.2' }))).toBe(
+      'admin 登录　来自 10.0.0.2',
+    )
+    expect(activityText(entry('library.deleted', { name: '纪录片' }))).toBe('移除分类「纪录片」')
+    expect(activityText(entry('task.failed', { task: 'db_backup' }))).toBe('自动维护「数据库备份」执行失败')
+    expect(activityText(entry('system.started', { version: '0.1.0' }))).toBe('CineSail 0.1.0 已启动')
+    expect(activityText(entry('playback.hardware_fallback'))).toBe('硬件加速不可用，已改用软件编码')
+    expect(activityText(entry('plugin.something', { a: 1 }))).toBe('系统记录了一条事件：plugin.something')
+    expect(activityIcon(entry('plugin.something'))).toBe('info')
+  })
+})

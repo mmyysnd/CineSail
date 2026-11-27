@@ -240,13 +240,11 @@ function report(extra: Partial<PlaybackProgress> = {}) {
     ...extra,
   }
   reportProgress(current.sessionId, body).catch((error: unknown) => {
+    if (!(error instanceof ApiError) || info.value !== current || errorCode.value) return
+    // 管理员在后台结束了这次播放：停下来并说明原因，不悄悄重建。
+    if (error.code === 'session_terminated') return fail(error.code)
     // 会话已经不在了（服务器重启过，或者暂停得太久）：在原位置悄悄重建一个。
-    if (
-      error instanceof ApiError &&
-      error.code === 'not_found' &&
-      info.value === current &&
-      !errorCode.value
-    ) {
+    if (error.code === 'not_found') {
       info.value = null
       void start({ startMs: body.positionMs, paused: body.paused, quiet: true, restore: true })
     }
@@ -366,7 +364,7 @@ async function choose(choice: PlaybackChoice) {
   } catch (error) {
     if (info.value !== current || operation?.signal.aborted) return
     const code = error instanceof ApiError ? error.code : 'internal'
-    if (choice.failedMode || code === 'not_found') fail(code)
+    if (choice.failedMode || code === 'not_found' || code === 'session_terminated') fail(code)
     else player.value?.notice(t(playErrorKey(code)))
   } finally {
     if (operation === request) {
@@ -390,7 +388,13 @@ async function onFailure(failure: StreamFailure) {
     const isLocal = localStream(current.stream.url, location.origin)
     let code = failure.code
     if (!code && isLocal && online.value)
-      code = (await streamStatus(current.sessionId).catch(() => ({}) as { error?: string })).error
+      code = (
+        await streamStatus(current.sessionId).catch(
+          // 被管理员结束的会话查不到状态，原因就在这次失败里。
+          (error: unknown): { error?: string } =>
+            error instanceof ApiError && error.code === 'session_terminated' ? { error: error.code } : {},
+        )
+      ).error
     if (info.value !== current) return
     if (code || !online.value) return fail(code ?? 'network')
     const recoverRemote = current.remote && current.mode === 'direct'

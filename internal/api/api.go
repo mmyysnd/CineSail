@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mmyysnd/CineSail/internal/activity"
 	"github.com/mmyysnd/CineSail/internal/auth"
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
@@ -17,6 +18,8 @@ import (
 	"github.com/mmyysnd/CineSail/internal/playback"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
+	"github.com/mmyysnd/CineSail/internal/sysinfo"
+	"github.com/mmyysnd/CineSail/internal/tasks"
 )
 
 // Server 提供接口需要的领域服务。
@@ -29,7 +32,15 @@ type Server struct {
 	Libraries *library.Service
 	Images    *images.Service
 	// Playback 管理播放会话；没有配置时（测试里）在第一次建立路由时自动创建。
-	Playback   *playback.Service
+	Playback *playback.Service
+	// Tasks 是自动维护的调度器；没有配置时（测试里）概览里没有维护任务。
+	Tasks *tasks.Scheduler
+	// System 按需采样系统状态；没有配置时在建立路由时自动创建。
+	System *sysinfo.Sampler
+	// Activity 是活动日志；没有配置时在建立路由时自动创建。
+	Activity *activity.Store
+	// Started 是程序启动的时间，概览据此显示已运行多久。
+	Started    time.Time
 	setupLimit *auth.Limiter
 	hitLimit   *auth.Limiter
 	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
@@ -46,6 +57,15 @@ func (s *Server) Router() *httpx.Router {
 	}
 	if s.Playback == nil {
 		s.Playback = playback.New(s.catalog, s.Settings)
+	}
+	if s.System == nil {
+		s.System = sysinfo.NewSampler()
+	}
+	if s.Activity == nil {
+		s.Activity = activity.New(s.Database)
+	}
+	if s.Started.IsZero() {
+		s.Started = time.Now()
 	}
 	router := httpx.NewRouter(func(level httpx.Access, w http.ResponseWriter, r *http.Request) bool {
 		path := r.URL.Path
@@ -90,6 +110,7 @@ func (s *Server) Router() *httpx.Router {
 	s.registerImages(router)
 	s.registerWall(router)
 	s.registerPlayback(router)
+	s.registerConsole(router)
 	router.Handle("/api/", httpx.Public, notFound)
 	return router
 }

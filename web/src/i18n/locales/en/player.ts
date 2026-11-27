@@ -56,6 +56,7 @@ const messages: Messages<typeof base> = {
   'pl.err.media_error': 'This browser cannot play this video.',
   'pl.err.network': 'The network connection was lost. Playback resumes automatically once it is back.',
   'pl.err.not_found': 'This video does not exist or has been removed.',
+  'pl.err.session_terminated': 'An administrator ended this playback.',
   'pl.err.other': 'Playback did not succeed. Please try again later.',
 }
 

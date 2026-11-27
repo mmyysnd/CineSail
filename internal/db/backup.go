@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,6 +134,46 @@ func validateBackup(ctx context.Context, path string) error {
 		return errors.New("backup has no database tables")
 	}
 	return nil
+}
+
+// autoBackupName 认出自动备份：cinesail-YYYYMMDD-HHMMSS.db，同一秒内的第二份起带三位序号。
+// 手动备份与升级前的备份在扩展名前另有 -manual、-pre-migrate，不会被认成自动备份。
+var autoBackupName = regexp.MustCompile(`^cinesail-[0-9]{8}-[0-9]{6}(-[0-9]{3})?[.]db$`)
+
+// PruneAutoBackups 只保留最近 keep 份自动备份，返回删掉的份数。手动备份与升级前的备份不受影响。
+func (d *DB) PruneAutoBackups(keep int) (int, error) {
+	if keep < 1 {
+		return 0, errors.New("invalid backup retention")
+	}
+	dir := filepath.Join(d.DataDir, "backups")
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	var names []string
+	for _, file := range files {
+		if file.Type().IsRegular() && autoBackupName.MatchString(file.Name()) {
+			names = append(names, file.Name())
+		}
+	}
+	// 同一秒内的第一份没有序号，相当于 000。
+	order := func(name string) string {
+		name = strings.TrimSuffix(name, ".db")
+		if len(name) == len("cinesail-20060102-150405") {
+			name += "-000"
+		}
+		return name
+	}
+	sort.Slice(names, func(i, j int) bool { return order(names[i]) < order(names[j]) })
+	removed := 0
+	for len(names) > keep {
+		if err = os.Remove(filepath.Join(dir, names[0])); err != nil {
+			return removed, err
+		}
+		removed++
+		names = names[1:]
+	}
+	return removed, nil
 }
 
 func retainBackups(dir, kind string, keep int) error {

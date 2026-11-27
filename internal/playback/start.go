@@ -234,6 +234,7 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (I
 	sess.cancelSource = cancelSource
 	sess.remember = req.AudioIndex != nil || req.VersionID != 0 || req.Subtitle != ""
 	sess.device, sess.client = describeClient(caller.UserAgent)
+	sess.view = describe(p.info)
 	if choice.HasFailed {
 		sess.retries = 1
 	}
@@ -338,6 +339,7 @@ func (s *Service) Switch(ctx context.Context, caller Caller, id string, req Swit
 	}
 	sess.remember = sess.remember || current.fileID != p.src.fileID || current.audioIndex != p.src.audioIndex || currentSub != p.sub
 	sess.src, sess.mode, sess.live, sess.subtitleRef = p.src, p.mode, p.live, p.sub
+	sess.view = describe(p.info)
 	sess.positionMs, sess.dirty, sess.failure = p.info.StartMs, true, ""
 	if choice.HasFailed {
 		sess.retries++

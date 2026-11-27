@@ -11,11 +11,13 @@ import SkeletonCard from '@/components/media/SkeletonCard.vue'
 import WideCard from '@/components/media/WideCard.vue'
 import { useOnline } from '@/composables/useOnline'
 import { t } from '@/i18n'
+import { useAuthStore } from '@/stores/auth'
 import { useHomeStore } from '@/stores/home'
 import { useShellStore } from '@/stores/shell'
 import { useSiteStore } from '@/stores/site'
 
 const site = useSiteStore()
+const auth = useAuthStore()
 const home = useHomeStore()
 const shell = useShellStore()
 const online = useOnline()
@@ -158,10 +160,13 @@ onBeforeUnmount(() => {
     </div>
   </template>
 
-  <!-- 给管理员看的那句"可在后台添加媒体分类"随后台页面一起出现（阶段 8）；前台任何时候都没有去后台的链接。 -->
+  <!-- 管理员多看到一句"可在 /console 添加媒体分类"：只是一句话，不是链接，前台任何时候都没有去后台的入口。 -->
   <div v-else class="page">
     <EmptyState icon="sail" heading="h1" :title="t('home.emptyT')">
-      <template #text>{{ t('home.emptyD') }}</template>
+      <template #text
+        >{{ t('home.emptyD')
+        }}<template v-if="auth.isAdmin"><br />{{ t('home.emptyAdmin') }}</template></template
+      >
     </EmptyState>
   </div>
 </template>

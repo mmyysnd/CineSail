@@ -71,6 +71,8 @@ web/
 
 前台访问者永远不会下载后台代码。
 
+后台分包的做法（阶段 8）：后台的页面都从 `views/console/index.ts` 这一个入口引出，路由里用动态 `import()` 引用它，所以后台的全部页面、样式（`styles/console.css`，由这个入口引入）与 `console` 语言包各自成为独立的文件，只在访问 `/console` 或 `/console/login` 时请求。后台的样式都写在 `.console`（页面）、`.dr-g`（抽屉里的分组）、`.c-login`（登录）之下，不会影响前台；后台打开期间 `<html>` 带 `in-console` 类名，用来换页面底色。后台里弹出的抽屉与对话框用的是前台同一套基础组件。
+
 ## 2. 路由
 
 使用 HTML5 History 模式（真实路径）。
@@ -87,7 +89,7 @@ web/
 | `/me/password` | 修改密码 | 无 | 已登录；临时密码账户强制停留在此 |
 | `/setup` | 初始化向导 | 无 | 仅在尚未初始化时 |
 | `/console` | 概览 | 后台 | 管理员 |
-| `/console/libraries`、`/console/users`、`/console/plugins`、`/console/settings` | 后台各页 | 后台 | 管理员 |
+| `/console/libraries`、`/console/users`、`/console/plugins`、`/console/settings` | 后台各页（阶段 8 只有 `/console/libraries`；其余随各自的阶段加入，在那之前 `/console` 下不认识的地址都回到概览）。`/console/libraries?new=1` 直接打开新建分类的抽屉 | 后台 | 管理员 |
 | `/console/login` | 控制台登录 | 无 | — |
 | 其他 | 找不到页面（地址保持不变） | 前台 | — |
 | `/dev/gallery` | 组件陈列页（只在开发模式下存在，见第 12 节） | 前台 | — |
@@ -98,14 +100,14 @@ web/
 
 1. 启动时请求一次 `GET /api/bootstrap`（站点信息、是否已初始化、访客开关、当前用户、可见分类、语言与主题默认值）。完成前显示全屏的标志加载态。
 2. 未初始化：除 `/setup` 外的任何路径都跳转 `/setup`。已初始化：访问 `/setup` 跳转 `/`。
-3. `/console/*`：未登录或非管理员 → `/console/login`（保留目标路径）。
+3. `/console/*`：未登录或非管理员 → `/console/login?next=原路径`。这里的 `next` 只接受 `/console` 之下的地址（且不是登录页自己），其余一律回到 `/console`。管理员登录后带着临时密码的，先去 `/me/password`。
 4. 前台页面：访客关闭且未登录 → `/login?next=原路径`。
 5. 已登录访问 `/login`、`/register` → 跳转 `next` 或 `/`。
-6. 任意接口返回 401（会话过期）→ 清除本地用户状态，按第 3、4 条处理，并提示原因。
+6. 任意接口返回 401（会话过期）→ 清除本地用户状态，按第 3、4 条处理，并提示原因。后台接口（`/api/console/*`）返回 `403 forbidden` 说明正在用后台的账户已经不是管理员：重新读取身份，回到控制台登录。前台接口的 `forbidden` 不走这条，由各页面自己处理。
 
 `next` 参数只接受以 `/` 开头的站内路径；拒绝 `//`、反斜线、控制字符及其编码形式，也拒绝登录、注册、初始化地址，避免站外跳转或守卫循环。临时密码账户优先进入 `/me/password`，改密完成后重新读取启动状态。
 
-阶段 2 的初始化、登录、改密提交成功后，如果启动数据重新加载失败，保留操作已成功的状态，只重试 `GET /api/bootstrap`，不重复提交。访问后台及其导航入口在阶段 8 随后台页面接通；阶段 2 的前台不显示分类、搜索、收藏和历史入口。
+阶段 2 的初始化、登录、改密提交成功后，如果启动数据重新加载失败，保留操作已成功的状态，只重试 `GET /api/bootstrap`，不重复提交。后台在阶段 8 接通，但**前台始终没有去后台的入口**（只能在地址栏输入 `/console`）；仅有的两处例外都只给管理员：初始化完成页的"打开管理后台"按钮，和片库为空时首页给管理员的一行文字说明（纯文字，不是链接）。阶段 2 的前台不显示分类、搜索、收藏和历史入口。
 
 ### 滚动位置与页面过渡
 
@@ -129,7 +131,7 @@ web/
 - 改变服务端状态的操作（收藏、标记已看）采用乐观更新，失败时回滚并提示，集中在 `useItemActions`：同一个条目的请求没回来时再点不重复提交；改动同时同步到首页缓存里的同一个条目。
 - 分类页的筛选条件以地址参数为唯一依据（解析与写回在 `utils/libraryFilter.ts`）：换条件用 `router.replace`，不往历史里加记录；没带参数进入时取 `cs_lib_<id>` 里上次的选择并写回地址。认不出的参数值按默认处理，不报错。
 - 详情页的季同样以地址参数 `season` 为依据：只认纯数字（没写时是空字符串，直接转成数字会变成 0，正好撞上特别篇的季号），认不出时显示第一个正片季。取过的季留在内存里，来回切换不重复请求。
-- 后台概览的实时数据通过轮询获取：页面可见时每 3 秒请求一次 `GET /api/console/overview/live`；页面不可见时暂停。扫描进度同理。
+- 后台概览的实时数据通过轮询获取：页面可见时每 3 秒请求一次 `GET /api/console/overview/live`；页面不可见时暂停。扫描进度同理。实时数据里出现"扫描结束""任务执行完""分类数量变了"时，概览再取一次 `GET /api/console/overview` 更新统计、最近活动与最近入库。媒体分类页有扫描在进行时每 3 秒取一次列表，都空闲时每 15 秒一次。
 
 ### API 客户端约定
 
@@ -201,7 +203,10 @@ web/
 | 播放 | `POST /api/playback/start` 等 | 见第 8 节 |
 | 登录 / 注册 | `POST /api/auth/login`、`/register` | 字段级错误；尝试过多 |
 | 向导 | `POST /api/setup/check-path`、`POST /api/setup` | 路径校验；提交中；已初始化 |
-| 后台各页 | `/api/console/*` | 见 `02-frontend-design.md` 第 10 节 |
+| 后台概览 | `GET /api/console/overview`、`GET /api/console/overview/live`、`DELETE /api/console/playback/:sid`、`POST /api/console/tasks/:name/run`、`POST /api/console/scan`、`POST /api/console/libraries/:id/scan` | 骨架；出错可重试；各模块各自的空状态；终止播放要确认 |
+| 后台媒体分类 | `GET /api/console/libraries`、`POST` / `PUT` / `DELETE /api/console/libraries[/:id]`、`PUT /api/console/libraries/order`、`POST /api/console/libraries/:id/scan`、`GET /api/console/fs`、`POST /api/console/fs/check` | 骨架；出错可重试；字段级错误；未保存修改的确认；移除确认；排序保存失败时回到原顺序 |
+| 控制台登录 | `POST /api/auth/login` | 字段级错误；尝试过多；不是管理员的提示 |
+| 后台其余各页 | `/api/console/*` | 见 `02-frontend-design.md` 第 10 节（阶段 9、11） |
 
 ## 8. 播放页实现要点
 
