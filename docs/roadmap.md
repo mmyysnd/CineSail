@@ -768,7 +768,7 @@
 - 视频转码进行中时概览里"转码任务"与"转码缓存"的变化没有实播观察（接口测试覆盖了字段）。
 - 五个维护任务里只在界面上点过"数据库备份"，其余四个的手动执行靠自动测试。
 
-主人如何验证：`bash scripts/verify-stage8.sh`（在 PowerShell 里写作 `& "C:Program FilesGitinash.exe" scripts/verify-stage8.sh`），启动后屏幕上列着九步怎么试；`HOST=0.0.0.0` 可以用手机打开。
+主人如何验证：`bash scripts/verify-stage8.sh`（在 PowerShell 里写作 `& "C:\Program Files\Git\bin\bash.exe" scripts/verify-stage8.sh`），启动后屏幕上列着九步怎么试；`HOST=0.0.0.0` 可以用手机打开。
 
 留给后续
 
