@@ -1,14 +1,24 @@
 import type {
+  AboutInfo,
+  Account,
+  AccountInput,
+  AccountList,
+  AccountPatch,
+  BackupList,
   ConsoleLive,
   ConsoleOverview,
   DirectoryListing,
+  GuestState,
   Library,
   LibraryInput,
   LibraryList,
   LibraryScanState,
   PathCheck,
+  SettingsState,
+  SettingValues,
   TaskName,
   TaskState,
+  UpdateResult,
 } from './types'
 import { post, request } from './client'
 
@@ -69,4 +79,63 @@ export function browseFolders(path: string, signal?: AbortSignal): Promise<Direc
 
 export function checkFolder(path: string): Promise<PathCheck> {
   return post<PathCheck>('/api/console/fs/check', { path })
+}
+
+// ── 用户与访客
+
+export function fetchUsers(signal?: AbortSignal): Promise<AccountList> {
+  return request<AccountList>('/api/console/users', { signal })
+}
+
+export function createUser(input: AccountInput): Promise<Account> {
+  return post<Account>('/api/console/users', input)
+}
+
+export function updateUser(id: number, patch: AccountPatch): Promise<Account> {
+  return request<Account>(`/api/console/users/${id}`, { method: 'PUT', body: JSON.stringify(patch) })
+}
+
+export function removeUser(id: number): Promise<void> {
+  return request<void>(`/api/console/users/${id}`, { method: 'DELETE' })
+}
+
+/** 生成临时密码。密码只在这一次响应里出现，服务器不会再给第二次。 */
+export function resetUserPassword(id: number): Promise<{ password: string }> {
+  return request<{ password: string }>(`/api/console/users/${id}/reset-password`, { method: 'POST' })
+}
+
+export function fetchGuest(signal?: AbortSignal): Promise<GuestState> {
+  return request<GuestState>('/api/console/guest', { signal })
+}
+
+export function updateGuest(patch: Partial<GuestState>): Promise<GuestState> {
+  return request<GuestState>('/api/console/guest', { method: 'PUT', body: JSON.stringify(patch) })
+}
+
+// ── 设置
+
+export function fetchSettings(signal?: AbortSignal): Promise<SettingsState> {
+  return request<SettingsState>('/api/console/settings', { signal })
+}
+
+/** 保存一组设置：要么全部生效，要么一项都不改。 */
+export function saveSettings(values: Partial<SettingValues>): Promise<SettingsState> {
+  return request<SettingsState>('/api/console/settings', { method: 'PATCH', body: JSON.stringify(values) })
+}
+
+export function fetchAbout(signal?: AbortSignal): Promise<AboutInfo> {
+  return request<AboutInfo>('/api/console/about', { signal })
+}
+
+/** 检查更新。整个网站只有这一个操作会让服务器访问外部网络。 */
+export function checkUpdate(): Promise<UpdateResult> {
+  return request<UpdateResult>('/api/console/update-check', { method: 'POST' })
+}
+
+export function fetchBackups(signal?: AbortSignal): Promise<BackupList> {
+  return request<BackupList>('/api/console/backups', { signal })
+}
+
+export function createBackup(): Promise<BackupList> {
+  return request<BackupList>('/api/console/backups', { method: 'POST' })
 }

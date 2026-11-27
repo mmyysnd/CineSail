@@ -1,5 +1,12 @@
 // 管理后台里反复用到的文字写法：时间、周期、任务结果、扫描进度、活动记录。
-import type { ActivityEntry, Library, ScanProgress, TaskSchedule, TaskState } from '@/api/types'
+import type {
+  ActivityEntry,
+  Library,
+  PlaybackPolicy,
+  ScanProgress,
+  TaskSchedule,
+  TaskState,
+} from '@/api/types'
 import type { IconName } from '@/components/base/icons'
 import { lang, t, tn, type MessageKey } from '@/i18n'
 import { formatBytes } from '@/utils/format'
@@ -206,6 +213,10 @@ const activityIcons: Record<string, IconName> = {
   'auth.login': 'login',
   'auth.locked': 'lock',
   'user.created': 'user',
+  'user.deleted': 'trash',
+  'user.password_reset': 'key',
+  'guest.changed': 'eye',
+  'settings.changed': 'sliders',
   'library.created': 'folder',
   'library.deleted': 'trash',
   'task.failed': 'warn',
@@ -248,6 +259,21 @@ export function activityText(entry: ActivityEntry): string {
       return t('c.act.auth.locked', { username })
     case 'user.created':
       return t('c.act.user.created', { username })
+    case 'user.deleted':
+      return t('c.act.user.deleted', { username })
+    case 'user.password_reset':
+      return t('c.act.user.password_reset', { username })
+    case 'guest.changed':
+      return t(p.enabled === true ? 'c.act.guest.on' : 'c.act.guest.off')
+    case 'settings.changed': {
+      const sections = (Array.isArray(p.sections) ? p.sections : [])
+        .map((section) => sectionNames[word(section)])
+        .filter((key): key is MessageKey => !!key)
+        .map((key) => t(key))
+      return sections.length
+        ? t('c.act.settings.changed', { sections: sections.join(t('c.listSep')) })
+        : t('c.act.settings.changedAny')
+    }
     case 'library.created':
       return t('c.act.library.created', { name })
     case 'library.deleted':
@@ -265,4 +291,75 @@ export function activityText(entry: ActivityEntry): string {
     default:
       return t('c.act.other', { type: entry.type })
   }
+}
+
+// ── 用户与播放设置
+
+export type PolicySwitch = 'remux' | 'audioTranscode' | 'videoTranscode' | 'proxy'
+
+/** 四项播放权限，按依赖的顺序：视频转码依赖音频转码，音频转码依赖重新封装；代理转发独立。 */
+export const policySwitches: readonly {
+  key: PolicySwitch
+  icon: IconName
+  label: MessageKey
+  desc: MessageKey
+}[] = [
+  { key: 'remux', icon: 'box', label: 'c.perm.remux', desc: 'c.perm.remuxD' },
+  { key: 'audioTranscode', icon: 'wave', label: 'c.perm.audio', desc: 'c.perm.audioD' },
+  { key: 'videoTranscode', icon: 'film', label: 'c.perm.video', desc: 'c.perm.videoD' },
+  { key: 'proxy', icon: 'link', label: 'c.perm.proxy', desc: 'c.perm.proxyD' },
+]
+
+/**
+ * 新建用户时抽屉里先摆出来的播放设置，与服务端的默认值一致（docs/04-data-model.md 2.2）：
+ * 只允许重新封装和音频转码。视频转码最耗性能、代理转发会用服务器的流量，都要管理员自己打开。
+ */
+export const newUserPolicy: Readonly<PlaybackPolicy> = {
+  remux: true,
+  audioTranscode: true,
+  videoTranscode: false,
+  proxy: false,
+  maxBitrateKbps: 0,
+  maxStreams: 0,
+  libraries: 'all',
+}
+
+/** 列表里的一排权限筹码：哪几项开着。 */
+export function policyChips(
+  policy: PlaybackPolicy,
+): { key: PolicySwitch; icon: IconName; label: string; on: boolean }[] {
+  return policySwitches.map((item) => ({
+    key: item.key,
+    icon: item.icon,
+    label: t(item.label),
+    on: policy[item.key],
+  }))
+}
+
+/**
+ * 拨动一个播放开关后的结果。依赖关系与服务端一致（docs/07-playback.md 第 3 节）：
+ * 打开视频转码会连带打开音频转码与重新封装；关掉重新封装会连带关掉两种转码。
+ * 关掉视频转码后码率上限不再生效，回到"不限制"。
+ */
+export function togglePolicy(policy: PlaybackPolicy, key: PolicySwitch, on: boolean): PlaybackPolicy {
+  const next = { ...policy, [key]: on }
+  if (on) {
+    if (key === 'videoTranscode') next.audioTranscode = true
+    if (key === 'videoTranscode' || key === 'audioTranscode') next.remux = true
+  } else {
+    if (key === 'remux') next.audioTranscode = false
+    if (key === 'remux' || key === 'audioTranscode') next.videoTranscode = false
+  }
+  if (!next.videoTranscode) next.maxBitrateKbps = 0
+  return next
+}
+
+/** 设置页模块的名称（活动记录里写"改了哪一块"）。 */
+const sectionNames: Record<string, MessageKey> = {
+  site: 'c.set.site',
+  access: 'c.set.access',
+  transcode: 'c.set.transcode',
+  network: 'c.set.network',
+  maintenance: 'c.set.maintenance',
+  guest: 'c.guest.settings',
 }

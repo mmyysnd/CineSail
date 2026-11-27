@@ -58,6 +58,19 @@ const messages: Messages<typeof base> = {
   'pl.err.not_found': 'This video does not exist or has been removed.',
   'pl.err.session_terminated': 'An administrator ended this playback.',
   'pl.err.other': 'Playback did not succeed. Please try again later.',
+  'pl.hint.source':
+    'To troubleshoot: make sure the file is still on the server, the media folder is mounted, or the remote address in the .strm file still works. Then rescan the library in the Console.',
+  'pl.hint.policy': 'To troubleshoot: check this account’s playback settings under Users in the Console.',
+  'pl.hint.busy':
+    'To troubleshoot: the Console overview shows what is playing now. Concurrent transcodes and the cache limit are under Transcoding in Settings.',
+  'pl.hint.streams':
+    'To troubleshoot: adjust this account’s simultaneous streams under Users in the Console.',
+  'pl.hint.ffmpeg':
+    'To troubleshoot: FFmpeg was not found on the server. Install it and restart CineSail. The About section of Console Settings shows the detected version.',
+  'pl.hint.transcode':
+    'To troubleshoot: the cause is recorded in the server log. Try switching to software-only encoding under Transcoding in Console Settings.',
+  'pl.hint.unsupported':
+    'To troubleshoot: the media information of this file cannot be read. Run “Re-read everything” for its library in the Console.',
 }
 
 export default messages

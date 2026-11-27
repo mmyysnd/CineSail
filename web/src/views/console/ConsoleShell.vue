@@ -13,6 +13,8 @@ import { initial, nameHue } from '@/utils/format'
 const pages: { name: string; to: string; icon: IconName; label: MessageKey }[] = [
   { name: 'console-overview', to: '/console', icon: 'pulse', label: 'c.nav.overview' },
   { name: 'console-libraries', to: '/console/libraries', icon: 'folder', label: 'c.nav.libraries' },
+  { name: 'console-users', to: '/console/users', icon: 'users', label: 'c.nav.users' },
+  { name: 'console-settings', to: '/console/settings', icon: 'sliders', label: 'c.nav.settings' },
 ]
 
 const auth = useAuthStore()

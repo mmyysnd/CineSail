@@ -286,3 +286,52 @@ func Restore(ctx context.Context, dataDir, source string) error {
 	}
 	return nil
 }
+
+// BackupFile 是备份目录里的一份备份。只有文件名，没有完整路径。
+type BackupFile struct {
+	Name string `json:"name"`
+	// Kind 是备份的来历：auto 每天自动、manual 手动、pre-migrate 升级前。
+	Kind      string `json:"kind"`
+	SizeBytes int64  `json:"sizeBytes"`
+	// CreatedAt 取自文件名里的时间（Unix 秒）。
+	CreatedAt int64 `json:"createdAt"`
+}
+
+var backupName = regexp.MustCompile(`^cinesail-([0-9]{8}-[0-9]{6})(?:-[0-9]{3})?(-manual|-pre-migrate)?[.]db$`)
+
+// Backups 列出备份目录里的备份，从新到旧。名字不合规则的文件不列出。
+func (d *DB) Backups() ([]BackupFile, error) {
+	entries, err := os.ReadDir(filepath.Join(d.DataDir, "backups"))
+	if errors.Is(err, os.ErrNotExist) {
+		return []BackupFile{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	list := []BackupFile{}
+	for _, entry := range entries {
+		match := backupName.FindStringSubmatch(entry.Name())
+		if match == nil || !entry.Type().IsRegular() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		file := BackupFile{Name: entry.Name(), Kind: "auto", SizeBytes: info.Size(), CreatedAt: info.ModTime().Unix()}
+		if match[2] != "" {
+			file.Kind = strings.TrimPrefix(match[2], "-")
+		}
+		if at, err := time.ParseInLocation("20060102-150405", match[1], time.UTC); err == nil {
+			file.CreatedAt = at.Unix()
+		}
+		list = append(list, file)
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].CreatedAt != list[j].CreatedAt {
+			return list[i].CreatedAt > list[j].CreatedAt
+		}
+		return list[i].Name > list[j].Name
+	})
+	return list, nil
+}

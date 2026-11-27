@@ -27,6 +27,26 @@ export function playErrorKey(code: string): MessageKey {
   return reasons[code] ?? 'pl.err.other'
 }
 
+/**
+ * 失败层上只给管理员看的排查提示：每个错误代码对应哪一句。只是一句文字，不是入口。
+ * 网络中断、浏览器解码失败、被管理员终止这几种没有可排查的地方，不给提示。
+ */
+const adminHints: Record<string, MessageKey> = {
+  source_missing: 'pl.hint.source',
+  source_unreachable: 'pl.hint.source',
+  transcode_required: 'pl.hint.policy',
+  proxy_required: 'pl.hint.policy',
+  busy: 'pl.hint.busy',
+  stream_limit: 'pl.hint.streams',
+  ffmpeg_missing: 'pl.hint.ffmpeg',
+  transcode_failed: 'pl.hint.transcode',
+  unsupported: 'pl.hint.unsupported',
+}
+
+export function adminHintKey(code: string): MessageKey | undefined {
+  return adminHints[code]
+}
+
 export const modeLabels: Record<PlayMode, MessageKey> = {
   direct: 'pl.direct',
   remux: 'pl.remux',

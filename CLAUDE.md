@@ -65,6 +65,7 @@ bash scripts/verify-stage5.sh # 同上，另给管理员放几条演示用的收
 bash scripts/verify-stage6.sh # 同上，另备几样专门试播放器的内容（带字幕的长电影、两集短剧、需要转码的老格式、远端 .strm）；启动后会列出怎么试。另占用 7247 端口扮演"远端地址"
 bash scripts/verify-stage7.sh --guest # 同上，增加“播放实验”分类：带时间码的四种播放方式、内嵌与图形字幕、双音轨、长 GOP 与远端 HLS；用手机试可设置 HOST=0.0.0.0、REMOTE_HOST=电脑的局域网 IP
 bash scripts/verify-stage8.sh # 看管理后台（地址栏输入 /console）：内容同 verify-stage6.sh，但“纪录片”分类留给主人在后台亲手新建，另备一个普通用户（viewer / cinesail-demo）用来试“普通用户进不了后台”；启动后会列出怎么试，用手机看可设置 HOST=0.0.0.0
+bash scripts/verify-stage9.sh # 看后台的“用户”与“设置”：内容同 verify-stage6.sh，四个分类都建好，普通用户留给主人在后台亲手新建；启动后会列出怎么试（新建受限用户、重置密码、访客开关、各项设置、立即备份、检查更新），用手机看可设置 HOST=0.0.0.0
 bash scripts/gen-fixtures.sh # 生成完整测试媒体和演示片库；加 --quick 只生成演示所需素材；加 --showcase 只生成看界面用的演示片库（testdata/showcase）；加 --playdemo 只生成试播放器用的片库（testdata/playdemo）
 go run ./tools/scanreport --kind movie --path testdata/library/movies # 只读识别电影清单；剧集用 series，普通视频用 video
 go run ./tools/genpinyin --src <放着 pinyin-data 两个文件的目录> # 重新生成搜索用的汉字拼音表（平时不需要；要补多音字时改 tools/genpinyin/polyphones.txt 后运行）

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -150,6 +151,77 @@ func (s *Store) Set(ctx context.Context, key string, value any) error {
 		callback(key)
 	}
 	return nil
+}
+
+// InvalidError 列出一次批量修改里没有通过校验的键。
+type InvalidError struct{ Keys []string }
+
+func (e *InvalidError) Error() string { return "invalid settings: " + strings.Join(e.Keys, ", ") }
+
+// Update 一次修改多项设置：逐项校验，全部通过才在同一个事务里写入，然后通知订阅者。
+// 返回真正变了的键（值与原来相同的不算）。初始化标记不能经这里修改。
+func (s *Store) Update(ctx context.Context, values map[string]any) ([]string, error) {
+	normalized := make(map[string]json.RawMessage, len(values))
+	var invalid []string
+	for key, value := range values {
+		raw, err := Validate(key, value)
+		if err != nil || key == "setup.completed_at" {
+			invalid = append(invalid, key)
+			continue
+		}
+		normalized[key] = raw
+	}
+	if len(invalid) > 0 {
+		sort.Strings(invalid)
+		return nil, &InvalidError{Keys: invalid}
+	}
+	s.writeMu.Lock()
+	var changed []string
+	s.mu.RLock()
+	for key, raw := range normalized {
+		if string(s.values[key]) != string(raw) {
+			changed = append(changed, key)
+		}
+	}
+	s.mu.RUnlock()
+	sort.Strings(changed)
+	if len(changed) == 0 {
+		s.writeMu.Unlock()
+		return nil, nil
+	}
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		s.writeMu.Unlock()
+		return nil, fmt.Errorf("save settings: %w", err)
+	}
+	now := time.Now().UTC().Unix()
+	for _, key := range changed {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", key, string(normalized[key]), now); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	} else {
+		_ = tx.Rollback()
+	}
+	if err != nil {
+		s.writeMu.Unlock()
+		return nil, fmt.Errorf("save settings: %w", err)
+	}
+	s.mu.Lock()
+	for _, key := range changed {
+		s.values[key] = normalized[key]
+	}
+	s.mu.Unlock()
+	callbacks := s.callbacks()
+	s.writeMu.Unlock()
+	for _, key := range changed {
+		for _, callback := range callbacks {
+			callback(key)
+		}
+	}
+	return changed, nil
 }
 
 // Reload publishes changes made by a shared transaction such as initialization.

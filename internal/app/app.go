@@ -88,7 +88,8 @@ func handler(database *db.DB, store *settings.Store, cfg config.Config, c catalo
 		}
 	}
 	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService, Playback: c.playback,
-		Tasks: c.tasks, System: c.system, Activity: log, Started: c.started}
+		Tasks: c.tasks, System: c.system, Activity: log, Started: c.started,
+		Deploy: api.Deploy{Port: cfg.Port, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir}, PluginAPI: PluginAPIVersion}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", server.Router())
 	mux.Handle("/", httpx.SPA(webui.FS()))

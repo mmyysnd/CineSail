@@ -87,6 +87,8 @@ CREATE INDEX idx_sessions_expires ON sessions(expires_at);
 
 默认值：管理员全部开启且不限制；新建普通用户 `remux`、`audioTranscode` 开启，`videoTranscode`、`proxy` 关闭；访客同普通用户默认值。自助注册的用户复制当时的访客设置。
 
+阶段 9 补充：后台"新建用户"的抽屉先摆出来的就是这份默认值（码率与设备数不限制、全部分类可见）。管理员账户的 `policy` 不生效，但照原样保存，改回普通用户时沿用。`users.last_active_at` 在登录时和之后每次更新会话的 `last_seen_at` 时一起写（最多每 5 分钟一次）；后台用户列表的"最近活动"取它与该用户各会话 `last_seen_at` 里最晚的一个，所以登出、被重置密码、会话过期之后仍然看得到上次活动的时间。"当前在线"指这个时间在最近 10 分钟以内。
+
 ### 2.3 媒体分类
 
 ```sql
@@ -380,7 +382,7 @@ CREATE TABLE plugin_storage (            -- 插件的键值存储与缓存
 | `backup.time` | 字符串 | `"04:00"` | 备份时间 |
 | `backup.keep` | 整数 | `7` | 保留份数：`7` / `14` / `30` |
 | `history.retention_days` | 整数 | `0` | 观看历史保留天数，`0` = 永久；可选 `90` / `180` / `365` |
-| `update.last_check` | 对象 | 无 | 最近一次检查更新的结果 |
+| `update.last_check` | 对象 | 无 | 最近一次检查更新的结果：`{ current, latest, hasUpdate, url?, checkedAt }`（`latest` 为空表示还没有正式发行版）。只由"检查更新"写入，不能经设置接口修改 |
 
 设置在代码里集中定义（键、类型、默认值、校验规则）；未写入数据库的键使用默认值。
 

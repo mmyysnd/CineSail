@@ -756,6 +756,10 @@
   grid-template-columns: 1fr 1fr;
   gap: 14px;
 }
+/* 并排的两项顶端对齐："相邻两项之间留 16px"不该落到同一行的第二项上。 */
+.dr-g .two > .field + .field {
+  margin-top: 0;
+}
 .dr-g .two + .field,
 .dr-g .field + .two,
 .dr-g .set-row + .two,
@@ -992,6 +996,324 @@
 }
 
 /* ───────── 平板 ───────── */
+
+/* ───────── 用户 ───────── */
+.console .guestmod {
+  background: linear-gradient(120deg, var(--accent-soft), transparent 60%), var(--c-mod);
+}
+.console .guest {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.console .guest-ic {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  flex: none;
+}
+.console .guest-tx {
+  flex: 1;
+  min-width: 240px;
+}
+.console .guest-tx h2 {
+  font-size: var(--fs-17);
+  font-weight: 650;
+}
+.console .guest-tx p {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  margin-top: 3px;
+  max-width: 46em;
+}
+.console .guest-p,
+.console .pcs {
+  display: flex;
+  gap: 5px;
+}
+.console .pc {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--text-3);
+  opacity: 0.55;
+}
+.console .pc.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+  opacity: 1;
+}
+.console .utable {
+  display: grid;
+  margin: 0 -10px -8px;
+}
+.console .ur {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) 1fr 1.4fr 1fr 1.2fr 28px;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 10px;
+  border-radius: var(--r-m);
+  text-align: left;
+  font-size: var(--fs-13);
+  transition: background var(--t-fast);
+}
+.console .ur > span {
+  min-width: 0;
+}
+/* 角色一栏里可能并排两个标签（角色、当前账户）。选择器不带标签名：窄屏隐藏这一栏的规则才盖得过它。 */
+.console .ur > :nth-child(2) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.console button.ur:hover {
+  background: var(--fill);
+}
+.console .ur.off {
+  opacity: 0.5;
+}
+.console .ur.head {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-3);
+  padding-bottom: 6px;
+}
+.console .ur-u {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.console .ur-u > span:last-child {
+  min-width: 0;
+}
+.console .ur-u b {
+  display: block;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console .ur-u small {
+  display: block;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  /* 行高跟着整行的字号走，每一行的高度才与原型一致。 */
+  line-height: calc(var(--fs-13) * 1.5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console .ur-s {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-2);
+}
+.console .ur-l {
+  color: var(--text-2);
+}
+.console .ur-c {
+  color: var(--text-3);
+}
+
+/* ───────── 设置 ───────── */
+.console .mod .two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+.console .mod .field + .field,
+.console .mod .two + .field,
+.console .mod .field + .two,
+.console .mod .two + .two,
+.console .mod .set-row + .field,
+.console .mod .set-row + .two,
+.console .mod .mod-hint + .two {
+  margin-top: 16px;
+}
+/* 并排的两项顶端对齐："相邻两项之间留 16px"不该落到同一行的第二项上。 */
+.console .mod .two > .field + .field {
+  margin-top: 0;
+}
+.console .mod .field + .set-row,
+.console .mod .two + .set-row {
+  margin-top: 8px;
+}
+.console .mod .input[readonly] {
+  color: var(--text-2);
+  cursor: default;
+}
+/* 模块里的一行说明：硬件加速的检测结果 */
+.console .mod-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 10px;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.console .mod-hint svg {
+  flex: none;
+  margin-top: 1px;
+}
+.console .mod-hint.warn {
+  color: var(--warn);
+}
+/* 模块有改动时出现在底部的"撤销 / 保存更改" */
+.console .mod-f {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 0.5px solid var(--hairline);
+  animation: rise var(--t-mid) var(--ease-out) both;
+}
+.console .about {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 8px;
+}
+.console .kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 24px;
+  margin: 0;
+  font-size: var(--fs-13);
+}
+.console .kv dt {
+  color: var(--text-3);
+}
+.console .kv dd {
+  margin: 0;
+  min-width: 0;
+  text-align: right;
+  font-weight: 550;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.console .kv code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+/* 有新版本时排在"检查更新"一行下面：一句说明、每种安装方式一条命令（点一下整条选中）、发行说明的链接。 */
+.console .upgrade {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+}
+.console .upgrade p {
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.console .upgrade dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.console .upgrade dt {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+.console .upgrade dd {
+  margin: 4px 0 0;
+}
+.console .upgrade code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.console .upgrade .set-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: start;
+  font-size: var(--fs-13);
+  font-weight: 550;
+  color: var(--accent);
+}
+.console .set-row > div > span {
+  overflow-wrap: anywhere;
+}
+
+/* 抽屉里：可见分类的筹码、说明文字、备份列表 */
+.dr-g .seg + .chips {
+  margin-top: 14px;
+}
+.dr-g .chips.wrap {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.dr-g .chips.wrap .chip {
+  background: var(--well);
+}
+.dr-g .chips.wrap .chip.on {
+  background: var(--solid);
+}
+.dr-g .field > em {
+  line-height: 1.5;
+}
+.dr-note {
+  padding: 0 4px;
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+.dr-g .backup-meta {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  flex: none;
+}
+.dr-g .set-row .mono {
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+/* 只显示一次的临时密码 */
+.dialog .secret {
+  display: block;
+  margin-top: 18px;
+  padding: 16px;
+  border-radius: var(--r-m);
+  background: var(--fill);
+  font-family: var(--mono);
+  font-size: var(--fs-20);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: center;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.dialog .secret-note {
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+
 @media (max-width: 1180px) {
   .console {
     grid-template-columns: 76px minmax(0, 1fr);
@@ -1029,6 +1351,12 @@
   .console .s5,
   .console .s7 {
     grid-column: span 12;
+  }
+  .console .ur {
+    grid-template-columns: minmax(160px, 2fr) 1fr 1.4fr 1.2fr 28px;
+  }
+  .console .ur > :nth-child(4) {
+    display: none;
   }
 }
 
@@ -1160,6 +1488,8 @@
   }
   .dr-g .two {
     grid-template-columns: 1fr;
+    /* 叠成一列后，上下两项的间距与其余表单项一致。 */
+    row-gap: 16px;
   }
   .dr-g .kinds {
     grid-template-columns: 1fr;
@@ -1174,6 +1504,27 @@
   }
   .dr-g .kind b {
     margin: 0;
+  }
+  .console .ur {
+    grid-template-columns: 1fr auto 20px;
+  }
+  .console .ur.head,
+  .console .ur > :nth-child(2),
+  .console .ur > :nth-child(4),
+  .console .ur > :nth-child(5) {
+    display: none;
+  }
+  .console .guest .btn {
+    order: 5;
+    flex: 1;
+  }
+  .console .guest-p {
+    display: none;
+  }
+  .console .mod .two {
+    grid-template-columns: 1fr;
+    /* 叠成一列后，上下两项的间距与其余表单项一致。 */
+    row-gap: 16px;
   }
 }
 

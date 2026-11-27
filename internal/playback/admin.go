@@ -133,6 +133,30 @@ func (s *Service) Terminate(id string) bool {
 	return true
 }
 
+// EndUser 结束一个账户的全部播放：账户被停用、删除或重置密码时调用。进度照常保存。
+func (s *Service) EndUser(userID int64) {
+	if userID == 0 {
+		return
+	}
+	s.endWhere(func(candidate *session) bool { return candidate.owner.UserID == userID })
+}
+
+// Hardware 返回硬件加速的检测结果。没有转码引擎时（测试里）按"没有 FFmpeg"处理。
+func (s *Service) Hardware() transcode.HardwareInfo {
+	if s.engine == nil {
+		return transcode.HardwareInfo{Ready: true, Detected: []string{}, Active: "software", AutoVideoLimit: 1}
+	}
+	return s.engine.HardwareInfo()
+}
+
+// FFmpeg 返回找到的 ffmpeg 可执行文件路径；没有找到时为空。
+func (s *Service) FFmpeg() string {
+	if s.prober == nil {
+		return ""
+	}
+	return s.prober.FFmpeg
+}
+
 // TranscodeStats 返回转码任务数、上限、编码方式与缓存占用。没有转码引擎时（测试里）全部为零。
 func (s *Service) TranscodeStats() transcode.Stats {
 	if s.engine == nil {

@@ -95,7 +95,7 @@
 - 真实 IP 用于：登录限速、访客同时播放数、活动日志、后台"正在播放"的展示。
 - 不使用 `Host` 头拼接任何绝对地址（全站使用相对路径），因此不存在 Host 头注入问题。
 - CSRF 的 `Origin` 检查：`Origin` 的主机必须等于请求的 `Host`（或受信任代理传来的 `X-Forwarded-Host`）。
-- 后台"网络"模块显示：当前这次请求识别出的客户端 IP 与协议，便于管理员确认反代配置正确。
+- 后台"网络"模块显示：当前这次请求识别出的客户端 IP 与协议，便于管理员确认反代配置正确。后面另写"直接连接"或"经过受信任的反向代理"：后者只在对端属于受信任的代理、并且这次请求确实带着转发头时出现——在服务器本机直接打开时，`127.0.0.1` 虽然默认受信任，但没有经过谁转发，写"直接连接"（阶段 9 落实）。
 
 Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 
@@ -272,8 +272,9 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 
 - 不记录：正常的播放开始与结束（"正在播放"是实时模块）、普通用户的浏览行为。
 - 活动里出现的 IP 是识别后的真实 IP。
-- 截至阶段 8 实际会记下的类型：`scan.*`、`auth.login`、`auth.locked`、`user.created`、`library.created`、`library.deleted`、`task.failed`、`disk.low`、`system.started` 与四种 `playback.*` 警告。表里其余的类型随对应功能加入（`item.added`、`playback.failed`、用户与访客、设置在阶段 9 与 10，插件在阶段 11）。界面遇到还不认识的类型时显示"系统记录了一条事件：类型名"，不会空着。
+- 截至阶段 9 实际会记下的类型：`scan.*`、`auth.login`、`auth.locked`、`user.created`、`user.deleted`、`user.password_reset`、`guest.changed`、`settings.changed`、`library.created`、`library.deleted`、`task.failed`、`disk.low`、`system.started` 与四种 `playback.*` 警告。表里其余的类型随对应功能加入（`item.added`、`playback.failed` 在阶段 10，插件在阶段 11）。界面遇到还不认识的类型时显示"系统记录了一条事件：类型名"，不会空着。
 - 参数：与分类有关的活动只存 `libraryId`，分类的名称由接口按现在的名称补上（`libraryName`）——改了名的分类在旧活动里显示新名字，已移除的分类显示"已移除的分类"；`library.created` 与 `library.deleted` 另存当时的名称（`name`）。`task.failed` 存任务名（`task`），`system.started` 存版本号（`version`）。
+- 用户与设置的活动（阶段 9）：`user.created`、`user.deleted`、`user.password_reset` 只存用户名（`username`）——**临时密码不进活动，也不进进程日志**；`guest.changed` 存开关的新状态（`enabled`）；`settings.changed` 存改到的模块（`sections`：`site` / `access` / `transcode` / `network` / `maintenance`，访客播放设置记为 `guest`），不存具体的值，界面写成"设置已更新：访问、站点"。保存时没有任何一项真的变了，就不记。修改用户的资料或播放设置、停用与启用账户、手动备份、检查更新不记活动。
 
 ## 10. 检查更新
 
@@ -281,6 +282,14 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 - 请求 GitHub 的公开接口，读取仓库 `mmyysnd/CineSail` 的最新正式发行版，与当前版本比较；结果存入 `update.last_check`。超时 10 秒。
 - 只提示有新版本并给出发行说明链接与升级命令，**不自动下载、不自动升级**。
 - 网络不通时显示"无法连接到更新服务器"。
+
+落实时定下的细节（阶段 9）：
+
+- 这是整个程序唯一会主动访问外部网络的地方；请求里只有通用的客户端名称，不带站点名称、地址或任何使用数据。
+- 版本比较只看版本号开头的三段数字（`v0.2.0` 与 `0.2.0` 相同；`0.2.0-rc1` 按 `0.2.0` 算）。开发版（`0.0.0-dev+…`）遇到任何正式版都会提示有新版本；当前版本号认不出时不提示；对方给的版本号认不出时按"无法连接到更新服务器"处理。
+- 仓库里还没有正式发行版时（接口返回 404）如实写"还没有发布正式版本"，不算出错。
+- 发行说明的链接只在它确实是 `https://github.com/` 下的地址时才给出。升级命令列两条，与 `09-deployment.md` 3.5、4.1 一致：Docker Compose 的 `docker compose pull && docker compose up -d`，安装脚本的 `… install.sh | sudo bash -s -- --update`。**阶段 12 定稿部署方式时要回头核对这两条命令。**
+- 上一次的结果一直保留并显示"上次检查 多久以前"；程序升级后按现在运行的版本重新判断"有没有新版本"。连接失败、超时、对方返回异常都算"无法连接到更新服务器"，上一次的结果不变。检查更新不记活动。
 
 ## 11. 安全清单
 

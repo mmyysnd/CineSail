@@ -566,3 +566,145 @@ export interface ConsoleLive {
   scans: LibraryScanState[]
   tasks: TaskState[]
 }
+
+// ── 管理后台：用户与访客
+
+/** 一个账户或访客的播放设置。视频转码依赖音频转码，音频转码依赖重新封装；码率上限只在允许视频转码时生效。 */
+export interface PlaybackPolicy {
+  remux: boolean
+  audioTranscode: boolean
+  videoTranscode: boolean
+  proxy: boolean
+  /** 码率上限（kbps）；0 表示不限制。 */
+  maxBitrateKbps: number
+  /** 同时播放设备数；0 表示不限制。 */
+  maxStreams: number
+  /** 可见分类："all"，或分类 id 的列表。 */
+  libraries: 'all' | number[]
+}
+
+export interface Account {
+  id: number
+  username: string
+  displayName: string
+  role: 'admin' | 'user'
+  disabled: boolean
+  mustChangePassword: boolean
+  policy: PlaybackPolicy
+  createdAt: number
+  /** 最近一次活动的时间（Unix 秒）；从未登录过时没有。 */
+  lastActiveAt?: number
+  online: boolean
+}
+
+export interface AccountList {
+  items: Account[]
+  total: number
+  /** 全部分类（按前台导航的顺序），供"可见分类"选择。 */
+  libraries: LibraryRef[]
+}
+
+export interface AccountInput {
+  username: string
+  displayName: string
+  password: string
+  role: 'admin' | 'user'
+  policy: PlaybackPolicy
+}
+
+export type AccountPatch = Partial<Omit<AccountInput, 'password'>> & { disabled?: boolean }
+
+export interface GuestState {
+  enabled: boolean
+  policy: PlaybackPolicy
+}
+
+// ── 管理后台：设置
+
+export type HardwareKind = 'nvenc' | 'qsv' | 'vaapi' | 'videotoolbox'
+
+/** 设置页可以修改的全部设置。 */
+export interface SettingValues {
+  'site.name': string
+  'site.language': string
+  'site.theme': 'auto' | 'dark' | 'light'
+  'access.guest': boolean
+  'access.registration': boolean
+  /** 登录有效期（天）；0 表示关闭浏览器即失效。 */
+  'access.session_days': number
+  'transcode.hwaccel': 'auto' | 'none' | HardwareKind
+  /** 同时转码上限；0 表示自动。 */
+  'transcode.max_video': number
+  'transcode.cache_limit_gb': number
+  'transcode.idle_release': boolean
+  /** 远端代理并发；0 表示自动。 */
+  'network.proxy_concurrency': number
+  'network.trusted_proxies': string[]
+  'backup.enabled': boolean
+  'backup.time': string
+  'backup.keep': number
+  /** 观看历史保留天数；0 表示永久。 */
+  'history.retention_days': number
+  'scan.daily_time': string
+}
+
+export interface HardwareInfo {
+  /** 为假表示服务器上没有 FFmpeg。 */
+  available: boolean
+  /** 为假表示检测还在进行。 */
+  ready: boolean
+  detected: HardwareKind[]
+  /** 按当前设置实际使用的编码方式。 */
+  active: 'software' | HardwareKind
+  /** "同时转码上限"设为自动时的实际数值。 */
+  autoVideoLimit: number
+}
+
+export interface SettingsInfo {
+  port: number
+  dataDir: string
+  cacheDir: string
+  backupDir: string
+  hardware: HardwareInfo
+  /** 这次请求被服务器识别成什么。 */
+  client: { ip: string; proto: 'http' | 'https'; viaProxy: boolean }
+}
+
+export interface SettingsState {
+  values: SettingValues
+  info: SettingsInfo
+}
+
+export interface UpdateResult {
+  current: string
+  /** 为空表示还没有正式发行版。 */
+  latest: string
+  hasUpdate: boolean
+  url?: string
+  checkedAt: number
+}
+
+export interface AboutInfo {
+  version: string
+  pluginApi: number
+  ffmpeg: { found: boolean; version?: string; path?: string; outdated: boolean }
+  dataDir: string
+  cacheDir: string
+  platform: string
+  update: UpdateResult | null
+}
+
+export interface BackupFile {
+  name: string
+  kind: 'auto' | 'manual' | 'pre-migrate'
+  sizeBytes: number
+  createdAt: number
+}
+
+export interface BackupList {
+  items: BackupFile[]
+  total: number
+  dir: string
+  /** 刚刚做好的那一份（只在"立即备份"的响应里有）。 */
+  created?: string
+}
