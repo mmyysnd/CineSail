@@ -100,6 +100,8 @@ useModal(open, panel, close)
   overflow-y: auto;
   padding: 4px 28px 24px;
   display: grid;
+  /* 列宽不随内容撑开：很长的路径在组内自己截断，不把整个抽屉撑出横向滚动。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-content: start;
 }

@@ -43,6 +43,7 @@
 | 403 | `forbidden` / `csrf` / `setup_closed` / `registration_closed` | |
 | 404 | `not_found` | 不存在或不可见 |
 | 409 | `conflict` / `username_taken` / `last_admin` / `scan_running` | |
+| 410 | `session_terminated` | 播放会话被管理员终止（只对它原来的所有者返回，见第 9 节） |
 | 413 | `too_large` | 上传过大 |
 | 429 | `rate_limited` | 尝试过于频繁（带 `Retry-After`） |
 | 500 | `internal` | 未预期的错误 |
@@ -473,13 +474,13 @@ interface PlaybackInfo {
 }
 ```
 
-`progress` 请求体：`{ positionMs, paused, ended?, durationMs?, subtitle? }`，返回 `204`（`durationMs` 是播放器量到的时长，服务端还不知道时长时采用；`subtitle` 是此刻选着的文本字幕 ref 或 `off`，用来记住字幕选择）。会话已经不存在时返回 `404 not_found`，播放器据此在原位置重新建立会话。`stop` 请求体：`{ positionMs }`。两者都接受 `navigator.sendBeacon` 发出的请求（`Content-Type: text/plain`，内容为 JSON；此时以 Cookie + `sid` 校验，不要求 `X-Requested-With`）。
+`progress` 请求体：`{ positionMs, paused, ended?, durationMs?, subtitle? }`，返回 `204`（`durationMs` 是播放器量到的时长，服务端还不知道时长时采用；`subtitle` 是此刻选着的文本字幕 ref 或 `off`，用来记住字幕选择）。会话已经不存在时返回 `404 not_found`，播放器据此在原位置重新建立会话；会话是被管理员终止的，则对它原来的所有者返回 `410 session_terminated`（终止后保留 10 分钟），播放器停下并显示提示，不再悄悄重建。`stop` 请求体：`{ positionMs }`。两者都接受 `navigator.sendBeacon` 发出的请求（`Content-Type: text/plain`，内容为 JSON；此时以 Cookie + `sid` 校验，不要求 `X-Requested-With`）。
 
 `switch` 请求体为 `{ positionMs, caps, versionId?, audioIndex?, subtitle?, quality?, failedMode? }`。成功沿用同一个会话；失败保留原选择。换版本时按新文件重新选轨，不沿用其他文件的轨道编号。自动降级使用当前方式作为 `failedMode`，最多两次。`subtitles.dropped` 表示由于缺少烧录权限而关闭了图形字幕，播放器应提示，但不打断影片。
 
 - 外挂与本地内嵌文本轨都带 WebVTT 地址（`x:<id>`、`e:<流编号>`）。图形字幕无独立地址，烧录后 `burned` 为真；远端内嵌文本轨不提供。
 - 流接口不接受任何地址参数：代理转发的地址只取自会话里记着的 `.strm` 目标。
-- 别人的会话、已结束的会话一律 `404 not_found`。
+- 别人的会话、已结束的会话一律 `404 not_found`；被管理员终止的会话对原所有者是 `410 session_terminated`，对其他人仍是 `404`。
 - 浏览接口随之多出的字段：首页多一行 `{ key: 'resume', kind: 'resume', style: 'wide' }`（排在最前；条目是电影、普通视频或分集，点了直接播放）；`HeroItem.resume`、`ItemDetail.resume`（`{ itemId, positionMs, durationMs, label? }`：播放按钮该播哪个条目、从哪里继续；剧集的 `label` 是 `S1 E3`；没有可播放的文件时缺省）与分集详情的 `next`（`{ itemId }`）。
 
 ## 10. 管理后台
@@ -490,11 +491,59 @@ interface PlaybackInfo {
 
 | 方法与路径 | 说明 |
 |---|---|
-| `GET /overview` | 统计、分类扫描状态、维护任务、最近活动（20 条）、最近入库（12 个） |
-| `GET /overview/live` | 实时部分：正在播放的会话、CPU、内存、上行速率、转码任务数、缓存占用、扫描进度。供每 3 秒轮询 |
-| `GET /activity?offset=&limit=` | 活动日志分页 |
-| `DELETE /playback/:sid` | 终止一个播放会话 |
-| `POST /tasks/:name/run` | 立即执行一个维护任务 |
+| `GET /overview` | 统计、分类（含扫描状态）、维护任务、最近活动（8 条）、最近入库（12 个） |
+| `GET /overview/live` | 实时部分：正在播放的会话、CPU、内存、上行速率、转码任务数、缓存占用、各分类的扫描状态与进度、维护任务状态。供每 3 秒轮询 |
+| `GET /activity?offset=&limit=` | 活动日志分页，从新到旧：`{ items: ActivityEntry[], total }`（`limit` 默认 60、最大 200） |
+| `DELETE /playback/:sid` | 终止一个播放会话：保存进度、停止转码。成功 `204`，会话不存在 `404` |
+| `POST /tasks/:name/run` | 立即执行一个维护任务，返回它此刻的 `TaskState`（`running` 为真），任务在后台执行，结果从概览读取。名称不存在 `404`；正在执行 `409 conflict` |
+
+```ts
+interface ConsoleOverview {
+  version: string
+  startedAt: number                      // 程序启动的时间（Unix 秒），界面据此显示"已运行多久"
+  stats: { movies: number; series: number; episodes: number; videos: number; users: number; online: number }
+  libraries: Library[]                   // 与 10.2 相同
+  tasks: TaskState[]                     // 固定五项，顺序同 08-operations.md 第 5 节
+  activity: ActivityEntry[]
+  recent: RecentItem[]
+}
+interface ConsoleLive {
+  sessions: PlaybackSession[]            // 先开始的在前
+  system: { memoryTotal: number; samples: SystemSample[] }   // 从旧到新，最多 60 个（3 分钟）
+  transcode: { available: boolean; video: number; videoLimit: number; hardware: 'software' | 'nvenc' | 'qsv' | 'vaapi' | 'videotoolbox'; cacheBytes: number; cacheLimitBytes: number }
+  scans: LibraryScanState[]              // 按分类顺序；不带 lastScan
+  tasks: TaskState[]
+}
+interface SystemSample { at: number; cpu?: number; memoryUsed?: number; uploadBps?: number }   // cpu 为 0–100；读不到的指标缺省
+interface PlaybackSession {
+  id: string; itemId: number; title: string; subtitle?: string; poster?: string
+  mode: 'direct' | 'remux' | 'audio' | 'video'; remote: boolean; proxied: boolean; live: boolean
+  device?: string; client?: string; ip: string
+  positionMs: number; durationMs?: number; paused: boolean; startedAt: number
+  source?: PictureInfo; video?: PictureInfo          // 片源的画面规格 / 实际送到浏览器的
+  audio?: { codec: string; channels: number }
+  user?: { id: number; username: string; displayName: string }   // 访客没有
+}
+interface TaskState {
+  name: 'cache_cleanup' | 'db_backup' | 'session_cleanup' | 'media_check' | 'db_optimize'
+  schedule: { every: 'hour' | 'day' | 'week' | 'month'; time?: string; weekday?: number; day?: number }   // time 为 HH:MM；weekday 0 = 周日
+  enabled: boolean                       // 只有 db_backup 会关闭（backup.enabled）
+  running: boolean
+  deferred: boolean                      // db_optimize 因为有人正在观看而推迟
+  lastStartedAt?: number; lastFinishedAt?: number
+  lastStatus?: 'ok' | 'failed' | 'skipped'
+  lastDetail?: Record<string, unknown>   // 各任务的明细，见 08-operations.md 第 5 节
+  nextRunAt?: number
+  keep?: number                          // 只有 db_backup：保留的自动备份份数
+}
+interface ActivityEntry { id: number; at: number; level: 'info' | 'warn' | 'error'; type: string; params: Record<string, unknown> }
+interface RecentItem { id: number; type: 'movie' | 'series' | 'video'; title: string; libraryId: number; libraryName: string; poster?: string; addedAt: number }
+```
+
+- `stats.online` 是最近 10 分钟内有过请求的账户数（登录会话的最近使用时间最多每 5 分钟记一次）。失效的条目不计入统计与最近入库。
+- 系统状态**按需采样**：第一次请求 `/overview/live` 时开始，每 3 秒一个点；最后一次请求 60 秒后停止并清空。刚开始时只有一个点（只含内存），占用率与速率从第二个点起才有。
+- 活动的 `params` 始终是对象。带 `libraryId` 的活动由接口补上 `libraryName`（分类现在的名称）；分类已被移除时没有这一项。各类型的参数见 `08-operations.md` 第 9 节。
+- 会话信息里没有文件路径和远端地址。
 
 ### 10.2 媒体分类
 
@@ -511,7 +560,7 @@ interface PlaybackInfo {
 | `GET /fs?path=` | 浏览服务器目录（仅列出子目录），供选择文件夹 |
 | `POST /fs/check` | `{ path }` → 同 `setup/check-path` |
 
-阶段 3：分类列表响应 `{ items: Library[], total }`；创建与修改返回完整 `Library`；排序、删除和扫描全部成功返回 `204`。单分类扫描触发返回当前 `LibraryScanState`，重复触发合并，不报冲突。修改可省略 `kind`，其余名称和文件夹必须完整提交；省略扫描开关时保留原值，新建默认 `watch=true`、`dailyScan=false`、`localMeta=true`。路径校验与初始化相同，同一分类的根文件夹不能重复或互相包含。
+阶段 3：分类列表响应 `{ items: Library[], total, dailyScanTime }`（`dailyScanTime` 是系统设置里的定时扫描时间 `scan.daily_time`，界面据此写出"每天几点扫描"）；创建与修改返回完整 `Library`；排序、删除和扫描全部成功返回 `204`。单分类扫描触发返回当前 `LibraryScanState`，重复触发合并，不报冲突。修改可省略 `kind`，其余名称和文件夹必须完整提交；省略扫描开关时保留原值，新建默认 `watch=true`、`dailyScan=false`、`localMeta=true`。路径校验与初始化相同，同一分类的根文件夹不能重复或互相包含。
 
 ```ts
 interface ScanReport { durationMs: number; added: number; updated: number; removed: number; warnings: { code: string; path: string }[] }
@@ -524,7 +573,7 @@ interface Library extends LibraryRef {
 interface LibraryScanState { libraryId: number; state: Library['scanState']; lastScanAt?: number; lastScan?: ScanReport; progress?: ScanProgress }
 ```
 
-`itemCount` 只统计可见的电影、剧集、普通视频，分集另计 `episodeCount`；`fileCount` 是未失效的版本数。`posters` 最多三张图片接口地址。扫描警告与路径只由管理员接口返回。阶段 3 提供接口，后台页面在阶段 8 接入。
+`itemCount` 只统计可见的电影、剧集、普通视频，分集另计 `episodeCount`；`fileCount` 是未失效的版本数。`posters` 最多三张图片接口地址。扫描警告与路径只由管理员接口返回。后台的媒体分类页（阶段 8）用的就是这一组接口。
 
 ### 10.3 用户与访客
 

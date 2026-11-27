@@ -3,6 +3,7 @@ import { readPref, writePref } from '@/utils/storage'
 import type common from './locales/zh-CN/common'
 import type front from './locales/zh-CN/front'
 import type player from './locales/zh-CN/player'
+import type consoleMessages from './locales/zh-CN/console'
 
 /**
  * 语言注册表。新增语言 = 在 locales/ 下新增一个同名目录 + 在这里加一行，语言菜单自动出现新语言。
@@ -14,8 +15,9 @@ export const languages = [
 ] as const
 
 export type LangId = (typeof languages)[number]['id']
-export type Namespace = 'common' | 'front' | 'player'
-export type MessageKey = keyof typeof common | keyof typeof front | keyof typeof player
+export type Namespace = 'common' | 'front' | 'player' | 'console'
+export type MessageKey =
+  keyof typeof common | keyof typeof front | keyof typeof player | keyof typeof consoleMessages
 /** 有复数形式的文案：键写作 `xxx.other`（及 `xxx.one` 等），调用时只写 `xxx`。 */
 export type PluralKey = {
   [K in MessageKey]: K extends `${infer P}.other` ? P : never
@@ -101,7 +103,7 @@ export async function applySiteLanguage(tag: string): Promise<void> {
   if (id !== lang.value) await setLang(id, false)
 }
 
-/** 进入需要额外文案的页面（播放器等）前调用。 */
+/** 进入需要额外文案的页面（播放器、管理后台）前调用。 */
 export async function ensureNamespace(ns: Namespace): Promise<void> {
   wanted.add(ns)
   await load(lang.value, ns)

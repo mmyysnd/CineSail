@@ -1,0 +1,1187 @@
+/* 管理后台的样式。数值逐项取自设计原型（ui-reference/css/console.css），颜色全部走设计令牌。
+   只在进入 /console 时加载。页面里的规则都限定在 .console 之内，抽屉里的规则限定在 .dr-g 之内，
+   这样管理员回到前台后，这些类名不会影响前台页面。 */
+
+.in-console body {
+  background: var(--c-page);
+}
+.console {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  min-height: 100vh;
+}
+.console .dim,
+.dr-g .dim {
+  color: var(--text-3);
+}
+
+/* ───────── 侧栏 ───────── */
+.console .side {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 14px 14px;
+  border-right: 0.5px solid var(--hairline);
+  background: var(--c-side);
+}
+.console .side-logo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px 24px;
+}
+.console .side-logo em {
+  font-style: normal;
+  font-size: var(--fs-11);
+  font-weight: 650;
+  color: var(--accent);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+}
+.console .side-nav {
+  display: grid;
+  gap: 3px;
+}
+.console .side-nav a,
+.console .side-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-15);
+  font-weight: 550;
+  color: var(--text-2);
+  transition:
+    background var(--t-fast),
+    color var(--t-fast);
+}
+.console .side-nav a:hover,
+.console .side-link:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+.console .side-nav a.on {
+  background: var(--fill-hover);
+  color: var(--text);
+}
+.console .side-nav a.on svg {
+  color: var(--accent);
+}
+.console .side-foot {
+  margin-top: auto;
+  display: grid;
+  gap: 10px;
+}
+.console .side-link {
+  font-size: var(--fs-13);
+}
+.console .side-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--r-m);
+  background: var(--fill);
+}
+.console .side-user-tx {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.console .side-user b {
+  font-size: var(--fs-13);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console .side-user small {
+  font-size: var(--fs-11);
+  color: var(--text-3);
+}
+.console .side-user .ibtn {
+  width: 32px;
+  height: 32px;
+  color: var(--text-2);
+}
+
+/* ───────── 主区与顶栏 ───────── */
+.console .main {
+  min-width: 0;
+  padding: 0 clamp(18px, 2.6vw, 40px) 60px;
+}
+.console .top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 0 18px;
+  margin-bottom: 6px;
+  background: linear-gradient(to bottom, var(--c-page) 70%, transparent);
+}
+.console .top h1 {
+  font-size: var(--fs-32);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+}
+.console .top p {
+  margin-top: 4px;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+.console .top-a {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.console .top-a > .btn {
+  margin-right: 8px;
+}
+.console .c-tabbar {
+  display: none;
+}
+
+/* ───────── 看板与模块 ───────── */
+.console .board {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+/* 后台模块错开得比前台稍慢一点：每项 45ms。 */
+.console .board.reveal > * {
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+.console .mod {
+  grid-column: span 12;
+  padding: 22px;
+  border-radius: var(--r-l);
+  background: var(--c-mod);
+  box-shadow:
+    0 0 0 0.5px var(--hairline),
+    var(--c-mod-shadow);
+  min-width: 0;
+  text-align: left;
+}
+.console .mod.bare {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.console .s4 {
+  grid-column: span 4;
+}
+.console .s5 {
+  grid-column: span 5;
+}
+.console .s6 {
+  grid-column: span 6;
+}
+.console .s7 {
+  grid-column: span 7;
+}
+.console .mod-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.console .mod-h h2 {
+  font-size: var(--fs-17);
+  font-weight: 650;
+}
+.console .mod-note {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+/* 模块里没有内容时的一句说明 */
+.console .mod-empty {
+  padding: 18px 0 10px;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+.console .live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--good);
+}
+.console .live::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: sk-breathe 1.8s infinite;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 22%, transparent);
+}
+
+/* 统计 */
+.console .stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 18px;
+}
+.console .stat {
+  position: relative;
+  padding: 22px;
+  border-radius: var(--r-l);
+  background: var(--c-mod);
+  box-shadow: 0 0 0 0.5px var(--hairline);
+  display: grid;
+  gap: 2px;
+  overflow: hidden;
+}
+.console .stat b {
+  font-size: var(--fs-44);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.console .stat > span:last-child {
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+.console .stat-ic {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 进度条 */
+.console .bar {
+  height: 5px;
+  border-radius: 5px;
+  background: var(--fill-hover);
+  overflow: hidden;
+}
+.console .bar i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--accent);
+  transition: width 0.6s var(--ease);
+}
+
+/* 正在播放 */
+.console .sess {
+  display: grid;
+  gap: 4px;
+}
+.console .ses {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 10px;
+  margin: 0 -10px;
+  border-radius: var(--r-m);
+}
+.console .ses:hover {
+  background: var(--fill);
+}
+.console .ses .ph {
+  width: 52px;
+  flex: none;
+  border-radius: 9px;
+}
+.console .ses-m {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.console .ses-t {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.console .ses-t b {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console .ses-t i {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--text-3);
+  margin-left: 8px;
+  font-size: var(--fs-13);
+}
+.console .ses-s {
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console .ses .ibtn {
+  width: 36px;
+  height: 36px;
+  color: var(--text-3);
+}
+.console .ses .ibtn:hover {
+  color: var(--bad);
+}
+
+/* 服务器 */
+.console .gauges {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.console .gauge {
+  border-radius: var(--r-m);
+  background: var(--fill);
+  overflow: hidden;
+}
+.console .gauge-h {
+  padding: 12px 14px 0;
+  display: grid;
+  gap: 1px;
+}
+.console .gauge-h span {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+.console .gauge-h b {
+  font-size: var(--fs-17);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.console .spark {
+  width: 100%;
+  height: 46px;
+  margin-top: 4px;
+}
+.console .spark-l {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.console .spark-a {
+  fill: var(--accent-soft);
+}
+.console .meter-row {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.console .meter-row > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--fs-13);
+}
+.console .meter-row span {
+  color: var(--text-2);
+}
+.console .meter-row b {
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 列表：媒体扫描、自动维护、最近活动 */
+.console .list {
+  display: grid;
+}
+.console .li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+}
+.console .li + .li {
+  border-top: 0.5px solid var(--hairline);
+}
+.console .li > div:not(.bar) {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.console .li b {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console .li span {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+/* 活动的文字可能较长：最多两行。 */
+.console .li.wrap b {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.console .li em {
+  font-style: normal;
+  font-size: var(--fs-15);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.console .li .ibtn {
+  width: 34px;
+  height: 34px;
+  color: var(--text-3);
+}
+.console .li .ibtn:hover {
+  color: var(--text);
+}
+.console .li .ibtn.busy svg {
+  animation: spin 0.9s linear infinite;
+}
+.console .li-ic,
+.console .set-ic,
+.dr-g .set-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.console .li-ic.warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+.console .li-ic.bad {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 16%, transparent);
+}
+.console .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  margin: 0 4px;
+  background: var(--text-3);
+  display: inline-block;
+}
+.console .dot.good {
+  background: var(--good);
+}
+.console .dot.warn {
+  background: var(--warn);
+}
+.console .dot.bad {
+  background: var(--bad);
+}
+.console .dot.run {
+  background: var(--accent);
+  animation: sk-breathe 1.2s infinite;
+}
+.console .scanbar {
+  position: absolute;
+  left: 46px;
+  right: 0;
+  bottom: 3px;
+  height: 2px;
+  background: none;
+}
+.console .scanbar i {
+  width: 0;
+  transition: width 1s linear;
+}
+/* 还不知道总量的阶段（查找文件、整理条目）：一段来回移动的短条。 */
+.console .scanbar.unknown i {
+  width: 28%;
+  animation: c-sweep 1.4s var(--ease) infinite alternate;
+}
+@keyframes c-sweep {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(257%);
+  }
+}
+
+/* 最近入库 */
+.console .strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(96px, 9.2vw, 132px);
+  gap: 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.console .strip::-webkit-scrollbar {
+  display: none;
+}
+.console .strip .ph {
+  border-radius: var(--r-s);
+}
+.console .strip-i {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.console .strip-i b {
+  margin-top: 8px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console .strip-i span {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ───────── 媒体分类 ───────── */
+.console .libcard {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  display: block;
+  cursor: pointer;
+  transition:
+    transform var(--t-mid) var(--ease-out),
+    box-shadow var(--t-mid);
+}
+.console .libcard:hover {
+  transform: translateY(-3px);
+  box-shadow:
+    0 0 0 0.5px var(--hairline-strong),
+    var(--c-lift-shadow);
+}
+/* 整张卡片是一个按钮：铺满卡片，文字与把手叠在它上面。 */
+.console .libcard-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+.console .fan {
+  position: relative;
+  height: 168px;
+  background: linear-gradient(160deg, var(--surface-3), var(--surface-2));
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.console .fan img {
+  position: absolute;
+  bottom: -34px;
+  width: 112px;
+  aspect-ratio: 2/3;
+  object-fit: cover;
+  border-radius: 12px;
+  box-shadow: var(--c-fan-shadow);
+  transition: transform 0.5s var(--ease-out);
+}
+.console .fan img:nth-child(1) {
+  left: calc(50% - 56px);
+  z-index: 3;
+}
+.console .fan img:nth-child(2) {
+  left: calc(50% - 142px);
+  transform: rotate(-9deg) translateY(14px);
+  z-index: 2;
+}
+.console .fan img:nth-child(3) {
+  left: calc(50% + 30px);
+  transform: rotate(9deg) translateY(14px);
+  z-index: 1;
+}
+.console .libcard:hover .fan img:nth-child(1) {
+  transform: translateY(-10px);
+}
+.console .libcard:hover .fan img:nth-child(2) {
+  transform: rotate(-13deg) translate(-12px, 6px);
+}
+.console .libcard:hover .fan img:nth-child(3) {
+  transform: rotate(13deg) translate(12px, 6px);
+}
+.console .libcard-b {
+  padding: 18px 22px 20px;
+  display: grid;
+  gap: 4px;
+}
+.console .libcard-t {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.console .libcard-t h2 {
+  font-size: var(--fs-20);
+  font-weight: 650;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console .libcard p {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+.console .grip {
+  position: relative;
+  z-index: 2;
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  margin-right: -7px;
+  border-radius: var(--r-xs);
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+}
+.console .grip:hover {
+  color: var(--text);
+}
+/* 拖动中：被拖的卡片跟着手指走，其余卡片让位。 */
+.console .libcard.dragging {
+  z-index: 30;
+  cursor: grabbing;
+  transition: box-shadow var(--t-mid);
+  box-shadow:
+    0 0 0 0.5px var(--hairline-strong),
+    var(--shadow-pop);
+}
+.console .libcard.dragging .grip {
+  cursor: grabbing;
+}
+.console .board.sorting .libcard:not(.dragging) {
+  transition: transform var(--t-mid) var(--ease-out);
+}
+.console .board.sorting .libcard:hover {
+  transform: none;
+}
+.console .board.sorting {
+  user-select: none;
+}
+/* 松手的那一刻不要过渡：卡片先原地换好位置。 */
+.console .board.settling .libcard {
+  transition: none;
+}
+.console .libcard.add {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 6px;
+  text-align: center;
+  background: none;
+  box-shadow: none;
+  border: 1.5px dashed var(--hairline-strong);
+  color: var(--text-2);
+  min-height: 280px;
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast),
+    background var(--t-fast);
+}
+.console .libcard.add:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: none;
+}
+.console .libcard.add b {
+  font-size: var(--fs-15);
+  color: var(--text);
+}
+.console .libcard.add span:last-child {
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+.console .add-ic {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  margin-bottom: 8px;
+  color: var(--text);
+}
+/* 卡片上的扫描进度：贴在海报区的下沿。 */
+.console .libcard .scanbar {
+  left: 0;
+  top: 166px;
+  bottom: auto;
+  z-index: 4;
+}
+
+/* ───────── 抽屉里的表单 ───────── */
+/* 表单的各组直接排在抽屉的内容区里；这一层只用来取到表单本身。 */
+.dr-body {
+  display: contents;
+}
+.dr-g .two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.dr-g .two + .field,
+.dr-g .field + .two,
+.dr-g .set-row + .two,
+.dr-g .set-row + .field {
+  margin-top: 16px;
+}
+.dr-g .field + .set-row,
+.dr-g .two + .set-row {
+  margin-top: 8px;
+}
+.console .set-row,
+.dr-g .set-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+}
+.console .set-row + .set-row,
+.dr-g .set-row + .set-row {
+  border-top: 0.5px solid var(--hairline);
+}
+.console .set-row > div,
+.dr-g .set-row > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.console .set-row b,
+.dr-g .set-row b {
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.console .set-row span,
+.dr-g .set-row span {
+  font-size: var(--fs-13);
+  color: var(--text-3);
+  line-height: 1.5;
+}
+.dr-g .set-row:first-of-type {
+  padding-top: 2px;
+}
+.dr-g .set-row:last-child {
+  padding-bottom: 2px;
+}
+.dr-g .kinds {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.dr-g .kind {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  text-align: left;
+  padding: 14px;
+  border-radius: var(--r-m);
+  background: var(--well);
+  border: 1.5px solid transparent;
+  color: var(--text-2);
+  transition:
+    border-color var(--t-fast),
+    background var(--t-fast);
+}
+.dr-g .kind b {
+  font-size: var(--fs-15);
+  color: var(--text);
+  margin-top: 4px;
+}
+.dr-g .kind span {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  line-height: 1.45;
+}
+.dr-g .kind.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.dr-g .kind.on svg {
+  color: var(--accent);
+}
+.dr-g .kind:disabled {
+  cursor: default;
+}
+.dr-g .kind:disabled:not(.on) {
+  opacity: 0.45;
+}
+.dr-g .folders {
+  display: grid;
+  /* 列宽不随内容撑开，很长的路径不会把抽屉撑出横向滚动。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.dr-g .folder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 6px 7px 8px;
+  border-radius: var(--r-s);
+  background: var(--well);
+}
+.dr-g .folder code {
+  flex: 1;
+  min-width: 0;
+  /* 路径放不下时换行而不是截断：管理员要能看清是哪个文件夹。 */
+  overflow-wrap: anywhere;
+  font-size: var(--fs-13);
+}
+.dr-g .folder .ibtn {
+  width: 32px;
+  height: 32px;
+  color: var(--text-3);
+}
+.dr-g .addrow {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.dr-g .addrow.first {
+  margin-top: 0;
+}
+.dr-g .addrow .input {
+  flex: 1;
+  min-width: 0;
+}
+.dr-g .addrow .btn {
+  height: 46px;
+  border-radius: var(--r-s);
+  background: var(--surface-3);
+}
+.dr-g .hint {
+  margin-top: 10px;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  line-height: 1.5;
+}
+.dr-g .hint.err {
+  color: var(--bad);
+}
+/* 上次扫描的结果与提醒 */
+.dr-g .scan-note {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--hairline);
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  display: grid;
+  gap: 8px;
+}
+.dr-g .scan-note .bar {
+  height: 5px;
+  border-radius: 5px;
+  background: var(--fill-hover);
+  overflow: hidden;
+}
+.dr-g .scan-note .bar i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--accent);
+  transition: width 0.6s var(--ease);
+}
+.dr-g .scan-note .bar.unknown i {
+  width: 28%;
+  animation: c-sweep 1.4s var(--ease) infinite alternate;
+}
+.dr-g .scan-note summary {
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--warn);
+}
+.dr-g .warns {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.dr-g .warns li {
+  display: grid;
+  gap: 1px;
+  font-size: var(--fs-12);
+}
+.dr-g .warns code {
+  color: var(--text-3);
+  word-break: break-all;
+}
+
+/* ───────── 控制台登录 ───────── */
+.c-login {
+  position: relative;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(80% 60% at 50% 0%, var(--accent-soft), transparent 70%);
+}
+.c-login-top {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  display: flex;
+  gap: 4px;
+}
+.c-login-card {
+  width: min(100%, 400px);
+  display: grid;
+  gap: 18px;
+  padding: 40px 34px 28px;
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.c-login-card h1 {
+  font-size: var(--fs-24);
+  font-weight: 700;
+  margin-top: 14px;
+}
+.c-login-card h1 + p {
+  margin-top: -12px;
+  color: var(--text-3);
+  font-size: var(--fs-13);
+}
+.c-login-card .auth-alt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: var(--fs-13);
+  font-weight: 550;
+  color: var(--text-2);
+}
+
+/* ───────── 平板 ───────── */
+@media (max-width: 1180px) {
+  .console {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+  .console .side {
+    padding: 18px 12px 12px;
+    align-items: center;
+  }
+  .console .side-logo {
+    padding: 6px 0 20px;
+  }
+  .console .side-logo .logo-word,
+  .console .side-logo em,
+  .console .side-nav span,
+  .console .side-link span,
+  .console .side-user-tx,
+  .console .side-user .ibtn {
+    display: none;
+  }
+  .console .side-nav a,
+  .console .side-link {
+    width: 50px;
+    height: 50px;
+    padding: 0;
+    justify-content: center;
+    border-radius: var(--r-m);
+  }
+  .console .side-user {
+    padding: 8px;
+    background: none;
+  }
+  .console .s4 {
+    grid-column: span 6;
+  }
+  .console .s5,
+  .console .s7 {
+    grid-column: span 12;
+  }
+}
+
+/* ───────── 手机 ───────── */
+@media (max-width: 760px) {
+  .console {
+    display: block;
+  }
+  .console .side {
+    display: none;
+  }
+  .console .main {
+    padding: 54px 14px 96px;
+  }
+  .console .top {
+    padding: 16px 0 12px;
+    align-items: flex-start;
+  }
+  .console .top h1 {
+    font-size: var(--fs-24);
+  }
+  .console .top p {
+    display: none;
+  }
+  /* 页面的主操作变成右下角的悬浮按钮。 */
+  .console .top-a > .btn {
+    position: fixed;
+    right: 16px;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    z-index: 40;
+    height: 48px;
+    padding: 0 20px;
+    font-size: var(--fs-15);
+    margin: 0;
+    box-shadow: var(--shadow-pop);
+  }
+  /* 手机上不使用底部标签栏：导航收在顶部一条可以横向滑动的胶囊标签里。 */
+  .console .c-tabbar {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 50;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border: 0;
+    border-bottom: 0.5px solid var(--hairline);
+    border-radius: 0;
+  }
+  .console .c-tabbar::-webkit-scrollbar {
+    display: none;
+  }
+  .console .c-tabbar a {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: var(--r-pill);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .console .c-tabbar a svg {
+    display: none;
+  }
+  .console .c-tabbar a.on {
+    background: var(--fill-hover);
+    color: var(--text);
+  }
+  .console .c-tabbar .c-home {
+    padding: 0 8px 0 6px;
+    color: var(--accent);
+  }
+  .console .c-tabbar .c-home svg {
+    display: block;
+  }
+  .console .board {
+    gap: 12px;
+  }
+  .console .s4,
+  .console .s6 {
+    grid-column: span 12;
+  }
+  .console .mod {
+    padding: 18px;
+    border-radius: var(--r-l);
+  }
+  .console .mod.bare,
+  .console .libcard {
+    padding: 0;
+  }
+  .console .stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .console .stat {
+    padding: 16px;
+  }
+  .console .stat b {
+    font-size: var(--fs-32);
+  }
+  .console .stat-ic {
+    width: 32px;
+    height: 32px;
+    right: 12px;
+    top: 12px;
+  }
+  .console .gauges {
+    gap: 8px;
+  }
+  .console .gauge-h {
+    padding: 10px 10px 0;
+  }
+  .console .gauge-h b {
+    font-size: var(--fs-15);
+  }
+  .console .ses-t {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .console .libcard.add {
+    min-height: 150px;
+  }
+  .dr-g .two {
+    grid-template-columns: 1fr;
+  }
+  .dr-g .kinds {
+    grid-template-columns: 1fr;
+  }
+  .dr-g .kind {
+    grid-template-columns: auto 1fr;
+    column-gap: 12px;
+    align-items: center;
+  }
+  .dr-g .kind svg {
+    grid-row: span 2;
+  }
+  .dr-g .kind b {
+    margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console .scanbar.unknown i,
+  .dr-g .scan-note .bar.unknown i,
+  .console .dot.run,
+  .console .live::before {
+    animation: none;
+  }
+}

@@ -40,7 +40,8 @@ func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorResponse(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": list, "total": len(list)})
+	// dailyScanTime 让界面能写出"每天几点定时扫描"；时间本身在系统设置里改。
+	httpx.WriteJSON(w, 200, map[string]any{"items": list, "total": len(list), "dailyScanTime": s.Settings.GetString("scan.daily_time")})
 }
 
 func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +54,7 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorResponse(w, err)
 		return
 	}
+	s.record(r.Context(), "info", "library.created", map[string]any{"libraryId": l.ID, "name": l.Name}, actor(r))
 	httpx.WriteJSON(w, 200, l)
 }
 
@@ -91,10 +93,17 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// 先记下名称：移除之后就查不到了，活动里要写"移除了哪个分类"。
+	removed, err := s.Libraries.Get(r.Context(), id)
+	if err != nil {
+		httpx.ErrorResponse(w, err)
+		return
+	}
 	if err := s.Libraries.Delete(r.Context(), id); err != nil {
 		httpx.ErrorResponse(w, err)
 		return
 	}
+	s.record(r.Context(), "info", "library.deleted", map[string]any{"name": removed.Name}, actor(r))
 	w.WriteHeader(204)
 }
 

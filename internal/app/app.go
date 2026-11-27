@@ -28,6 +28,8 @@ import (
 	"github.com/mmyysnd/CineSail/internal/scanner"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
+	"github.com/mmyysnd/CineSail/internal/sysinfo"
+	"github.com/mmyysnd/CineSail/internal/tasks"
 	"github.com/mmyysnd/CineSail/internal/webui"
 )
 
@@ -39,12 +41,18 @@ func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Han
 	return handler(database, store, cfg, newCatalog(database, cfg), nil)
 }
 
-// catalog 是片库服务与它用到的图片缓存。它先于扫描器创建：扫描器写入条目后要通知它刷新搜索索引。
+// catalog 是片库服务、它用到的图片缓存，以及随程序启动的其他长期服务。
+// 片库服务先于扫描器创建：扫描器写入条目后要通知它刷新搜索索引。
 type catalog struct {
 	libraries *library.Service
 	images    *images.Service
 	// playback 为空时（测试里）由接口层自行创建。
 	playback *playback.Service
+	// tasks 是自动维护的调度器，system 是系统状态采样器；测试里可以为空。
+	tasks  *tasks.Scheduler
+	system *sysinfo.Sampler
+	// started 是程序启动的时间。
+	started time.Time
 }
 
 func newCatalog(database *db.DB, cfg config.Config) catalog {
@@ -79,7 +87,8 @@ func handler(database *db.DB, store *settings.Store, cfg config.Config, c catalo
 			}
 		}
 	}
-	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService, Playback: c.playback}
+	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService, Playback: c.playback,
+		Tasks: c.tasks, System: c.system, Activity: log, Started: c.started}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", server.Router())
 	mux.Handle("/", httpx.SPA(webui.FS()))
@@ -131,6 +140,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
 	shelf := newCatalog(database, cfg)
+	shelf.started = time.Now()
 	shelf.playback, err = playback.Open(shelf.libraries, store, cfg.FFmpeg)
 	if err != nil {
 		_ = ln.Close()
@@ -146,6 +156,20 @@ func Run(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	defer engine.Close()
+	// 自动维护：按计划清理缓存、备份数据库、清理过期会话、检查失效媒体、整理数据库。
+	events := activity.New(database)
+	shelf.tasks = tasks.New(tasks.Options{Database: database, Settings: store, Activity: events, CacheDir: cfg.CacheDir, Playback: shelf.playback, Catalog: shelf.libraries})
+	if err = shelf.tasks.Start(ctx); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	defer shelf.tasks.Close()
+	// 系统状态只在有人查看后台概览时采样，平时不占用任何资源。
+	shelf.system = sysinfo.NewSampler()
+	defer shelf.system.Close()
+	if err := events.Record(ctx, "info", "system.started", map[string]any{"version": Version}, 0); err != nil {
+		slog.Warn("record start", "err", err)
+	}
 	// 搜索索引在后台读进内存；读不成也不要紧，第一次搜索时会再读。
 	go func() {
 		if err := shelf.libraries.WarmSearch(ctx); err != nil && ctx.Err() == nil {

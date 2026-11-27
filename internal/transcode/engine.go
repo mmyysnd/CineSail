@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -51,8 +50,11 @@ type Engine struct {
 	serial      uint64
 	closed      bool
 	lastDiskLog time.Time
-	load        func(context.Context, string) []int64
-	save        func(context.Context, string, []int64)
+	// sized 与 sizedAt 是上一次量到的缓存占用及其时间（见 Stats）。
+	sized   int64
+	sizedAt time.Time
+	load    func(context.Context, string) []int64
+	save    func(context.Context, string, []int64)
 }
 
 func failure(status int, code, message string) error {
@@ -226,16 +228,7 @@ func (engine *Engine) hardware() string {
 func (engine *Engine) capacity(mode string, except *Job) error {
 	limit := 8
 	if mode == "video" {
-		limit = 0
-		if engine.store != nil {
-			limit = engine.store.GetInt("transcode.max_video")
-		}
-		if limit == 0 {
-			limit = max(1, runtime.NumCPU()/4)
-			if engine.hardware() != "software" {
-				limit = 3
-			}
-		}
+		limit = engine.videoLimit()
 	}
 	for _, other := range engine.jobs {
 		if other != except && other.reserved.Load() && (mode == "video") == (other.spec.Mode == "video") {
@@ -271,10 +264,7 @@ func (engine *Engine) capacity(mode string, except *Job) error {
 }
 
 func (engine *Engine) cacheFull() bool {
-	limit := int64(20) << 30
-	if engine.store != nil {
-		limit = int64(engine.store.GetInt("transcode.cache_limit_gb")) << 30
-	}
+	limit := engine.cacheLimit()
 	var size int64
 	err := filepath.WalkDir(engine.root, func(_ string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {

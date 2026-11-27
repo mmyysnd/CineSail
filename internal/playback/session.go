@@ -76,6 +76,8 @@ type session struct {
 	src          source
 	device       string
 	client       string
+	// view 是后台"正在播放"要显示的内容。
+	view display
 	// failure 是最近一次远端片源出的问题。
 	failure string
 	retries int
@@ -100,8 +102,10 @@ type Service struct {
 	Catalog  *library.Service
 	Settings *settings.Store
 
-	mu            sync.Mutex
-	sessions      map[string]*session
+	mu       sync.Mutex
+	sessions map[string]*session
+	// terminated 是最近被管理员结束的会话，过了 idleLifetime 就忘掉。
+	terminated    map[string]endedSession
 	now           func() time.Time
 	upstream      *http.Client
 	stop          chan struct{}
@@ -153,6 +157,13 @@ func (s *Service) watch() {
 func (s *Service) sweep() {
 	deadline := s.now().Add(-idleLifetime)
 	s.endWhere(func(sess *session) bool { return sess.lastActive.Before(deadline) })
+	s.mu.Lock()
+	for id, ended := range s.terminated {
+		if ended.at.Before(deadline) {
+			delete(s.terminated, id)
+		}
+	}
+	s.mu.Unlock()
 }
 
 // endWhere 结束符合条件的会话。
@@ -225,7 +236,14 @@ func (sess *session) owns(owner Owner) bool {
 // find 取出请求者自己的会话并记一次活动。调用时必须持有锁。
 func (s *Service) find(owner Owner, id string) (*session, error) {
 	sess := s.sessions[id]
-	if sess == nil || !sess.owns(owner) {
+	if sess == nil {
+		// 被管理员结束的会话：只告诉它原来的主人。
+		if ended, ok := s.terminated[id]; ok && (&session{owner: ended.owner}).owns(owner) {
+			return nil, sessionTerminated()
+		}
+		return nil, sessionNotFound()
+	}
+	if !sess.owns(owner) {
 		return nil, sessionNotFound()
 	}
 	if s.now().Sub(sess.lastActive) > idleLifetime {

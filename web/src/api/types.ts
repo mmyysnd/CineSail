@@ -436,3 +436,133 @@ export interface PlaybackProgress {
   /** 此刻选着的文本字幕（ref 或 off）。 */
   subtitle?: string
 }
+
+// ── 管理后台
+
+export interface LibraryList {
+  items: Library[]
+  total: number
+  /** 每天定时扫描的时间（HH:MM，服务器时区）。 */
+  dailyScanTime: string
+}
+
+export type TaskName = 'cache_cleanup' | 'db_backup' | 'session_cleanup' | 'media_check' | 'db_optimize'
+
+export interface TaskSchedule {
+  every: 'hour' | 'day' | 'week' | 'month'
+  /** HH:MM，服务器时区。 */
+  time?: string
+  /** 只用于 week：0 是周日。 */
+  weekday?: number
+  /** 只用于 month：每月几日。 */
+  day?: number
+}
+
+export interface TaskState {
+  name: TaskName
+  schedule: TaskSchedule
+  /** 为假表示不按计划执行（自动备份被关掉了），仍然可以手动执行。 */
+  enabled: boolean
+  running: boolean
+  /** 到了时间但有人正在观看，推迟了。 */
+  deferred: boolean
+  lastStartedAt?: number
+  lastFinishedAt?: number
+  lastStatus?: 'ok' | 'failed' | 'skipped'
+  lastDetail?: Record<string, unknown>
+  nextRunAt?: number
+  /** 只有数据库备份有：保留多少份自动备份。 */
+  keep?: number
+}
+
+export interface ActivityEntry {
+  id: number
+  at: number
+  level: 'info' | 'warn' | 'error'
+  type: string
+  params: Record<string, unknown>
+}
+
+export interface RecentItem {
+  id: number
+  type: Kind
+  title: string
+  libraryId: number
+  libraryName: string
+  poster?: string
+  addedAt: number
+}
+
+export interface ConsoleStats {
+  movies: number
+  series: number
+  episodes: number
+  videos: number
+  users: number
+  online: number
+}
+
+export interface ConsoleOverview {
+  version: string
+  /** 程序启动的时间（Unix 秒）。 */
+  startedAt: number
+  stats: ConsoleStats
+  libraries: Library[]
+  tasks: TaskState[]
+  activity: ActivityEntry[]
+  recent: RecentItem[]
+}
+
+/** 正在播放的一次会话。里面没有文件路径与远端地址。 */
+export interface PlaybackSession {
+  id: string
+  itemId: number
+  title: string
+  subtitle?: string
+  poster?: string
+  mode: PlayMode
+  remote: boolean
+  proxied: boolean
+  live: boolean
+  device?: string
+  client?: string
+  ip: string
+  positionMs: number
+  durationMs?: number
+  paused: boolean
+  startedAt: number
+  /** 片源的画面规格。 */
+  source?: PlaybackPicture
+  /** 实际送到浏览器的画面规格；不转码时与片源相同。 */
+  video?: PlaybackPicture
+  audio?: { codec: string; channels: number }
+  /** 访客没有这一项。 */
+  user?: { id: number; username: string; displayName: string }
+}
+
+/** 一个系统状态采样点；读不到的指标缺省。 */
+export interface SystemSample {
+  at: number
+  /** 0–100。 */
+  cpu?: number
+  memoryUsed?: number
+  uploadBps?: number
+}
+
+export interface TranscodeStats {
+  /** 为假表示没有找到 FFmpeg。 */
+  available: boolean
+  video: number
+  videoLimit: number
+  hardware: 'software' | 'nvenc' | 'qsv' | 'vaapi' | 'videotoolbox'
+  cacheBytes: number
+  cacheLimitBytes: number
+}
+
+export interface ConsoleLive {
+  sessions: PlaybackSession[]
+  system: { memoryTotal: number; samples: SystemSample[] }
+  transcode: TranscodeStats
+  scans: LibraryScanState[]
+  tasks: TaskState[]
+}

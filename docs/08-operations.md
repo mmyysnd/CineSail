@@ -121,6 +121,26 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 - 定时扫描（`scan.daily_time`）与文件监听属于扫描器，不在本表，见 `06-media-library.md` 第 11.3 节；后台"媒体扫描"模块展示其状态。
 - 插件声明的定时任务由同一个调度器执行，展示在插件自己的面板里，不出现在本表。
 
+实现细则（阶段 8）：
+
+- 调度器没有定时轮询：算出最近一个任务的时间后一直休眠到那时；`backup.time`、`backup.enabled` 改了会立刻重排数据库备份的时间。到了时间的任务一个接一个执行，不并行。
+- "错过了上一次计划时间"按 `task_state.next_run_at` 判断：记下的下一次时间已经过去，说明服务当时没在运行。从没安排过的任务（全新安装）不算错过，按正常周期开始。
+- 手动执行（`POST /api/console/tasks/:name/run`）不看开关，也不避让播放：自动备份关着时照样可以手动备份一次，`db_optimize` 被推迟时手动执行后回到正常周期。任务正在执行时再次触发返回 `409 conflict`。
+- 结果有三种：`ok`、`failed`、`skipped`（这一次因故没有做，目前只有磁盘空间不足时的自动备份）。任务里的意外崩溃只算一次失败。
+- `cache_cleanup`：图片与字幕缓存超过上限时删到上限的九成为止，免得每小时都要删一点；"最近访问时间"取访问时间与修改时间里较晚的一个（有的磁盘不记访问时间）。缓存目录里以 `.` 开头、放了超过 1 小时的临时文件一并删掉。转码目录的清理交给播放服务：只删此刻没有对应播放会话的目录。
+- `db_backup`：只按文件名认自动备份（`cinesail-YYYYMMDD-HHMMSS.db`），手动备份与迁移前备份不会被它清掉。
+- `session_cleanup` 对观看历史的处理：超过 `history.retention_days` 的记录移出观看历史（清掉最近观看时间）；已经看完的条目同时清掉续播位置，没看完的保留续播位置；"已看"标记与收藏都不动。`history.retention_days` 为 0 表示不清理。
+- `media_check` 删除生成物时只认 `metadata/items/` 与 `metadata/subtitles/` 下名字是编号、而数据库里已经没有这个编号的文件夹；名字不是编号的一律不动。清除记录与删除生成物在同一个写事务里进行。**它不碰媒体文件夹**，对分类文件夹只做读取检查。
+- 各任务记进 `task_state.last_detail` 的明细（概览里"上次"那一行据此生成）：
+
+| 任务 | 明细 |
+|---|---|
+| `cache_cleanup` | `transcodeDirs`、`images`、`subtitles`（各删了多少项）、`freedBytes` |
+| `db_backup` | `file`、`sizeBytes`、`removed`（清掉的旧备份数）；跳过时 `reason: "disk_low"` |
+| `session_cleanup` | `sessions`、`history`、`activity`、`pluginData`（各清了多少条） |
+| `media_check` | `items`、`files`、`artifacts`（清掉的条目、文件记录、生成物）、`folders`（此刻读不到的文件夹数） |
+| `db_optimize` | `vacuumed`、`pages`、`freePages` |
+
 ## 6. 资源管理
 
 目标：低配置机器上流畅；高配置机器上撑得住多人；长时间运行不需要人工干预。
@@ -129,6 +149,8 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 
 - 没有人播放、没有扫描时，系统里只有主程序一个进程，不存在任何 FFmpeg 进程。
 - 没有定时轮询类的后台工作：调度器按下一次任务时间休眠；文件监听由系统事件驱动；系统状态采样（CPU、内存、网络）**只在有管理员打开后台概览页时进行**，无人查看 60 秒后停止。
+  - 采样由 `internal/sysinfo` 完成：第一次有人读取时开始，每 3 秒一个点，最多留 60 个点（3 分钟）；最后一次读取 60 秒后停止并清空。概览页在浏览器标签页不可见时不请求，所以切到别的标签页同样会让采样停下。
+  - 上行速率是本机全部非回环网卡的发送速率，不只是 CineSail 自己的流量。Linux 读 `/proc`，Windows 读系统接口；其他系统（macOS，只用于开发）读不到这些指标，界面对读不到的指标显示"—"。
 - 搜索索引只保留标题与人名的归一化字符串（一万个条目约几 MB）。
 - 数据库页缓存上限 32 MB（`PRAGMA cache_size`）；图片缩放在使用后立即释放大缓冲。
 
@@ -234,7 +256,7 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 | 类型 | 级别 | 示例文案（中文） |
 |---|---|---|
 | `scan.done` | info | 「电影」扫描完成：新增 12，更新 3，移除 0 |
-| `scan.failed` / `scan.folder_unavailable` | warn | 「剧集」的文件夹当前不可用：/media/tv |
+| `scan.failed` / `scan.folder_unavailable` / `scan.watch_unavailable` | warn | 「剧集」的文件夹当前不可用：/media/tv ／ 「剧集」暂时无法监听文件变更 |
 | `item.added` | info | 新增《流浪地球》（同一次扫描新增较多时合并为一条"新增 12 部影片"） |
 | `auth.login` / `auth.locked` | info / warn | admin 登录 · 来自 203.0.113.8 ／ 登录尝试过多，已暂停 15 分钟 |
 | `user.created` / `user.deleted` / `user.password_reset` | info | 新建用户 lin |
@@ -242,14 +264,16 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 | `library.created` / `library.deleted` | info | 新建分类「动画」 |
 | `plugin.installed` / `plugin.enabled` / `plugin.disabled` / `plugin.removed` / `plugin.error` | info / error | 插件「TMDB」因连续出错已自动停用 |
 | `playback.failed` | warn | 《盗梦空间》播放失败：视频处理失败 |
-| `transcode.hw_fallback` | warn | 硬件加速不可用，已改用软件编码 |
+| `playback.hardware_fallback` / `playback.transcode_timeout` / `playback.tonemap_unavailable` / `playback.cache_disk_low` | warn | 硬件加速不可用，已改用软件编码 ／ 一个转码任务长时间没有进展，已停止 ／ 缓存目录剩余空间不足，暂时无法转码 |
 | `task.failed` | error | 自动维护「数据库备份」执行失败 |
-| `disk.low` | warn / error | 缓存目录剩余空间不足 |
+| `disk.low` | error | 数据目录剩余空间不足，已暂停自动备份（缓存目录不足记的是 `playback.cache_disk_low`） |
 | `settings.changed` | info | 设置已更新：访问 |
 | `system.started` | info | CineSail 0.1.0 已启动 |
 
 - 不记录：正常的播放开始与结束（"正在播放"是实时模块）、普通用户的浏览行为。
 - 活动里出现的 IP 是识别后的真实 IP。
+- 截至阶段 8 实际会记下的类型：`scan.*`、`auth.login`、`auth.locked`、`user.created`、`library.created`、`library.deleted`、`task.failed`、`disk.low`、`system.started` 与四种 `playback.*` 警告。表里其余的类型随对应功能加入（`item.added`、`playback.failed`、用户与访客、设置在阶段 9 与 10，插件在阶段 11）。界面遇到还不认识的类型时显示"系统记录了一条事件：类型名"，不会空着。
+- 参数：与分类有关的活动只存 `libraryId`，分类的名称由接口按现在的名称补上（`libraryName`）——改了名的分类在旧活动里显示新名字，已移除的分类显示"已移除的分类"；`library.created` 与 `library.deleted` 另存当时的名称（`name`）。`task.failed` 存任务名（`task`），`system.started` 存版本号（`version`）。
 
 ## 10. 检查更新
 

@@ -67,6 +67,43 @@ func (s *Store) Record(ctx context.Context, level, eventType string, params map[
 	return tx.Commit()
 }
 
+// Entry 是一条活动记录。只有类型与参数，文案由界面按语言生成。
+type Entry struct {
+	ID    int64  `json:"id"`
+	At    int64  `json:"at"`
+	Level string `json:"level"`
+	Type  string `json:"type"`
+	// Params 始终是一个对象（没有参数时为空对象）。
+	Params map[string]any `json:"params"`
+}
+
+// List 从新到旧返回一页活动记录与总数。
+func (s *Store) List(ctx context.Context, offset, limit int) ([]Entry, int, error) {
+	var total int
+	if err := s.database.Read.QueryRowContext(ctx, "SELECT COUNT(*) FROM activity").Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count activity: %w", err)
+	}
+	rows, err := s.database.Read.QueryContext(ctx, "SELECT id,ts,level,type,coalesce(params,'') FROM activity ORDER BY id DESC LIMIT ? OFFSET ?", limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read activity: %w", err)
+	}
+	defer rows.Close()
+	list := []Entry{}
+	for rows.Next() {
+		var entry Entry
+		var raw string
+		if err = rows.Scan(&entry.ID, &entry.At, &entry.Level, &entry.Type, &raw); err != nil {
+			return nil, 0, fmt.Errorf("read activity: %w", err)
+		}
+		// 读不懂的参数当作没有：一条记录坏了不该让整页打不开。
+		if json.Unmarshal([]byte(raw), &entry.Params) != nil || entry.Params == nil {
+			entry.Params = map[string]any{}
+		}
+		list = append(list, entry)
+	}
+	return list, total, rows.Err()
+}
+
 func sanitize(value any) (any, error) {
 	switch v := value.(type) {
 	case map[string]any:

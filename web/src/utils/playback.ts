@@ -18,6 +18,7 @@ const reasons: Record<string, MessageKey> = {
   media_error: 'pl.err.media_error',
   network: 'pl.err.network',
   not_found: 'pl.err.not_found',
+  session_terminated: 'pl.err.session_terminated',
   rate_limited: 'pl.err.busy',
   internal: 'pl.err.other',
 }

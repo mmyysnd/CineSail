@@ -3,18 +3,21 @@
 // 播放功能做好之前没有地方产生观看记录，"我的 → 观看历史"只看得到空状态。
 // 这个工具往一个验证用的数据目录里放几条演示用的个人数据：观看记录（今天、昨天、几天前、更早各有一些，
 // 有看到一半的也有看完的）和几个收藏，用来查看"我的"两个页签有内容时的样子，以及逐条移除与清空。
+// 加上 --add-user 时改做另一件事：建一个普通用户（验证"普通用户进不了管理后台"用；用户管理页做好之前没有别的办法建账户）。
 // 它只写数据目录里的数据库，不碰媒体文件夹；不会被编进正式程序。
 package main
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"time"
 
+	"github.com/mmyysnd/CineSail/internal/auth"
 	"github.com/mmyysnd/CineSail/internal/db"
 )
 
@@ -46,6 +49,9 @@ var plan = []struct {
 func run() error {
 	dataDir := flag.String("data", "", "验证用的数据目录")
 	username := flag.String("user", "admin", "给哪个账户放演示数据")
+	addUser := flag.String("add-user", "", "只建一个普通用户（用户名），不放演示数据")
+	password := flag.String("password", "", "与 --add-user 一起用：这个用户的密码")
+	display := flag.String("display", "", "与 --add-user 一起用：显示名称（不写则与用户名相同）")
 	flag.Parse()
 	if *dataDir == "" {
 		return errors.New("请指定数据目录：go run ./tools/demodata --data <数据目录>")
@@ -56,6 +62,9 @@ func run() error {
 		return err
 	}
 	defer database.Close()
+	if *addUser != "" {
+		return createUser(ctx, database, *addUser, *display, *password)
+	}
 
 	var userID int64
 	if err = database.Read.QueryRowContext(ctx, "SELECT id FROM users WHERE username=?", *username).Scan(&userID); err != nil {
@@ -146,6 +155,30 @@ func run() error {
 		return err
 	}
 	fmt.Printf("已为账户 %s 放入 %d 条演示用的观看记录和 %d 个收藏。\n", *username, written, favorites)
+	return nil
+}
+
+// createUser 建一个普通用户，权限与新注册的用户相同。
+func createUser(ctx context.Context, database *db.DB, username, display, password string) error {
+	if fields := auth.ValidateCredentials(username, password); len(fields) > 0 {
+		return fmt.Errorf("用户名或密码不符合要求：%v", fields)
+	}
+	if display == "" {
+		display = username
+	}
+	hash, err := auth.HashPassword(ctx, password)
+	if err != nil {
+		return err
+	}
+	policy, err := json.Marshal(auth.DefaultPolicy())
+	if err != nil {
+		return err
+	}
+	if _, err = database.Write.ExecContext(ctx, "INSERT INTO users(username,display_name,password_hash,role,policy,created_at) VALUES(?,?,?,'user',?,?)",
+		username, display, hash, string(policy), time.Now().Unix()); err != nil {
+		return err
+	}
+	fmt.Println("已建立普通用户 " + username + "。")
 	return nil
 }
 

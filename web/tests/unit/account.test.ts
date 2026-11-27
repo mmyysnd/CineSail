@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Bootstrap, SessionUser } from '@/api/types'
-import { routeRedirect } from '@/router'
+import { consoleNext, routeRedirect } from '@/router'
 import { safeNext } from '@/utils/account'
 
 const user: SessionUser = {
@@ -42,6 +42,47 @@ describe('account routes', () => {
     expect(routeRedirect({ ...state, user, canBrowse: true }, '/login', '/login', '/item/12')).toBe(
       '/item/12',
     )
+  })
+})
+
+describe('console routes', () => {
+  const ordinary = { ...state, user: { ...user, role: 'user' as const }, canBrowse: true }
+  const admin = { ...state, user, canBrowse: true }
+  it('keeps everyone but administrators at the console sign-in', () => {
+    for (const visitor of [state, { ...state, canBrowse: true }, ordinary]) {
+      expect(routeRedirect(visitor, '/console')).toBe('/console/login?next=%2Fconsole')
+      expect(routeRedirect(visitor, '/console/libraries', '/console/libraries?new=1')).toBe(
+        '/console/login?next=%2Fconsole%2Flibraries%3Fnew%3D1',
+      )
+      expect(routeRedirect(visitor, '/console/login')).toBeUndefined()
+    }
+  })
+  it('lets an administrator in and skips the sign-in page', () => {
+    expect(routeRedirect(admin, '/console')).toBeUndefined()
+    expect(routeRedirect(admin, '/console/libraries')).toBeUndefined()
+    expect(routeRedirect(admin, '/console/login')).toBe('/console')
+    expect(routeRedirect(admin, '/console/login', '/console/login', '/console/libraries')).toBe(
+      '/console/libraries',
+    )
+  })
+  it('asks for a new password before the console when the password is temporary', () => {
+    const temporary = { ...admin, user: { ...user, mustChangePassword: true } }
+    expect(routeRedirect(temporary, '/console')).toBe('/me/password')
+  })
+  it('only returns to addresses inside the console after signing in', () => {
+    expect(consoleNext('/console/libraries?new=1')).toBe('/console/libraries?new=1')
+    expect(consoleNext('/console')).toBe('/console')
+    for (const raw of [
+      undefined,
+      '/',
+      '/item/3',
+      '/console/login',
+      '/console/login?next=/console',
+      '/consolex',
+      '//evil.example/console',
+      'https://evil.example/console',
+    ])
+      expect(consoleNext(raw)).toBe('/console')
   })
 })
 

@@ -4,6 +4,8 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 let locks = 0
+/** 打开着的弹出层，后打开的在后面。键盘只交给最上面那一个：抽屉里再弹出对话框时，Esc 只关对话框。 */
+const stack: symbol[] = []
 function lockScroll(on: boolean) {
   locks = Math.max(0, locks + (on ? 1 : -1))
   document.documentElement.classList.toggle('modal-open', locks > 0)
@@ -17,8 +19,10 @@ function lockScroll(on: boolean) {
 export function useModal(open: Ref<boolean>, panel: Ref<HTMLElement | null>, close: () => void) {
   let returnTo: HTMLElement | null = null
   let active = false
+  const id = Symbol('modal')
 
   function onKey(e: KeyboardEvent) {
+    if (stack[stack.length - 1] !== id) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -49,9 +53,10 @@ export function useModal(open: Ref<boolean>, panel: Ref<HTMLElement | null>, clo
   function enter() {
     if (active) return
     active = true
+    stack.push(id)
     returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null
     lockScroll(true)
-    // 用捕获阶段：弹出层叠在别的弹出层上时，最上面的先处理。
+    // 用捕获阶段：赶在页面里其他按键处理之前。
     document.addEventListener('keydown', onKey, true)
     void nextTick(() => {
       const box = panel.value
@@ -62,6 +67,8 @@ export function useModal(open: Ref<boolean>, panel: Ref<HTMLElement | null>, clo
   function leave() {
     if (!active) return
     active = false
+    const at = stack.indexOf(id)
+    if (at >= 0) stack.splice(at, 1)
     lockScroll(false)
     document.removeEventListener('keydown', onKey, true)
     returnTo?.focus()

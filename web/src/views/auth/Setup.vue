@@ -353,6 +353,7 @@ async function skip() {
           <h1 tabindex="-1">{{ t('setup.doneT') }}</h1>
           <p>{{ t(skipped ? 'setup.doneSkip' : 'setup.doneD') }}</p>
           <Btn variant="solid" size="lg" block to="/">{{ t('setup.enter') }}</Btn>
+          <Btn size="lg" block to="/console">{{ t('setup.console') }}</Btn>
         </div>
       </div>
       <div v-if="step < 4" class="auth-foot">

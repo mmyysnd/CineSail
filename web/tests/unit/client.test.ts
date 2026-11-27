@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, post, request } from '@/api/client'
+import { ApiError, onApiError, post, request } from '@/api/client'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,6 +41,24 @@ describe('API client', () => {
       retryAfter: 900,
       message: 'rate_limited',
     })
+  })
+  it('reports a refused console request so the app can leave the console', async () => {
+    const seen: string[] = []
+    onApiError((error, path) => seen.push(error.code + ' ' + path))
+    const refuse = () =>
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(new Response(JSON.stringify({ error: { code: 'forbidden' } }), { status: 403 })),
+      )
+    refuse()
+    await expect(request('/api/console/overview')).rejects.toMatchObject({ code: 'forbidden' })
+    refuse()
+    // 前台的"无权执行"（例如没有转码权限）不是登录状态的问题，不触发全局处理。
+    await expect(request('/api/playback/start')).rejects.toMatchObject({ code: 'forbidden' })
+    expect(seen).toEqual(['forbidden /api/console/overview'])
+    onApiError(() => {})
   })
   it('accepts an empty successful response', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))

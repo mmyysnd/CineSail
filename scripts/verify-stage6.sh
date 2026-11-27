@@ -94,7 +94,8 @@ add_library() {
     api -X POST "$base/api/console/libraries" --data-binary @- >/dev/null
 }
 add_library "剧集" series "\"$showcase_root/series\",\"$play_root/series\""
-add_library "纪录片" movie "\"$showcase_root/docs\""
+# 阶段 8 把"纪录片"留给主人在后台亲手新建，好看一遍新建、扫描、出现在前台导航的全过程。
+if [ "$stage" != 8 ]; then add_library "纪录片" movie "\"$showcase_root/docs\""; fi
 add_library "影像" video "\"$showcase_root/videos\""
 if [ "$stage" = 7 ]; then add_library "播放实验" video "\"$play_root/matrix\""; fi
 
@@ -108,9 +109,16 @@ for _ in $(seq 1 300); do
 done
 rm -f "$cookies"
 
+# 阶段 8：再备一个普通用户，用来试"普通用户进不了管理后台"（用户管理页要到下一个阶段才有）。
+viewer="viewer"
+if [ "$stage" = 8 ]; then
+  go run ./tools/demodata --data "$data_dir" --add-user "$viewer" --display "Viewer" --password "$password" >/dev/null
+fi
+
 echo
 echo "验证地址：http://localhost:$port"
 echo "管理员账户：$username    密码：$password"
+if [ "$stage" = 8 ]; then echo "普通用户：  $viewer   密码：$password"; fi
 if [ "$guest" = true ]; then
   echo "访客观看：已开启（不登录也能播放；访客不记进度，也没有“继续观看”）"
 else
@@ -133,6 +141,24 @@ if [ "$stage" = 7 ]; then
   echo "  搜电影“双轨航线”：播放后暂停在 9 秒，切换标准版和剧场版，位置与暂停状态应保持。"
   echo "  HEVC 和 AC-3 的方式取决于浏览器支持；remote-HLS 是远端播放列表，管理员使用站内代理。"
   echo "  用手机验证：将 HOST=0.0.0.0 和 REMOTE_HOST=这台电脑的局域网IP 加在启动命令前。"
+fi
+if [ "$stage" = 8 ]; then
+  echo
+  echo "管理后台怎么试："
+  echo "  1. 在地址栏打开 http://localhost:$port/console ：没登录时出现的是后台自己的登录页，用管理员账户登录。"
+  echo "     （前台任何地方都没有去后台的入口，只能自己输入这个地址。）"
+  echo "  2. 概览页：片库统计、服务器状态（CPU、内存、上行，每 3 秒更新一次）、媒体扫描、自动维护、最近活动、最近入库。"
+  echo "  3. 另开一个浏览器窗口播放影片（搜“长夜航行”；搜“旧胶片”会用到视频转码），回到概览看“正在播放”。"
+  echo "     点会话右边的 × 可以终止这次播放：另一个窗口里的播放器会在十秒内停下，并说明是管理员结束的。"
+  echo "  4. “自动维护”每一行右边的三角按钮是立即执行，执行完会在这一行显示结果。"
+  echo "  5. 媒体分类页：点“新建分类”，名称填“纪录片”，内容形态选“电影”，文件夹填下面这一行（也可以点“浏览”逐层找到它）："
+  echo "       $showcase_root/docs"
+  echo "     点“添加并扫描”后卡片上会出现扫描进度；完成后回到前台，导航里多出“纪录片”。"
+  echo "  6. 拖动卡片右上角的把手调整顺序，再看前台导航的顺序是否跟着变。"
+  echo "  7. 点一张分类卡片：可以改名、增减文件夹、开关扫描选项、立即扫描、移除分类（只删记录，不动磁盘上的文件）。"
+  echo "  8. 普通用户进不了后台：先退出，用 $viewer 登录前台，再打开 /console，会停在后台登录页并提示没有管理权限。"
+  echo "  9. 把浏览器窗口拉窄看平板和手机上的布局；用手机看时把 HOST=0.0.0.0 加在启动命令前，"
+  echo "     再用手机打开 http://这台电脑的局域网IP:$port/console 。"
 fi
 echo
 echo "本次数据目录：$data_dir"

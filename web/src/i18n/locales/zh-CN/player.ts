@@ -51,6 +51,7 @@ const messages = {
   'pl.err.media_error': '当前浏览器无法播放这个视频。',
   'pl.err.network': '网络连接中断了。网络恢复后会自动继续播放。',
   'pl.err.not_found': '这个视频不存在，或者已经被移除。',
+  'pl.err.session_terminated': '管理员结束了这次播放。',
   'pl.err.other': '播放没有成功，请稍后再试。',
 }
 
