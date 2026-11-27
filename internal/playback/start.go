@@ -231,7 +231,7 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (i
 	now := s.now()
 	lifetime, cancelSource := context.WithCancel(context.Background())
 	p.src.lifetime = lifetime
-	sess := &session{id: id, owner: caller.Owner, itemID: item.Card.ID, live: p.live, mode: p.mode, src: p.src, createdAt: now, lastActive: now, positionMs: start, subtitleRef: p.sub, lastWrite: now}
+	sess := &session{id: id, owner: caller.Owner, itemID: item.Card.ID, itemType: item.Card.Type, title: item.Card.Title, live: p.live, mode: p.mode, src: p.src, createdAt: now, lastActive: now, positionMs: start, subtitleRef: p.sub, lastWrite: now}
 	sess.cancelSource = cancelSource
 	sess.remember = req.AudioIndex != nil || req.VersionID != 0 || req.Subtitle != ""
 	sess.device, sess.client = describeClient(caller.UserAgent)
@@ -245,6 +245,7 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (i
 	if first {
 		s.wakeWatch()
 	}
+	s.emit("playback.started", sess, map[string]any{"mode": p.mode.String(), "remote": p.src.remote})
 	slog.Info("playback started", "item", item.Card.ID, "mode", p.mode.String(), "remote", p.src.remote, "proxied", p.src.proxied, "user", caller.Owner.UserID)
 	return s.address(p.info, id, p.src), nil
 }
@@ -533,8 +534,12 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 			}
 		}
 	default:
-		// 不是可以直接播放的地址：要由"播放解析"插件处理，现在没有插件认领它。
-		return plan{}, playError(422, "unresolvable", "this link needs a resolver plugin")
+		// 不是可以直接播放的地址：由认领它的"播放解析"插件换成真实地址（见 resolve.go）。
+		entry, err := s.resolve(ctx, file, caller.UserAgent, caller.Policy.Proxy, sel.choice.HasFailed)
+		if err != nil {
+			return plan{}, err
+		}
+		s.useResolved(&src, &file, entry, caller.UserAgent, caller.Policy.Proxy)
 	}
 	facts := Source{Kind: "file", Remote: src.remote, Container: file.Container, VideoCodec: file.VideoCodec, BitDepth: file.BitDepth, HDR: file.HDR, Width: file.Width, Height: file.Height, Bitrate: file.Bitrate, AudioCodec: file.AudioCodec, AudioIsDefault: true}
 	src.durationMs = file.DurationMs
@@ -546,7 +551,7 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		facts.Kind = "live"
 	}
 	if src.remote && facts.Kind == "file" && sel.position > 0 {
-		supported, probeErr := s.remoteRange(ctx, src.target)
+		supported, probeErr := s.remoteRange(ctx, src)
 		facts.NoRange = probeErr == nil && !supported
 	}
 	if !src.remote {
@@ -690,9 +695,18 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	if decision.Mode != Direct {
 		// 远端片源直接播放失败后再来：先分清是地址本身不通，还是确实需要服务器处理。
 		if src.remote && file.TargetKind != "live" && sel.choice.HasFailed {
-			if _, err := s.remoteRange(ctx, src.target); err != nil {
+			if _, err := s.remoteRange(ctx, src); err != nil {
 				return plan{}, err
 			}
+		}
+		// 解析时说的是"浏览器直连"，实际要经由服务器：按服务器访问的条件重新解析一次。
+		if src.origin != nil && !src.origin.proxied {
+			entry, err := s.resolve(ctx, src.origin.file, caller.UserAgent, true, false)
+			if err != nil {
+				return plan{}, err
+			}
+			src.origin.proxied = true
+			src.target, src.headers = entry.result.URL, entry.result.Headers
 		}
 		if s.engine == nil || s.prober == nil || s.prober.FFmpeg == "" {
 			return plan{}, engineUnavailable(decision.Mode)
@@ -701,7 +715,7 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		if src.remote {
 			input = src.target
 		}
-		spec := transcode.Spec{Input: input, Mode: decision.Mode.String(), Quality: src.quality, Remote: src.remote, Live: live, Fingerprint: src.cacheKey, VideoCodec: file.VideoCodec, HDR: file.HDR, BitDepth: file.BitDepth, Width: file.Width, Height: file.Height, MaxWidth: sel.caps.MaxWidth, MaxHeight: sel.caps.MaxHeight, AudioIndex: chosen, Channels: file.Channels, FPS: file.FPS, Bitrate: file.Bitrate, DurationMs: file.DurationMs, MaxBitrateKbps: caller.Policy.MaxBitrateKbps, SubtitleIndex: -1}
+		spec := transcode.Spec{Input: input, Mode: decision.Mode.String(), Quality: src.quality, Remote: src.remote, Headers: headerLines(src.headers), Live: live, Fingerprint: src.cacheKey, VideoCodec: file.VideoCodec, HDR: file.HDR, BitDepth: file.BitDepth, Width: file.Width, Height: file.Height, MaxWidth: sel.caps.MaxWidth, MaxHeight: sel.caps.MaxHeight, AudioIndex: chosen, Channels: file.Channels, FPS: file.FPS, Bitrate: file.Bitrate, DurationMs: file.DurationMs, MaxBitrateKbps: caller.Policy.MaxBitrateKbps, SubtitleIndex: -1}
 		ordinal := 0
 		for _, track := range file.Streams {
 			if track.Type != "video" {
@@ -730,6 +744,10 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 			return plan{}, playError(502, "source_unreachable", "remote address is not usable")
 		}
 		src.proxied = caller.Policy.Proxy
+		// 必须附带请求头的地址只能由服务器去访问，浏览器无法直连。
+		if !src.proxied && len(src.headers) > 0 {
+			return plan{}, playError(403, "proxy_required", "this source can only be played through the server relay")
+		}
 		// 站点走 HTTPS 而远端是 HTTP：浏览器会拦下直连，只能经服务器中继。
 		if !src.proxied && caller.Secure && strings.EqualFold(parsed.Scheme, "http") {
 			return plan{}, playError(403, "proxy_required", "this source can only be played through the server relay")
@@ -759,6 +777,7 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		info.Versions = append(info.Versions, VersionInfo{ID: f.ID, Label: f.Label})
 	}
 	info.Item = describeItem(item)
+	info.SubtitleSearch = s.canSearchSubtitles(caller.Owner)
 	return plan{info: info, src: src, mode: decision.Mode, live: live, sub: subtitle}, nil
 }
 
@@ -813,13 +832,14 @@ func contentType(container string) string {
 }
 
 // reachable 用一次很小的范围请求确认远端地址还通不通。地址来自服务端保存的 .strm，不来自浏览器。
-func (s *Service) remoteRange(ctx context.Context, target string) (bool, error) {
+func (s *Service) remoteRange(ctx context.Context, src source) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.target, nil)
 	if err != nil {
 		return false, playError(502, "source_unreachable", "remote address is not usable")
 	}
+	src.applyHeaders(req)
 	req.Header.Set("Range", "bytes=0-0")
 	resp, err := s.upstream.Do(req)
 	if err != nil {

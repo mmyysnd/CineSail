@@ -158,7 +158,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		for path, entry := range inv.Entries {
 			allEntries[path] = entry
 		}
-		recognized := Recognize(root, kind, inv.Files, localMeta)
+		recognized := RecognizeWith(root, kind, inv.Files, localMeta, e.analyzer(ctx))
 		items = append(items, recognized.Items...)
 		report.Warnings = append(report.Warnings, recognized.Warnings...)
 	}
@@ -259,6 +259,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	seenIDs := map[int64]bool{}
 	probeIDs := []int64{}
 	newCount, newTitle := 0, ""
+	addedIDs := []int64{}
 	now := time.Now().UTC().Unix()
 	for batchStart := 0; batchStart < len(items); {
 		if err = e.waitForSpace(ctx, id); err != nil {
@@ -341,6 +342,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 					}
 					desired[key] = itemID
 					report.Added++
+					addedIDs = append(addedIDs, itemID)
 					if item.Type == "movie" || item.Type == "episode" || item.Type == "video" {
 						newCount++
 						newTitle = item.Title
@@ -476,6 +478,10 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	if err = e.refreshVersions(ctx, id, items, desired); err != nil {
 		return report, err
 	}
+	// 扫描重写过的条目：把插件此前补上的资料填回空缺（见 enrich.go）。
+	if err = e.reapplyPluginMeta(ctx, id, now); err != nil {
+		return report, err
+	}
 	if err = e.thumbnails(ctx, id, &report); err != nil {
 		return report, err
 	}
@@ -507,6 +513,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	if e.options.Changed != nil {
 		e.options.Changed(id)
 	}
+	e.announce(ctx, id, full, now, report, addedIDs)
 	return report, nil
 }
 func nullableID(value int64) any {

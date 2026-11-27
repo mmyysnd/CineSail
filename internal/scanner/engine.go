@@ -15,6 +15,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/activity"
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/media"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
@@ -30,6 +31,8 @@ type Options struct {
 	Transcoding func() bool
 	ProbeBudget *media.WorkBudget
 	Changed     func(int64)
+	// Plugins 是插件宿主；为 nil 时扫描与没有插件时完全一样。
+	Plugins *plugin.Manager
 }
 
 // Report is persisted after each completed scan; warnings never expose targets.
@@ -78,6 +81,12 @@ type Engine struct {
 	watched    map[string]map[int64]bool
 	stop       context.CancelFunc
 	wg         sync.WaitGroup
+
+	analysisMu sync.Mutex
+	analysis   map[string]analysis
+	enrichMu   sync.Mutex
+	enrichJobs []enrichJob
+	enrichWake chan struct{}
 }
 
 // NewEngine does no background work until Start is called.
@@ -88,7 +97,7 @@ func NewEngine(database *db.DB, store *settings.Store, options Options) *Engine 
 	if options.StartupDelay <= 0 {
 		options.StartupDelay = 60 * time.Second
 	}
-	return &Engine{database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg), pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{}, active: map[int64]runningScan{}, progress: map[int64]Progress{}, wake: make(chan struct{}, 1), watched: map[string]map[int64]bool{}, free: sysinfo.DiskFree, spaceRetry: 30 * time.Second}
+	return &Engine{database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg), pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{}, active: map[int64]runningScan{}, progress: map[int64]Progress{}, wake: make(chan struct{}, 1), enrichWake: make(chan struct{}, 1), watched: map[string]map[int64]bool{}, free: sysinfo.DiskFree, spaceRetry: 30 * time.Second}
 }
 
 // Start restores interrupted scans and watches before accepting file changes.
@@ -131,7 +140,8 @@ func (e *Engine) Start(ctx context.Context) error {
 	for _, id := range queued {
 		e.PublishQueued(id)
 	}
-	e.wg.Add(3)
+	e.wg.Add(4)
+	go func() { defer e.wg.Done(); e.enricher(workerCtx) }()
 	go func() { defer e.wg.Done(); e.worker(workerCtx) }()
 	go func() { defer e.wg.Done(); e.schedule(workerCtx) }()
 	go func() { defer e.wg.Done(); e.events(workerCtx) }()

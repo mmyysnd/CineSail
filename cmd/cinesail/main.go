@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/config"
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/media"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"golang.org/x/term"
 )
@@ -32,6 +34,7 @@ Usage:
   cinesail reset-password <username> [options]  Interactively set a new password
   cinesail backup [target] [options]  Back up the database while serving
   cinesail restore <backup> [options] Restore while the service is stopped
+  cinesail plugin validate <path>     Check a plugin folder or package before installing it
 
 Options (each also has an environment variable):
   --port <n>          CINESAIL_PORT       Listen port (default 7245)
@@ -40,6 +43,9 @@ Options (each also has an environment variable):
   --cache <dir>       CINESAIL_CACHE      Cache directory (default <data>/cache)
   --ffmpeg <path>     CINESAIL_FFMPEG     ffmpeg directory or executable (default: auto-detect)
   --log-level <lvl>   CINESAIL_LOG_LEVEL  debug, info, warn or error (default info)
+
+Plugin development:
+  CINESAIL_PLUGIN_DEV=<dir>   Load every subfolder of <dir> as an unpacked plugin and reload on change
 `
 
 func main() {
@@ -57,6 +63,8 @@ func run(args []string) int {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return 0
+	case "plugin":
+		return runPlugin(args)
 	case "serve", "version", "health", "reset-password", "backup", "restore":
 	default:
 		fmt.Fprintf(os.Stderr, "cinesail: unknown command %q\n\n%s", cmd, usage)
@@ -110,6 +118,32 @@ func run(args []string) int {
 	default:
 		return runServe(cfg)
 	}
+}
+
+// runPlugin 处理 plugin 子命令。目前只有 validate：校验一个插件目录或压缩包，不需要服务在运行。
+func runPlugin(args []string) int {
+	if len(args) != 2 || args[0] != "validate" {
+		fmt.Fprintln(os.Stderr, "usage: cinesail plugin validate <folder or package>")
+		return 2
+	}
+	report, err := plugin.Validate(args[1], app.Version)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid plugin:", err)
+		return 1
+	}
+	m := report.Manifest
+	fmt.Println(m.Name.In("en"), m.Version, "("+m.ID+")")
+	fmt.Println("  api version:", m.APIVersion)
+	fmt.Println("  provides:   ", strings.Join(m.Provides, ", "))
+	fmt.Println("  files:      ", report.Files, "("+strconv.FormatInt(report.Bytes, 10)+" bytes)")
+	if len(m.Permissions.Network) > 0 {
+		fmt.Println("  network:    ", strings.Join(m.Permissions.Network, ", "))
+	}
+	for _, warning := range report.Warnings {
+		fmt.Println("  warning:    ", warning)
+	}
+	fmt.Println("OK")
+	return 0
 }
 
 func runMaintenance(command, target string, cfg config.Config) int {

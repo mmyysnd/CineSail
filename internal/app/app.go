@@ -26,6 +26,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/images"
 	"github.com/mmyysnd/CineSail/internal/library"
 	"github.com/mmyysnd/CineSail/internal/playback"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 	"github.com/mmyysnd/CineSail/internal/scanner"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
@@ -52,6 +53,8 @@ type catalog struct {
 	// tasks 是自动维护的调度器，system 是系统状态采样器；测试里可以为空。
 	tasks  *tasks.Scheduler
 	system *sysinfo.Sampler
+	// plugins 是插件宿主；测试里可以为空。
+	plugins *plugin.Manager
 	// started 是程序启动的时间。
 	started time.Time
 }
@@ -90,9 +93,13 @@ func handler(database *db.DB, store *settings.Store, cfg config.Config, c catalo
 	}
 	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService, Playback: c.playback,
 		Tasks: c.tasks, System: c.system, Activity: log, Started: c.started,
-		Deploy: api.Deploy{Port: cfg.Port, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir}, PluginAPI: PluginAPIVersion}
+		Deploy: api.Deploy{Port: cfg.Port, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir}, PluginAPI: PluginAPIVersion, Plugins: c.plugins}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", server.Router())
+	// 浏览器端插件的文件：只读取数据目录（或开发目录）里该插件自己的 web/ 与图标。
+	if c.plugins != nil {
+		mux.Handle("/plugins/", c.plugins)
+	}
 	mux.Handle("/", httpx.SPA(webui.FS()))
 	return httpx.Security(accounts.Middleware(mux), func() []string { return store.GetStrings("network.trusted_proxies") }, scriptHashes(webui.FS()))
 }
@@ -165,14 +172,24 @@ func Run(ctx context.Context, cfg config.Config) error {
 	options.ProbeBudget = shelf.playback.ProbeBudget
 	engine := scanner.NewEngine(database, store, options)
 	stop = append(stop, engine.Close)
-	if err = engine.Start(ctx); err != nil {
-		return err
-	}
 	// 自动维护：按计划清理缓存、备份数据库、清理过期会话、检查失效媒体、整理数据库。
 	events := activity.New(database)
 	shelf.tasks = tasks.New(tasks.Options{Database: database, Settings: store, Activity: events, CacheDir: cfg.CacheDir, Playback: shelf.playback, Catalog: shelf.libraries})
 	stop = append(stop, shelf.tasks.Close)
 	if err = shelf.tasks.Start(ctx); err != nil {
+		return err
+	}
+	// 插件宿主：扫描、播放与调度器都要用它，所以在扫描开始之前接好。
+	shelf.plugins, err = plugin.Open(ctx, plugin.Options{Database: database, Settings: store, Activity: events, Scheduler: shelf.tasks, Version: Version, DevDir: cfg.PluginDev})
+	if err != nil {
+		return err
+	}
+	stop = append(stop, shelf.plugins.Close)
+	shelf.plugins.Refresh = engine.RefreshItem
+	shelf.plugins.Changed = func(points []string) { engine.PluginsChanged(ctx, points) }
+	engine.SetPlugins(shelf.plugins)
+	shelf.playback.Plugins = shelf.plugins
+	if err = engine.Start(ctx); err != nil {
 		return err
 	}
 	// 系统状态只在有人查看后台概览时采样，平时不占用任何资源。

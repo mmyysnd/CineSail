@@ -25,6 +25,8 @@ type Config struct {
 	// FFmpeg 是 ffmpeg 所在目录或可执行文件路径；为空表示自动查找。
 	FFmpeg   string
 	LogLevel slog.Level
+	// PluginDev 是插件开发目录（环境变量 CINESAIL_PLUGIN_DEV）：其中每个子文件夹是一个未打包的插件。仅用于开发。
+	PluginDev string
 }
 
 // Addr 返回 HTTP 服务的监听地址。
@@ -78,7 +80,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 
-	cfg := Config{Host: *host, FFmpeg: *ffmpeg}
+	cfg := Config{Host: *host, FFmpeg: *ffmpeg, PluginDev: env("CINESAIL_PLUGIN_DEV", "")}
 
 	p, err := strconv.Atoi(*port)
 	if err != nil || p < 1 || p > 65535 {

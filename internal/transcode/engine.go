@@ -22,12 +22,14 @@ type Spec struct {
 	VideoIndex, VideoOrdinal                           int
 	HasVideoIndex                                      bool
 	Input, Mode, Quality, VideoCodec, HDR, Fingerprint string
-	Remote, Live                                       bool
-	Width, Height, MaxWidth, MaxHeight                 int
-	AudioIndex, Channels, SubtitleIndex, BitDepth      int
-	MaxBitrateKbps                                     int
-	Bitrate, DurationMs                                int64
-	FPS, SegmentSeconds                                float64
+	// Headers 是访问远端输入必须附带的请求头（解析插件给出的），每行一个，以回车换行结尾。
+	Headers                                       string
+	Remote, Live                                  bool
+	Width, Height, MaxWidth, MaxHeight            int
+	AudioIndex, Channels, SubtitleIndex, BitDepth int
+	MaxBitrateKbps                                int
+	Bitrate, DurationMs                           int64
+	FPS, SegmentSeconds                           float64
 }
 
 type Engine struct {

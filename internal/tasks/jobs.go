@@ -55,8 +55,9 @@ func (s *Scheduler) cacheCleanup(ctx context.Context) (map[string]any, bool, err
 // backup 做一份数据库自动备份，并只保留最近的若干份。
 func (s *Scheduler) backup(ctx context.Context) (map[string]any, bool, error) {
 	if s.dataDiskLow() {
+		t := s.find(DBBackup)
 		s.mu.Lock()
-		alreadyPaused := skippedLowDisk(s.find(DBBackup))
+		alreadyPaused := skippedLowDisk(t)
 		s.mu.Unlock()
 		if !alreadyPaused && s.opts.Activity != nil {
 			_ = s.opts.Activity.Record(ctx, "error", "disk.low", map[string]any{"target": "data"}, 0)

@@ -18,6 +18,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/images"
 	"github.com/mmyysnd/CineSail/internal/library"
 	"github.com/mmyysnd/CineSail/internal/playback"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/setup"
 	"github.com/mmyysnd/CineSail/internal/sysinfo"
@@ -44,6 +45,9 @@ type Server struct {
 	// Deploy 是部署参数（端口、目录），设置页只读显示；PluginAPI 是插件接口版本。
 	Deploy    Deploy
 	PluginAPI int
+	// Plugins 是插件宿主；没有配置时（测试里）没有任何插件。
+	Plugins  *plugin.Manager
+	rpcLimit *auth.Limiter
 	// UpdateURL 是检查更新查询的地址；为空时用 UpdateSource（测试里换成本地地址）。
 	UpdateURL string
 	// Started 是程序启动的时间，概览据此显示已运行多久。
@@ -61,6 +65,7 @@ type Server struct {
 func (s *Server) Router() *httpx.Router {
 	s.setupLimit = auth.NewLimiter()
 	s.hitLimit = auth.NewLimiter()
+	s.rpcLimit = auth.NewLimiter()
 	s.catalog = s.Libraries
 	if s.catalog == nil {
 		s.catalog = &library.Service{Database: s.Database}
@@ -126,6 +131,7 @@ func (s *Server) Router() *httpx.Router {
 	s.registerConsole(router)
 	s.registerUsers(router)
 	s.registerSettings(router)
+	s.registerPlugins(router)
 	router.Handle("/api/", httpx.Public, notFound)
 	return router
 }
@@ -142,6 +148,16 @@ const maxJSONBody = 1 << 20
 
 func limitBody(w http.ResponseWriter, r *http.Request) bool {
 	if r.Body == nil || r.Body == http.NoBody {
+		return true
+	}
+	// 插件包上传是唯一的大请求：上限 20 MB（另留一点给表单的边界与字段）。
+	if r.Method == http.MethodPost && r.URL.Path == pluginUploadPath {
+		limit := int64(plugin.MaxPackageBytes + 64<<10)
+		if r.ContentLength > limit {
+			httpx.WriteError(w, 413, "too_large", "plugin package is larger than 20 MB")
+			return false
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		return true
 	}
 	if r.ContentLength > maxJSONBody {
@@ -212,7 +228,12 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 		libraries = viewer.Libraries
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"setupDone": done, "site": map[string]any{"name": s.Settings.GetString("site.name"), "language": s.Settings.GetString("site.language"), "theme": s.Settings.GetString("site.theme"), "version": s.Version}, "access": map[string]bool{"guest": s.Settings.GetBool("access.guest"), "registration": s.Settings.GetBool("access.registration")}, "user": u, "canBrowse": canBrowse, "libraries": libraries, "plugins": []any{}})
+	// 浏览器端插件只交给能浏览网站的访问者。
+	plugins := []plugin.BrowserPlugin{}
+	if canBrowse {
+		plugins = s.Plugins.Browser()
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"setupDone": done, "site": map[string]any{"name": s.Settings.GetString("site.name"), "language": s.Settings.GetString("site.language"), "theme": s.Settings.GetString("site.theme"), "version": s.Version}, "access": map[string]bool{"guest": s.Settings.GetBool("access.guest"), "registration": s.Settings.GetBool("access.registration")}, "user": u, "canBrowse": canBrowse, "libraries": libraries, "plugins": plugins})
 }
 
 func (s *Server) browse(w http.ResponseWriter, r *http.Request) {
