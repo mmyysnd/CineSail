@@ -296,7 +296,8 @@ export interface ScanReport {
 }
 
 export interface ScanProgress {
-  phase: 'idle' | 'traverse' | 'persist' | 'probe' | 'thumbnail'
+  phase: 'idle' | 'traverse' | 'persist' | 'probe' | 'thumbnail' | 'disk_low'
+  watchUnavailable?: boolean
   completed: number
   total: number
 }
@@ -561,6 +562,9 @@ export interface TranscodeStats {
 
 export interface ConsoleLive {
   sessions: PlaybackSession[]
+  dataDiskLow: boolean
+  cacheDiskLow: boolean
+  latestActivityId: number
   system: { memoryTotal: number; samples: SystemSample[] }
   transcode: TranscodeStats
   scans: LibraryScanState[]

@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -32,6 +34,7 @@ type Service struct {
 	CacheDir        string
 	Scanner         ScanController
 	InvalidateImage func(context.Context, string) error
+	configMu        sync.Mutex
 	// search 是内存里的搜索索引，第一次搜索时建立（见 search.go）。
 	search searchState
 }
@@ -164,6 +167,8 @@ func overlaps(a, b string) bool {
 
 // Create saves a new classification and schedules its first scan after commit.
 func (s *Service) Create(ctx context.Context, in Input) (Library, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	if err := s.validate(ctx, &in, nil); err != nil {
 		return Library{}, err
 	}
@@ -182,7 +187,7 @@ func (s *Service) Create(ctx context.Context, in Input) (Library, error) {
 		return Library{}, fmt.Errorf("begin create library: %w", err)
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO libraries(name,kind,position,watch,daily_scan,local_meta,created_at) VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM libraries),?,?,?,?)`, in.Name, in.Kind, watch, daily, local, time.Now().UTC().Unix())
+	res, err := tx.ExecContext(ctx, `INSERT INTO libraries(name,kind,position,watch,daily_scan,local_meta,created_at,scan_state) VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM libraries),?,?,?,?,'queued')`, in.Name, in.Kind, watch, daily, local, time.Now().UTC().Unix())
 	if err != nil {
 		return Library{}, fmt.Errorf("create library: %w", err)
 	}
@@ -196,20 +201,13 @@ func (s *Service) Create(ctx context.Context, in Input) (Library, error) {
 	if err = tx.Commit(); err != nil {
 		return Library{}, fmt.Errorf("commit library: %w", err)
 	}
-	if reconfigure, ok := s.Scanner.(interface {
-		Reconfigure(context.Context, int64) error
-	}); ok {
-		if err = reconfigure.Reconfigure(ctx, id); err != nil {
-			return Library{}, err
-		}
-	}
-	if err = s.queue(ctx, id, false); err != nil {
+	if err = s.resumeScan(ctx, id); err != nil {
 		return Library{}, err
 	}
 	return s.Get(ctx, id)
 }
 
-func writeFolders(ctx context.Context, tx *sql.Tx, id int64, folders []string) error {
+func writeFolders(ctx context.Context, tx *db.WriteTx, id int64, folders []string) error {
 	for _, p := range folders {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO library_folders(library_id,path) VALUES(?,?)", id, p); err != nil {
 			return fmt.Errorf("save library folder: %w", err)
@@ -220,6 +218,8 @@ func writeFolders(ctx context.Context, tx *sql.Tx, id int64, folders []string) e
 
 // Update preserves the content kind and restarts scanning when recognition inputs change.
 func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	l, err := s.Get(ctx, id)
 	if err != nil {
 		return Library{}, err
@@ -238,7 +238,9 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 		local = *in.LocalMeta
 	}
 	changed := strings.Join(l.Folders, "\x00") != strings.Join(in.Folders, "\x00") || local != l.LocalMeta
+	committed := false
 	if changed && s.Scanner != nil {
+		defer s.restoreScanOnFailure(ctx, id, &committed)
 		if err = s.Scanner.Cancel(ctx, id); err != nil {
 			return Library{}, err
 		}
@@ -248,7 +250,7 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 		return Library{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE libraries SET name=?,watch=?,daily_scan=?,local_meta=? WHERE id=?", in.Name, watch, daily, local, id)
+	res, err := tx.ExecContext(ctx, "UPDATE libraries SET name=?,watch=?,daily_scan=?,local_meta=?,scan_state=CASE WHEN ? THEN 'queued' ELSE scan_state END WHERE id=?", in.Name, watch, daily, local, changed, id)
 	if err != nil {
 		return Library{}, err
 	}
@@ -278,19 +280,40 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 	if err = tx.Commit(); err != nil {
 		return Library{}, err
 	}
-	if reconfigure, ok := s.Scanner.(interface {
+	committed = true
+	if changed {
+		if err = s.resumeScan(ctx, id); err != nil {
+			return Library{}, err
+		}
+	} else if reconfigure, ok := s.Scanner.(interface {
 		Reconfigure(context.Context, int64) error
 	}); ok {
 		if err = reconfigure.Reconfigure(ctx, id); err != nil {
 			return Library{}, err
 		}
 	}
-	if changed {
-		if err = s.queue(ctx, id, false); err != nil {
-			return Library{}, err
+	return s.Get(ctx, id)
+}
+
+func (s *Service) resumeScan(ctx context.Context, id int64) error {
+	if reconfigure, ok := s.Scanner.(interface {
+		Reconfigure(context.Context, int64) error
+	}); ok {
+		if err := reconfigure.Reconfigure(ctx, id); err != nil && ctx.Err() == nil {
+			slog.Warn("restore library watcher", "library", id, "err", err)
 		}
 	}
-	return s.Get(ctx, id)
+	if scanner, ok := s.Scanner.(interface{ PublishQueued(int64) }); ok {
+		scanner.PublishQueued(id)
+		return nil
+	}
+	return s.queue(ctx, id, false)
+}
+
+func (s *Service) restoreScanOnFailure(ctx context.Context, id int64, committed *bool) {
+	if !*committed {
+		_ = s.resumeScan(ctx, id)
+	}
 }
 
 const librarySelect = `SELECT id,name,kind,position,watch,daily_scan,local_meta,scan_state,last_scan_at,last_scan,created_at FROM libraries`
@@ -487,10 +510,14 @@ func (s *Service) ScanAll(ctx context.Context) error {
 
 // Delete cancels scanning before removing records and only deletes generated files.
 func (s *Service) Delete(ctx context.Context, id int64) error {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	if _, err := s.Get(ctx, id); err != nil {
 		return err
 	}
+	committed := false
 	if s.Scanner != nil {
+		defer s.restoreScanOnFailure(ctx, id, &committed)
 		if err := s.Scanner.Cancel(ctx, id); err != nil {
 			return err
 		}
@@ -567,6 +594,10 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	committed = true
+	if scanner, ok := s.Scanner.(interface{ Forget(int64) }); ok {
+		scanner.Forget(id)
 	}
 	// 分类删掉后它的条目立刻从搜索里消失：条目 id 以后可能被新条目复用，不能留在索引里。
 	s.RefreshSearch(id)

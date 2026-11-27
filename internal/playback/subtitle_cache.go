@@ -7,10 +7,11 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/media"
 )
 
 func cacheHash(key string) string {
@@ -105,7 +106,7 @@ func (s *Service) extractText(ctx context.Context, key string, src source) error
 		}
 		args = append(args, "-map", "0:"+index, "-c:s", codec, "-f", format, "-fs", strconv.Itoa(maxSubtitleBytes+1), filepath.Join(dir, index+".raw"))
 	}
-	if err := exec.CommandContext(ctx, s.prober.FFmpeg, args...).Run(); err != nil {
+	if err := media.BackgroundCommand(ctx, s.prober.FFmpeg, args...).Run(); err != nil {
 		return err
 	}
 	for _, track := range src.embedded {

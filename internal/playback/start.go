@@ -169,7 +169,7 @@ type plan struct {
 }
 
 // Start 建立一个播放会话。条目不可见与不存在一样是 404。
-func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (Info, error) {
+func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (info Info, resultErr error) {
 	if req.ItemID <= 0 || req.VersionID < 0 || !known(qualities, req.Quality) || len(req.Subtitle) > 64 {
 		return Info{}, badRequest("invalid playback request")
 	}
@@ -191,6 +191,7 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (I
 	if err != nil {
 		return Info{}, err
 	}
+	defer func() { s.recordFailure(ctx, item.Card.Title, resultErr) }()
 	position := item.PositionMs
 	if req.StartMs != nil {
 		position = *req.StartMs
@@ -239,13 +240,17 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (I
 		sess.retries = 1
 	}
 	s.sessions[id] = sess
+	first := len(s.sessions) == 1
 	s.mu.Unlock()
+	if first {
+		s.wakeWatch()
+	}
 	slog.Info("playback started", "item", item.Card.ID, "mode", p.mode.String(), "remote", p.src.remote, "proxied", p.src.proxied, "user", caller.Owner.UserID)
 	return s.address(p.info, id, p.src), nil
 }
 
 // Switch 在同一个会话里更换版本、音轨、字幕或画质：重新决策并返回新的流地址。决策不通过时会话保持原样。
-func (s *Service) Switch(ctx context.Context, caller Caller, id string, req SwitchRequest) (Info, error) {
+func (s *Service) Switch(ctx context.Context, caller Caller, id string, req SwitchRequest) (info Info, resultErr error) {
 	if req.VersionID < 0 || !known(qualities, req.Quality) || len(req.Subtitle) > 64 || req.PositionMs < 0 || req.PositionMs > maxPositionMs {
 		return Info{}, badRequest("invalid playback request")
 	}
@@ -284,6 +289,7 @@ func (s *Service) Switch(ctx context.Context, caller Caller, id string, req Swit
 		s.endWhere(func(candidate *session) bool { return candidate.id == id })
 		return Info{}, sessionNotFound()
 	}
+	defer func() { s.recordFailure(ctx, item.Card.Title, resultErr) }()
 	sel := selection{versionID: req.VersionID, audioIndex: req.AudioIndex, subtitle: req.Subtitle, caps: req.Caps.Normalize(), choice: choice, position: req.PositionMs}
 	if sel.versionID == 0 || sel.versionID == current.fileID {
 		sel.versionID = current.fileID
@@ -438,6 +444,38 @@ func pickFile(item library.PlayItem, versionID int64) (library.PlayFile, error) 
 	return item.Files[0], nil
 }
 
+func (s *Service) LocalSourceReady(ctx context.Context, viewer library.Viewer, itemID, versionID int64) (bool, error) {
+	item, err := s.Catalog.PlayItem(ctx, viewer, itemID)
+	if err != nil {
+		return false, err
+	}
+	file, err := pickFile(item, versionID)
+	if err != nil {
+		return false, playError(404, "not_found", "local media not found")
+	}
+	path := file.Path
+	if file.IsStrm {
+		if file.TargetKind != "local" {
+			return false, playError(404, "not_found", "local media not found")
+		}
+		path = file.Target
+	}
+	_, err = readableFile(path)
+	return err == nil, nil
+}
+
+func readableFile(path string) (os.FileInfo, error) {
+	stat, err := os.Stat(path)
+	if err == nil && stat.Mode().IsRegular() {
+		file, err := os.Open(path)
+		if err == nil {
+			_ = file.Close()
+			return stat, nil
+		}
+	}
+	return nil, playError(404, "source_missing", "media file is missing or unreadable")
+}
+
 func audioStreams(f library.PlayFile) []media.Stream {
 	list := []media.Stream{}
 	for _, stream := range f.Streams {
@@ -512,15 +550,10 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		facts.NoRange = probeErr == nil && !supported
 	}
 	if !src.remote {
-		stat, err := os.Stat(src.path)
-		if err != nil || !stat.Mode().IsRegular() {
-			return plan{}, playError(404, "source_missing", "media file is missing or unreadable")
-		}
-		probe, err := os.Open(src.path)
+		stat, err := readableFile(src.path)
 		if err != nil {
-			return plan{}, playError(404, "source_missing", "media file is missing or unreadable")
+			return plan{}, err
 		}
-		_ = probe.Close()
 		src.cacheKey = strconv.FormatInt(file.ID, 10) + ":" + file.Fingerprint + ":" + strconv.FormatInt(stat.Size(), 10) + ":" + strconv.FormatInt(stat.ModTime().UnixNano(), 10)
 		if facts.Container == "" {
 			facts.Container = containerFromName(src.path)

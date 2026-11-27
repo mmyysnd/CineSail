@@ -13,11 +13,11 @@ type ServiceLock struct{ file *os.File }
 // AcquireServiceLock refuses to share a data directory with another service.
 func AcquireServiceLock(dataDir string) (*ServiceLock, error) {
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
-		return nil, err
+		return nil, dataAccessError(dataDir, err)
 	}
 	file, err := os.OpenFile(filepath.Join(dataDir, "cinesail.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return nil, err
+		return nil, dataAccessError(dataDir, err)
 	}
 	if err = lockFile(file, true); err != nil {
 		_ = file.Close()

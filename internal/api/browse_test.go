@@ -142,6 +142,7 @@ func TestBrowseHidesInvisibleLibrariesEverywhere(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/api/libraries/3", ""}, {"GET", "/api/libraries/3/items", ""},
 		{"GET", "/api/items/301", ""}, {"GET", "/api/items/301/related", ""}, {"GET", "/api/items/301/episodes", ""},
+		{"GET", "/api/items/301/source-status", ""},
 		{"PUT", "/api/me/favorites/301", ""}, {"DELETE", "/api/me/favorites/301", ""}, {"PUT", "/api/me/played/301", `{"played":true}`},
 		{"POST", "/api/search/hit", `{"itemId":301}`}, {"DELETE", "/api/me/history/301", ""},
 		{"POST", "/api/search/hit", `{"itemId":108}`}, {"POST", "/api/search/hit", `{"itemId":999999}`}, {"POST", "/api/search/hit", `{"itemId":0}`},

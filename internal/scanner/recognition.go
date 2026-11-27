@@ -11,13 +11,14 @@ type recognitionInventory struct {
 	root      string
 	files     []File
 	byPath    map[string]File
+	subtitles map[string][]File
 	warnings  []Warning
 	localMeta bool
 }
 
 func pathKey(path string) string { return strings.ToLower(filepath.Clean(path)) }
 func newInventory(root string, files []File, localMeta bool) *recognitionInventory {
-	inv := &recognitionInventory{root: filepath.Clean(root), byPath: map[string]File{}, localMeta: localMeta}
+	inv := &recognitionInventory{root: filepath.Clean(root), byPath: map[string]File{}, subtitles: map[string][]File{}, localMeta: localMeta}
 	var excluded []string
 	for _, f := range files {
 		if strings.EqualFold(filepath.Base(f.Path), ".ignore") || strings.EqualFold(filepath.Base(f.Path), ".nomedia") {
@@ -60,6 +61,16 @@ func newInventory(root string, files []File, localMeta bool) *recognitionInvento
 		inv.byPath[pathKey(f.Path)] = f
 	}
 	sort.Slice(inv.files, func(i, j int) bool { return inv.files[i].Path < inv.files[j].Path })
+	for _, file := range inv.files {
+		if IsSubtitle(file.Path) {
+			dir := pathKey(filepath.Dir(file.Path))
+			inv.subtitles[dir] = append(inv.subtitles[dir], file)
+			parent := filepath.Dir(dir)
+			if dir != parent && subtitleDirectory(parent, dir) {
+				inv.subtitles[parent] = append(inv.subtitles[parent], file)
+			}
+		}
+	}
 	return inv
 }
 func (inv *recognitionInventory) find(path string) (File, bool) {
@@ -144,8 +155,29 @@ func applyMetadata(item *Item, m Metadata) {
 		item.Backdrop = m.Backdrop
 	}
 }
-func compatible(a, b Name) bool {
-	return NormalizeTitle(a.Title) == NormalizeTitle(b.Title) && (a.Year == b.Year || a.Year == 0 || b.Year == 0)
+func (inv *recognitionInventory) assignSubtitles(versions []Version, dedicated bool) {
+	if len(versions) == 1 {
+		associateSubtitles(versions, inv.subtitles[pathKey(filepath.Dir(versions[0].Path))], dedicated)
+		return
+	}
+	byDir := map[string]bool{}
+	unique := map[string]File{}
+	for _, version := range versions {
+		dir := pathKey(filepath.Dir(version.Path))
+		if byDir[dir] {
+			continue
+		}
+		byDir[dir] = true
+		for _, file := range inv.subtitles[dir] {
+			unique[file.Path] = file
+		}
+	}
+	files := make([]File, 0, len(unique))
+	for _, file := range unique {
+		files = append(files, file)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	associateSubtitles(versions, files, dedicated)
 }
 
 // Recognize maps a complete read-only recognitionInventory to movie, series or video items.
@@ -205,16 +237,19 @@ func (inv *recognitionInventory) movies() []Item {
 			groups = [][]File{files}
 		} else {
 			var names []Name
+			byTitle := map[string][]int{}
 			for _, f := range files {
 				n := CleanName(f.Path)
+				title := NormalizeTitle(n.Title)
 				found := -1
-				for i, name := range names {
-					if compatible(name, n) {
+				for _, i := range byTitle[title] {
+					if names[i].Year == n.Year || names[i].Year == 0 || n.Year == 0 {
 						found = i
 						break
 					}
 				}
 				if found < 0 {
+					byTitle[title] = append(byTitle[title], len(groups))
 					groups = append(groups, []File{f})
 					names = append(names, n)
 				} else {
@@ -270,7 +305,7 @@ func (inv *recognitionInventory) movies() []Item {
 			item.Poster = inv.image(dir, posters...)
 			item.Backdrop = inv.image(dir, backdrops...)
 			applyMetadata(&item, inv.nfo(dir, nfos...))
-			associateSubtitles(item.Versions, inv.files, dedicated && len(item.Versions) == 1)
+			inv.assignSubtitles(item.Versions, dedicated && len(item.Versions) == 1)
 			items = append(items, item)
 		}
 	}
@@ -296,7 +331,7 @@ func (inv *recognitionInventory) videos() []Item {
 		}
 		base := stem(f.Path)
 		item.Thumb = inv.image(filepath.Dir(f.Path), base+"-thumb", base, base+"-poster")
-		associateSubtitles(item.Versions, inv.files, false)
+		inv.assignSubtitles(item.Versions, false)
 		items = append(items, item)
 	}
 	return items
@@ -473,7 +508,7 @@ func (inv *recognitionInventory) series() []Item {
 					}
 				}
 				applyMetadata(&episode, meta)
-				associateSubtitles(episode.Versions, inv.files, false)
+				inv.assignSubtitles(episode.Versions, false)
 				episodeItems = append(episodeItems, episode)
 			}
 			if len(episodeItems) > 0 {

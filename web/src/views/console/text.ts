@@ -10,6 +10,7 @@ import type {
 import type { IconName } from '@/components/base/icons'
 import { lang, t, tn, type MessageKey } from '@/i18n'
 import { formatBytes } from '@/utils/format'
+import { playErrorKey } from '@/utils/playback'
 
 const MINUTE = 60
 const HOUR = 3600
@@ -171,6 +172,7 @@ function stateOf(scan: Scanning): Library['scanState'] {
 /** 一个分类此刻的扫描情况：进行到哪一步，或者上次是什么时候扫描的。 */
 export function scanText(scan: Scanning, nowMs: number): string {
   const state = stateOf(scan)
+  if (scan.progress?.phase === 'disk_low') return t('c.scan.phase.disk_low')
   if (state === 'queued') return t('c.scan.queued')
   if (state === 'scanning') {
     const progress = scan.progress
@@ -186,7 +188,7 @@ export function scanText(scan: Scanning, nowMs: number): string {
 /** 扫描进度的百分比；不在扫描时为 undefined，还不知道总量的阶段为 null。 */
 export function scanPercent(scan: Scanning): number | null | undefined {
   const state = stateOf(scan)
-  if (state === 'idle') return undefined
+  if (state === 'idle' || scan.progress?.phase === 'disk_low') return undefined
   const progress = scan.progress
   if (
     state !== 'scanning' ||
@@ -207,6 +209,8 @@ function word(value: unknown): string {
 }
 
 const activityIcons: Record<string, IconName> = {
+  'item.added': 'plus',
+  'playback.failed': 'warn',
   'scan.failed': 'warn',
   'scan.folder_unavailable': 'warn',
   'scan.watch_unavailable': 'eye',
@@ -240,6 +244,18 @@ export function activityText(entry: ActivityEntry): string {
   const name = word(p.libraryName) || word(p.name) || t('c.act.removedLib')
   const username = word(p.username)
   switch (entry.type) {
+    case 'item.added':
+      return count(p.count) === 1 && word(p.title)
+        ? t('c.act.item.addedTitle', { name, title: word(p.title) })
+        : tn('c.act.item.added', count(p.count), { name })
+    case 'playback.failed': {
+      const code = word(p.reason)
+      const reason =
+        code === 'source_missing' || code === 'source_unreachable'
+          ? t(`c.act.${code}`)
+          : t(playErrorKey(code))
+      return t('c.act.playback.failed', { title: word(p.title), reason })
+    }
     case 'scan.done':
       return t('c.act.scan.done', {
         name,

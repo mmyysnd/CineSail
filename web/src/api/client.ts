@@ -28,6 +28,14 @@ export function errorText(error: unknown): string {
 
 /** Cookie 身份凭据始终由浏览器管理，前端不读取、不存储令牌。 */
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method ?? 'GET').toUpperCase()
+  const repeatable =
+    ['GET', 'HEAD', 'PUT', 'DELETE', 'PATCH'].includes(method) &&
+    (!options.body || typeof options.body === 'string')
+  return send<T>(path, options, repeatable)
+}
+
+async function send<T>(path: string, options: RequestInit, retry: boolean): Promise<T> {
   let response: Response
   try {
     response = await fetch(path, {
@@ -54,6 +62,15 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
       body?.error?.detail,
       Number(response.headers.get('Retry-After')) || 0,
     )
+    if (
+      retry &&
+      response.status === 503 &&
+      error.code === 'busy' &&
+      error.detail.reason === 'database_busy' &&
+      !options.signal?.aborted
+    ) {
+      return send<T>(path, options, false)
+    }
     // 输入错误不触发全局登出，避免把登录失败当作会话过期。
     // 后台接口返回"无权执行"说明这个账户已经不是管理员了，同样交给全局处理。
     if (

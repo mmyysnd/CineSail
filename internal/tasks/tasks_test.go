@@ -197,6 +197,88 @@ func TestMissedTasksCatchUpFiveMinutesAfterStart(t *testing.T) {
 	}
 }
 
+func TestRebootDuringCatchUpDoesNotForgetMissedOrInterruptedTasks(t *testing.T) {
+	f := newFixture(t)
+	when := base.Unix()
+	f.exec(t, "INSERT INTO task_state(name,next_run_at,last_started_at) VALUES(?,?,NULL),(?,?,?)", SessionCleanup, when-60, MediaCheck, when+86400, when-10)
+	if err := f.arm(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	f.clock.Set(base.Add(time.Minute))
+	f.Scheduler = New(f.opts)
+	t.Cleanup(f.Close)
+	if err := f.arm(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{SessionCleanup, MediaCheck} {
+		if due := f.state(t, name).NextRunAt; due != when+360 {
+			t.Fatalf("second reboot forgot %s; due=%d", name, due)
+		}
+	}
+	f.clock.Set(base.Add(6 * time.Minute))
+	f.advance(t.Context())
+	for _, name := range []string{SessionCleanup, MediaCheck} {
+		state := f.state(t, name)
+		if state.LastStatus != "ok" || state.LastFinishedAt != when+360 || state.NextRunAt <= state.LastFinishedAt {
+			t.Fatalf("%s not recovered: %+v", name, state)
+		}
+	}
+}
+
+func TestLowDiskBackupResumesOnceWithoutBusyPollingOrDuplicateActivity(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	free := uint64(199 << 20)
+	f.opts.DiskFree = func(string) (uint64, error) { return free, nil }
+	f.exec(t, "INSERT INTO task_state(name,next_run_at) VALUES(?,?)", DBBackup, base.Add(-time.Hour).Unix())
+	if err := f.arm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Set(base.Add(catchUpDelay))
+	f.advance(ctx)
+	paused := f.state(t, DBBackup)
+	if paused.LastStatus != "skipped" || paused.NextRunAt != f.clock.Now().Add(diskRetry).Unix() {
+		t.Fatalf("low-disk backup not postponed: %+v", paused)
+	}
+	for range 3 {
+		f.clock.Set(f.clock.Now().Add(diskRetry))
+		if wait := f.advance(ctx); wait != diskRetry || f.state(t, DBBackup).LastStartedAt != paused.LastStartedAt {
+			t.Fatalf("unnecessary work while paused: %s %+v", wait, f.state(t, DBBackup))
+		}
+	}
+	if len(listDir(t, filepath.Join(f.database.DataDir, "backups"))) != 0 || f.count(t, "SELECT count(*) FROM activity WHERE type='disk.low'") != 1 {
+		t.Fatal("repeated writes while disk was low")
+	}
+	f.Close()
+	f.Scheduler = New(f.opts)
+	t.Cleanup(f.Close)
+	if err := f.arm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.state(t, DBBackup).NextRunAt != f.clock.Now().Add(diskRetry).Unix() {
+		t.Fatal("reboot forgot paused backup")
+	}
+	if err := f.store.Set(ctx, "backup.enabled", false); err != nil {
+		t.Fatal(err)
+	}
+	f.rearm(DBBackup)
+	if f.state(t, DBBackup).NextRunAt != 0 {
+		t.Fatal("disabled backup kept retrying")
+	}
+	if err := f.store.Set(ctx, "backup.enabled", true); err != nil {
+		t.Fatal(err)
+	}
+	f.rearm(DBBackup)
+	free = 200 << 20
+	f.clock.Set(f.clock.Now().Add(diskRetry))
+	f.advance(ctx)
+	finished := f.state(t, DBBackup)
+	if finished.LastStatus != "ok" || finished.NextRunAt != next(finished.Schedule, f.clock.Now()).Unix() || len(listDir(t, filepath.Join(f.database.DataDir, "backups"))) != 1 {
+		t.Fatalf("backup did not resume: %+v", finished)
+	}
+}
+
 func TestBackupScheduleFollowsSettings(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

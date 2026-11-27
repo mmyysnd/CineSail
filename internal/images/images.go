@@ -14,9 +14,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/mmyysnd/CineSail/internal/httpx"
 )
 
 // ErrInvalidWidth is mapped to a validation response by the API layer.
@@ -26,11 +30,18 @@ var ErrInvalidWidth = errors.New("image width must be a positive integer")
 // Authorization is performed before calling Serve, including cached responses.
 type Service struct {
 	cacheDir string
+	access   sync.RWMutex
 	mu       sync.Mutex
+	active   map[string]chan struct{}
+	changed  chan struct{}
+	limit    int
+	wait     time.Duration
 }
 
 // New does not create directories until the first cacheable request.
-func New(cacheDir string) *Service { return &Service{cacheDir: cacheDir} }
+func New(cacheDir string) *Service {
+	return &Service{cacheDir: cacheDir, active: make(map[string]chan struct{}), changed: make(chan struct{}), limit: max(1, runtime.GOMAXPROCS(0)/2), wait: 10 * time.Second}
+}
 
 // Serve sends a known local image and never accepts source paths from requests.
 func (s *Service) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request, source string, version int64, public bool) error {
@@ -66,9 +77,7 @@ func (s *Service) Serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusNotModified)
 		return nil
 	}
-	s.mu.Lock()
-	output, err := s.cached(ctx, source, key, width)
-	s.mu.Unlock()
+	output, err := s.image(ctx, source, key, width)
 	if err != nil {
 		return err
 	}
@@ -91,8 +100,8 @@ func sourcePrefix(source string) string {
 
 // Invalidate removes derived images for one database-known source.
 func (s *Service) Invalidate(ctx context.Context, source string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.access.Lock()
+	defer s.access.Unlock()
 	cacheAbs, err := filepath.Abs(s.cacheDir)
 	if err != nil {
 		return err
@@ -138,13 +147,59 @@ func serveFile(w http.ResponseWriter, r *http.Request, path string) error {
 	return nil
 }
 
-func (s *Service) cached(ctx context.Context, source, key string, width int) (string, error) {
+func (s *Service) lookup(key string) string {
 	for _, ext := range []string{".jpg", ".png"} {
 		path := filepath.Join(s.cacheDir, key+ext)
 		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
-			return path, nil
+			return path
 		}
 	}
+	return ""
+}
+
+func (s *Service) image(ctx context.Context, source, key string, width int) (string, error) {
+	queued, cancel := context.WithTimeout(ctx, s.wait)
+	defer cancel()
+	for {
+		if path := s.lookup(key); path != "" {
+			return path, nil
+		}
+		s.mu.Lock()
+		changed := s.active[key]
+		if changed == nil && len(s.active) < s.limit {
+			s.active[key] = make(chan struct{})
+			s.mu.Unlock()
+			defer func() {
+				s.mu.Lock()
+				close(s.active[key])
+				delete(s.active, key)
+				close(s.changed)
+				s.changed = make(chan struct{})
+				s.mu.Unlock()
+			}()
+			s.access.RLock()
+			defer s.access.RUnlock()
+			if path := s.lookup(key); path != "" {
+				return path, nil
+			}
+			return s.render(ctx, source, key, width)
+		}
+		if changed == nil {
+			changed = s.changed
+		}
+		s.mu.Unlock()
+		select {
+		case <-changed:
+		case <-queued.Done():
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			return "", &httpx.APIError{Status: 503, Code: "busy", Message: "image processing is busy", RetryAfter: 1}
+		}
+	}
+}
+
+func (s *Service) render(ctx context.Context, source, key string, width int) (string, error) {
 	f, err := os.Open(source)
 	if err != nil {
 		return "", err
@@ -154,7 +209,7 @@ func (s *Service) cached(ctx context.Context, source, key string, width int) (st
 	if err != nil {
 		return source, nil
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 64_000_000 {
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 12000 || cfg.Height > 12000 || int64(cfg.Width)*int64(cfg.Height) > 64_000_000 {
 		return source, nil
 	}
 	if _, err = f.Seek(0, 0); err != nil {

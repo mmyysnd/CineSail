@@ -7,10 +7,11 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/media"
 )
 
 type mp4Box struct {
@@ -228,7 +229,7 @@ func (engine *Engine) packetCues(ctx context.Context, spec Spec) []int64 {
 	if spec.HasVideoIndex {
 		stream = strconv.Itoa(spec.VideoIndex)
 	}
-	cmd := exec.CommandContext(ctx, engine.ffprobe, "-v", "error", "-protocol_whitelist", "file", "-select_streams", stream, "-show_packets", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", spec.Input)
+	cmd := media.BackgroundCommand(ctx, engine.ffprobe, "-v", "error", "-protocol_whitelist", "file", "-select_streams", stream, "-show_packets", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", spec.Input)
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil

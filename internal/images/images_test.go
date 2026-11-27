@@ -2,6 +2,7 @@ package images
 
 import (
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -9,8 +10,40 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
+
+	"github.com/mmyysnd/CineSail/internal/httpx"
 )
+
+func TestSaturatedResizeQueueIsBoundedAndCacheHitsBypassIt(t *testing.T) {
+	service := New(t.TempDir())
+	if service.limit != max(1, runtime.GOMAXPROCS(0)/2) || service.wait != 10*time.Second {
+		t.Fatalf("resize limit=%d timeout=%v", service.limit, service.wait)
+	}
+	service.limit, service.wait = 1, 15*time.Millisecond
+	service.active["held"] = make(chan struct{})
+	for _, key := range []string{"other", "held"} {
+		_, err := service.image(t.Context(), "unused", key, 160)
+		var failure *httpx.APIError
+		if !errors.As(err, &failure) || failure.Status != 503 || failure.Code != "busy" || len(service.active) != 1 {
+			t.Fatalf("queue result=%v active=%d", err, len(service.active))
+		}
+	}
+	path := filepath.Join(service.cacheDir, "hit.jpg")
+	if err := os.WriteFile(path, []byte("already cached"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := service.image(t.Context(), "unused", "hit", 160); err != nil || got != path {
+		t.Fatalf("cache hit waited: %q %v", got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := service.image(ctx, "unused", "other", 160); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled request: %v", err)
+	}
+}
 
 func TestServeResizeTransparencyAndCache(t *testing.T) {
 	for _, transparent := range []bool{false, true} {

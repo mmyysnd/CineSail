@@ -8,7 +8,9 @@ const messages = {
   'pl.live': '直播',
   'pl.transcode': '转码播放',
   'pl.errT': '无法播放这个视频',
-  'pl.errD': '媒体源没有响应。文件可能已被移动或删除，或者远端地址已经失效。',
+  'pl.err.source_missing':
+    '暂时读不到影片文件。请确认媒体磁盘已连接、文件仍在原处。留在此页，恢复后会自动继续。',
+  'pl.err.source_unreachable': '远端片源没有响应。请稍后重试；如果仍然无法播放，请联系管理员检查片源地址。',
   'pl.retry': '重试',
   'pl.backDetail': '返回详情',
   'pl.stillFail': '仍然无法连接到媒体源',

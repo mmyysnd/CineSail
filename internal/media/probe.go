@@ -153,7 +153,7 @@ func (p *Prober) ProbeRemote(ctx context.Context, target string) (Info, error) {
 
 func (p *Prober) probe(ctx context.Context, input, protocols string, options ...string) (Info, error) {
 	args := append([]string{"-v", "error", "-protocol_whitelist", protocols}, options...)
-	cmd := lowPriorityCommand(ctx, p.FFprobe, append(args, "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", "-i", input)...)
+	cmd := BackgroundCommand(ctx, p.FFprobe, append(args, "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", "-i", input)...)
 	var out limitedBuffer
 	out.limit = 8 << 20
 	cmd.Stdout = &out
@@ -221,7 +221,7 @@ func (p *Prober) Thumbnail(ctx context.Context, source, dataDir string, itemID, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := lowPriorityCommand(ctx, p.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file,crypto,data", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", source, "-frames:v", "1", "-an", "-vf", "scale=640:-2", "-q:v", "3", temp)
+	cmd := BackgroundCommand(ctx, p.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file,crypto,data", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", source, "-frames:v", "1", "-an", "-vf", "scale=640:-2", "-q:v", "3", temp)
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("create thumbnail: %w", ctx.Err())
@@ -238,18 +238,20 @@ func (p *Prober) Thumbnail(ctx context.Context, source, dataDir string, itemID, 
 	return path, nil
 }
 
-func lowPriorityCommand(ctx context.Context, program string, args ...string) *exec.Cmd {
+func BackgroundCommand(ctx context.Context, program string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "linux" {
 		if nice, e := exec.LookPath("nice"); e == nil {
 			args = append([]string{"-n", "10", program}, args...)
 			program = nice
 		}
 		if ionice, e := exec.LookPath("ionice"); e == nil {
-			args = append([]string{"-c", "3", program}, args...)
+			args = append([]string{"-t", "-c", "3", program}, args...)
 			program = ionice
 		}
 	}
-	return exec.CommandContext(ctx, program, args...)
+	cmd := exec.CommandContext(ctx, program, args...)
+	watchParent(cmd)
+	return cmd
 }
 
 type limitedBuffer struct {

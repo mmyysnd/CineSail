@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"errors"
@@ -336,36 +337,52 @@ func (e *Engine) loadInventory(ctx context.Context, id int64, root string) (map[
 	}
 	return out, rows.Err()
 }
-func (e *Engine) persistInventory(ctx context.Context, id int64, root string, inv inventory) error {
+func (e *Engine) persistInventory(ctx context.Context, id int64, root string, inv inventory, previous map[string]inventoryEntry) error {
 	if inv.Unavailable {
 		return nil
 	}
-	tx, err := e.database.Write.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+	var changes []string
+	for path, entry := range inv.Entries {
+		if old, ok := previous[path]; !ok || entry.Size != old.Size || entry.Mtime != old.Mtime || entry.Fingerprint != old.Fingerprint || !bytes.Equal(entry.Data, old.Data) {
+			changes = append(changes, path)
+		}
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "DELETE FROM scan_inventory WHERE library_id=? AND root=?", id, root); err != nil {
-		return err
+	for path := range previous {
+		if _, present := inv.Entries[path]; !present {
+			changes = append(changes, path)
+		}
 	}
-	count := 0
-	start := time.Now()
-	for _, entry := range inv.Entries {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO scan_inventory(library_id,root,path,size,mtime_ns,fingerprint,data) VALUES(?,?,?,?,?,?,?)", id, root, entry.Path, entry.Size, entry.Mtime, entry.Fingerprint, entry.Data); err != nil {
+	for len(changes) > 0 {
+		if err := e.waitForSpace(ctx, id); err != nil {
 			return err
 		}
-		count++
-		if count%200 == 0 || time.Since(start) > 2*time.Second {
-			if err = tx.Commit(); err != nil {
-				return err
-			}
-			tx, err = e.database.Write.BeginTx(ctx, nil)
+		err := func() error {
+			tx, err := e.database.Write.BeginTx(ctx, nil)
 			if err != nil {
 				return err
 			}
 			defer tx.Rollback()
-			start = time.Now()
+			began := time.Now()
+			for count := 0; len(changes) > 0 && count < 200; count++ {
+				path := changes[0]
+				changes = changes[1:]
+				if entry, present := inv.Entries[path]; present {
+					_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO scan_inventory(library_id,root,path,size,mtime_ns,fingerprint,data) VALUES(?,?,?,?,?,?,?)", id, root, path, entry.Size, entry.Mtime, entry.Fingerprint, entry.Data)
+				} else {
+					_, err = tx.ExecContext(ctx, "DELETE FROM scan_inventory WHERE library_id=? AND root=? AND path=?", id, root, path)
+				}
+				if err != nil {
+					return err
+				}
+				if time.Since(began) >= 2*time.Second {
+					break
+				}
+			}
+			return tx.Commit()
+		}()
+		if err != nil {
+			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }

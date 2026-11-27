@@ -187,6 +187,8 @@ const messages: Messages<typeof base> = {
   'errors.username_taken': 'This username is already in use.',
   'errors.validation': 'Please check the information you entered.',
   'errors.bad_request': 'Please check the information you entered.',
+  'errors.busy': 'The server is busy. Please try again shortly.',
+  'errors.too_large': 'The request is too large. Shorten it and try again.',
   'errors.not_found': 'The requested content was not found.',
   'errors.rate_limited': 'Too many attempts. Please try again later.',
   'errors.wait.one': 'Too many attempts. Please try again in {n} minute.',

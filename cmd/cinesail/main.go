@@ -202,11 +202,30 @@ func runServe(cfg config.Config) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := app.Run(ctx, cfg); err != nil {
+	if err := waitForShutdown(ctx, app.ShutdownTimeout, func() error { return app.Run(ctx, cfg) }); err != nil {
 		slog.Error("cinesail exited with error", "err", err)
 		return 1
 	}
+	slog.Info("stopped")
 	return 0
+}
+
+func waitForShutdown(ctx context.Context, limit time.Duration, serve func() error) error {
+	finished := make(chan error, 1)
+	go func() { finished <- serve() }()
+	select {
+	case err := <-finished:
+		return err
+	case <-ctx.Done():
+		timer := time.NewTimer(limit)
+		defer timer.Stop()
+		select {
+		case err := <-finished:
+			return err
+		case <-timer.C:
+			return fmt.Errorf("shutdown exceeded %s; stopping the process", limit)
+		}
+	}
 }
 
 func runVersion(cfg config.Config) int {

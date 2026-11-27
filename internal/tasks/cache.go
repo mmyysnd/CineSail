@@ -52,7 +52,7 @@ func trimCache(ctx context.Context, dir string, limit int64, now time.Time) (int
 		if err = ctx.Err(); err != nil {
 			return removed, freed, err
 		}
-		entry, ok := measure(filepath.Join(dir, item.Name()), item)
+		entry, ok := measure(ctx, filepath.Join(dir, item.Name()), item)
 		if !ok {
 			continue
 		}
@@ -66,6 +66,9 @@ func trimCache(ctx context.Context, dir string, limit int64, now time.Time) (int
 		}
 		entries = append(entries, entry)
 		total += entry.size
+	}
+	if err = ctx.Err(); err != nil {
+		return removed, freed, err
 	}
 	if total <= limit {
 		return removed, freed, nil
@@ -103,7 +106,7 @@ func trimCache(ctx context.Context, dir string, limit int64, now time.Time) (int
 }
 
 // measure 量出一项的大小和最后一次用到的时间。不是普通文件也不是文件夹的东西不归缓存管。
-func measure(path string, item fs.DirEntry) (cacheEntry, bool) {
+func measure(ctx context.Context, path string, item fs.DirEntry) (cacheEntry, bool) {
 	var entry cacheEntry
 	switch {
 	case item.Type().IsRegular():
@@ -115,6 +118,9 @@ func measure(path string, item fs.DirEntry) (cacheEntry, bool) {
 		return entry, true
 	case item.IsDir():
 		err := filepath.WalkDir(path, func(_ string, part fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err != nil {
 				return err
 			}

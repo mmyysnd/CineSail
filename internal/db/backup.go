@@ -85,7 +85,11 @@ func (d *DB) Backup(ctx context.Context, target, kind string) (string, error) {
 		_ = os.Remove(target)
 		return "", err
 	}
-	if _, err = d.Write.ExecContext(ctx, "VACUUM INTO ?", target); err != nil {
+	pool := d.Read
+	if pool == nil {
+		pool = d.Write.DB
+	}
+	if _, err = pool.ExecContext(ctx, "VACUUM INTO ?", target); err != nil {
 		_ = os.Remove(target)
 		return "", fmt.Errorf("create database snapshot: %w", err)
 	}
@@ -111,7 +115,7 @@ func validateBackup(ctx context.Context, path string) error {
 		return err
 	}
 	defer conn.Close()
-	if err = integrity(ctx, conn); err != nil {
+	if err = integrity(ctx, conn, "PRAGMA integrity_check"); err != nil {
 		return err
 	}
 	version, err := schemaVersion(ctx, conn)
@@ -130,10 +134,38 @@ func validateBackup(ctx context.Context, path string) error {
 		return err
 	}
 	// Version-zero databases are legitimate pre-migration snapshots.
-	if count == 0 && version != 0 {
+	if count == 0 {
 		return errors.New("backup has no database tables")
 	}
 	return nil
+}
+
+func (d *DB) recoveryHint(ctx context.Context) string {
+	backups, err := d.Backups()
+	if err == nil {
+		for _, backup := range backups {
+			path := filepath.Join(d.DataDir, "backups", backup.Name)
+			if validateBackup(ctx, path) == nil {
+				return fmt.Sprintf(`restore the latest verified backup: cinesail restore "%s" --data "%s"`, path, d.DataDir)
+			}
+		}
+	}
+	return fmt.Sprintf(`no usable local backup found in "%s"; restore a known good external backup: cinesail restore <backup> --data "%s"`, filepath.Join(d.DataDir, "backups"), d.DataDir)
+}
+
+func (d *DB) hasRecoveryFiles() (bool, error) {
+	entries, err := os.ReadDir(d.DataDir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "cinesail.db-wal" || name == "cinesail.db-shm" || strings.HasPrefix(name, "cinesail.db.replaced-") || (strings.HasPrefix(name, ".restore-") && strings.HasSuffix(name, ".db")) {
+			return true, nil
+		}
+	}
+	backups, err := d.Backups()
+	return len(backups) > 0, err
 }
 
 // autoBackupName 认出自动备份：cinesail-YYYYMMDD-HHMMSS.db，同一秒内的第二份起带三位序号。
@@ -183,7 +215,8 @@ func retainBackups(dir, kind string, keep int) error {
 	}
 	var names []string
 	for _, file := range files {
-		if !file.IsDir() && strings.HasPrefix(file.Name(), "cinesail-") && strings.HasSuffix(file.Name(), "-"+kind+".db") {
+		match := backupName.FindStringSubmatch(file.Name())
+		if file.Type().IsRegular() && match != nil && match[2] == "-"+kind {
 			names = append(names, file.Name())
 		}
 	}
@@ -295,6 +328,7 @@ type BackupFile struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	// CreatedAt 取自文件名里的时间（Unix 秒）。
 	CreatedAt int64 `json:"createdAt"`
+	modified  time.Time
 }
 
 var backupName = regexp.MustCompile(`^cinesail-([0-9]{8}-[0-9]{6})(?:-[0-9]{3})?(-manual|-pre-migrate)?[.]db$`)
@@ -318,7 +352,7 @@ func (d *DB) Backups() ([]BackupFile, error) {
 		if err != nil {
 			continue
 		}
-		file := BackupFile{Name: entry.Name(), Kind: "auto", SizeBytes: info.Size(), CreatedAt: info.ModTime().Unix()}
+		file := BackupFile{Name: entry.Name(), Kind: "auto", SizeBytes: info.Size(), CreatedAt: info.ModTime().Unix(), modified: info.ModTime()}
 		if match[2] != "" {
 			file.Kind = strings.TrimPrefix(match[2], "-")
 		}
@@ -330,6 +364,9 @@ func (d *DB) Backups() ([]BackupFile, error) {
 	sort.SliceStable(list, func(i, j int) bool {
 		if list[i].CreatedAt != list[j].CreatedAt {
 			return list[i].CreatedAt > list[j].CreatedAt
+		}
+		if !list[i].modified.Equal(list[j].modified) {
+			return list[i].modified.After(list[j].modified)
 		}
 		return list[i].Name > list[j].Name
 	})

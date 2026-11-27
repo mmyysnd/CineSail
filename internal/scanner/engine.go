@@ -16,6 +16,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/media"
 	"github.com/mmyysnd/CineSail/internal/settings"
+	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
 
 // Options separates production delays from deterministic integration tests.
@@ -42,9 +43,10 @@ type Report struct {
 
 // Progress exists only in memory and is safe to poll while scanning.
 type Progress struct {
-	Phase     string `json:"phase"`
-	Completed int    `json:"completed"`
-	Total     int    `json:"total"`
+	Phase            string `json:"phase"`
+	Completed        int    `json:"completed"`
+	Total            int    `json:"total"`
+	WatchUnavailable bool   `json:"watchUnavailable,omitempty"`
 }
 type runningScan struct {
 	cancel context.CancelFunc
@@ -54,23 +56,28 @@ type runningScan struct {
 // Engine owns read-only scans and event-driven scheduling. All worker contexts
 // are passed into goroutines, rather than retained beyond their lifetimes.
 type Engine struct {
-	database  *db.DB
-	settings  *settings.Store
-	options   Options
-	prober    *media.Prober
-	mu        sync.Mutex
-	triggerMu sync.Mutex
-	workMu    sync.Mutex
-	pending   map[int64]bool
-	dirty     map[int64]map[string]bool
-	suspended map[int64]bool
-	active    map[int64]runningScan
-	progress  map[int64]Progress
-	wake      chan struct{}
-	watcher   *fsnotify.Watcher
-	watched   map[string]map[int64]bool
-	stop      context.CancelFunc
-	wg        sync.WaitGroup
+	database   *db.DB
+	settings   *settings.Store
+	options    Options
+	prober     *media.Prober
+	mu         sync.Mutex
+	triggerMu  sync.Mutex
+	workMu     sync.Mutex
+	pending    map[int64]bool
+	dirty      map[int64]map[string]bool
+	suspended  map[int64]bool
+	active     map[int64]runningScan
+	progress   map[int64]Progress
+	spaceMu    sync.Mutex
+	spaceNext  time.Time
+	spaceLow   bool
+	free       func(string) (uint64, error)
+	spaceRetry time.Duration
+	wake       chan struct{}
+	watcher    *fsnotify.Watcher
+	watched    map[string]map[int64]bool
+	stop       context.CancelFunc
+	wg         sync.WaitGroup
 }
 
 // NewEngine does no background work until Start is called.
@@ -81,12 +88,12 @@ func NewEngine(database *db.DB, store *settings.Store, options Options) *Engine 
 	if options.StartupDelay <= 0 {
 		options.StartupDelay = 60 * time.Second
 	}
-	return &Engine{database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg), pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{}, active: map[int64]runningScan{}, progress: map[int64]Progress{}, wake: make(chan struct{}, 1), watched: map[string]map[int64]bool{}}
+	return &Engine{database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg), pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{}, active: map[int64]runningScan{}, progress: map[int64]Progress{}, wake: make(chan struct{}, 1), watched: map[string]map[int64]bool{}, free: sysinfo.DiskFree, spaceRetry: 30 * time.Second}
 }
 
 // Start restores interrupted scans and watches before accepting file changes.
 func (e *Engine) Start(ctx context.Context) error {
-	if _, err := e.database.Write.ExecContext(ctx, "UPDATE libraries SET scan_state='idle'"); err != nil {
+	if _, err := e.database.Write.ExecContext(ctx, "UPDATE libraries SET scan_state='idle' WHERE scan_state='scanning'"); err != nil {
 		return err
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
@@ -105,14 +112,24 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.watcher = watcher
 	}
 	ids, err := e.libraryIDs(ctx, "")
+	var queued []int64
+	if err == nil {
+		queued, err = e.libraryIDs(ctx, "WHERE scan_state='queued'")
+	}
 	if err != nil {
 		cancel()
+		if e.watcher != nil {
+			_ = e.watcher.Close()
+		}
 		return err
 	}
 	for _, id := range ids {
 		if err = e.Reconfigure(ctx, id); err != nil {
 			slog.Warn("configure library watcher", "library", id, "err", err)
 		}
+	}
+	for _, id := range queued {
+		e.PublishQueued(id)
 	}
 	e.wg.Add(3)
 	go func() { defer e.wg.Done(); e.worker(workerCtx) }()
@@ -170,7 +187,21 @@ func (e *Engine) privateQueue(ctx context.Context, id int64, full bool, dirs []s
 	}
 	// Publish work only after queued is written, so a very fast worker cannot
 	// complete and then have its idle state overwritten by an old queue write.
+	e.publish(id, full, dirs, false)
+	return nil
+}
+
+func (e *Engine) PublishQueued(id int64) {
+	e.triggerMu.Lock()
+	defer e.triggerMu.Unlock()
+	e.publish(id, false, nil, true)
+}
+
+func (e *Engine) publish(id int64, full bool, dirs []string, resume bool) {
 	e.mu.Lock()
+	if resume {
+		delete(e.suspended, id)
+	}
 	_, alreadyPending := e.pending[id]
 	if len(dirs) == 0 || full || e.pending[id] {
 		delete(e.dirty, id)
@@ -188,7 +219,6 @@ func (e *Engine) privateQueue(ctx context.Context, id int64, full bool, dirs []s
 	case e.wake <- struct{}{}:
 	default:
 	}
-	return nil
 }
 
 // QueueAll is also used immediately after the one-way initialization commits.
@@ -233,10 +263,53 @@ func (e *Engine) Cancel(ctx context.Context, id int64) error {
 
 // Status returns a defensive value for administrator polling.
 func (e *Engine) Status(id int64) any { e.mu.Lock(); defer e.mu.Unlock(); return e.progress[id] }
+func (e *Engine) Forget(id int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.suspended, id)
+	delete(e.progress, id)
+}
 func (e *Engine) phase(id int64, phase string, completed, total int) {
 	e.mu.Lock()
-	e.progress[id] = Progress{phase, completed, total}
+	progress := e.progress[id]
+	progress.Phase, progress.Completed, progress.Total = phase, completed, total
+	e.progress[id] = progress
 	e.mu.Unlock()
+}
+
+func (e *Engine) waitForSpace(ctx context.Context, id int64) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e.spaceMu.Lock()
+		now := time.Now()
+		announce := false
+		if !now.Before(e.spaceNext) {
+			free, err := e.free(e.database.DataDir)
+			low := err == nil && free < sysinfo.MinDataFree
+			announce = low && !e.spaceLow
+			e.spaceLow, e.spaceNext = low, now.Add(time.Second)
+			if low {
+				e.spaceNext = now.Add(e.spaceRetry)
+			}
+		}
+		low, next := e.spaceLow, e.spaceNext
+		e.spaceMu.Unlock()
+		if !low {
+			return nil
+		}
+		e.phase(id, "disk_low", 0, 0)
+		if announce {
+			slog.Error("data disk low; pausing library scan", "library", id)
+			_ = activity.New(e.database).Record(ctx, "error", "disk.low", map[string]any{"target": "data"}, 0)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Until(next)):
+		}
+	}
 }
 func (e *Engine) libraryIDs(ctx context.Context, condition string) ([]int64, error) {
 	rows, err := e.database.Read.QueryContext(ctx, "SELECT id FROM libraries "+condition+" ORDER BY position,id")
@@ -298,22 +371,48 @@ func (e *Engine) worker(ctx context.Context) {
 			job := runningScan{cancel, make(chan struct{})}
 			e.active[id] = job
 			e.mu.Unlock()
-			_, err := e.scan(scanCtx, id, full, scopes)
-			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, sql.ErrNoRows) {
+			err := e.runScan(scanCtx, id, full, scopes)
+			retry := db.IsBusy(err) && scanCtx.Err() == nil
+			if !retry && err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, sql.ErrNoRows) {
 				slog.Warn("library scan failed", "library", id, "err", err)
 				_ = activity.New(e.database).Record(ctx, "warn", "scan.failed", map[string]any{"libraryId": id}, 0)
 			}
+			refresh := scanCtx.Err() == nil
 			cancel()
 			e.mu.Lock()
 			delete(e.active, id)
+			if retry && !e.suspended[id] {
+				e.pending[id] = e.pending[id] || full
+				delete(e.dirty, id)
+			}
 			close(job.done)
 			e.mu.Unlock()
 			if ctx.Err() != nil {
 				return
 			}
-			_ = e.reconfigure(ctx, id, false)
+			if retry {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+				continue
+			}
+			if refresh {
+				_ = e.reconfigure(ctx, id, false)
+			}
 		}
 	}
+}
+
+func (e *Engine) runScan(ctx context.Context, id int64, full bool, scopes []string) (err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("scanner panic: %v", cause)
+		}
+	}()
+	_, err = e.scan(ctx, id, full, scopes)
+	return err
 }
 func (e *Engine) schedule(ctx context.Context) {
 	startup := time.NewTimer(e.options.StartupDelay)
@@ -364,7 +463,7 @@ func nextDaily(now time.Time, clock string) time.Time {
 // Probe concurrency is bounded across files. A single scan worker avoids
 // unrelated categories competing for the serialized SQLite writer.
 func (e *Engine) probeLimit() int {
-	if runtime.NumCPU() == 1 || (e.options.Transcoding != nil && e.options.Transcoding()) {
+	if runtime.GOMAXPROCS(0) == 1 || (e.options.Transcoding != nil && e.options.Transcoding()) {
 		return 1
 	}
 	return 2

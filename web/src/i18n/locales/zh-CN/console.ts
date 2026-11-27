@@ -33,6 +33,19 @@ const messages = {
   'c.ov.sub': 'CineSail {version}　已运行 {uptime}',
   'c.ov.scanAll': '扫描全部分类',
   'c.ov.scanAllStarted': '已开始扫描全部分类',
+  'c.ov.dataDiskLow': '数据盘剩余空间不足 200 MB，扫描入库和自动备份已暂停。腾出空间后会自动继续。',
+  'c.ov.cacheDiskLow':
+    '缓存盘剩余空间不足 1 GB，暂时不能开始新的重新封装或转码。直接播放不受影响，请腾出缓存盘空间。',
+  'c.ov.ffmpegMissing':
+    '未找到 FFmpeg，目前只能直接播放。要启用重新封装、转码和缩略图，请在服务器上安装 FFmpeg 并重启影帆。',
+  'c.scan.phase.disk_low': '已暂停，等待数据盘腾出空间',
+  'c.lib.watchUnavailable':
+    '暂时无法监听文件变更。可手动扫描或开启每日扫描；若 Linux 的监听名额已用完，请提高 fs.inotify.max_user_watches。',
+  'c.act.item.addedTitle': '《{title}》已加入「{name}」',
+  'c.act.item.added.other': '「{name}」新增 {n} 个条目',
+  'c.act.playback.failed': '《{title}》播放失败：{reason}',
+  'c.act.source_missing': '暂时读不到影片文件',
+  'c.act.source_unreachable': '远端片源没有响应',
   'c.stat.movies': '部电影',
   'c.stat.series': '部剧集　{n} 集',
   'c.stat.videos': '个视频',
@@ -134,7 +147,7 @@ const messages = {
   'c.act.library.created': '新建分类「{name}」',
   'c.act.library.deleted': '移除分类「{name}」',
   'c.act.task.failed': '自动维护「{task}」执行失败',
-  'c.act.disk.low': '数据目录剩余空间不足，已暂停自动备份',
+  'c.act.disk.low': '数据盘空间不足，已暂停扫描入库和自动备份',
   'c.act.playback.cache_disk_low': '缓存目录剩余空间不足，暂时无法转码',
   'c.act.playback.hardware_fallback': '硬件加速不可用，已改用软件编码',
   'c.act.playback.transcode_timeout': '一个转码任务长时间没有进展，已停止',

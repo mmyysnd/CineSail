@@ -33,6 +33,21 @@ const messages = {
   'c.ov.sub': 'CineSail {version}　up {uptime}',
   'c.ov.scanAll': 'Scan all libraries',
   'c.ov.scanAllStarted': 'Scanning all libraries',
+  'c.ov.dataDiskLow':
+    'Less than 200 MB free on the data drive. Library imports and automatic backups are paused and will resume when space is available.',
+  'c.ov.cacheDiskLow':
+    'Less than 1 GB free on the cache drive. Free up space to start new remuxes or transcodes. Direct play still works.',
+  'c.ov.ffmpegMissing':
+    'FFmpeg was not found. Direct play still works. Install FFmpeg on the server and restart CineSail to enable remuxing, transcoding and thumbnails.',
+  'c.scan.phase.disk_low': 'Paused until space is available on the data drive',
+  'c.lib.watchUnavailable':
+    'Cannot watch for file changes. Scan manually or enable daily scans. If Linux is out of file watches, raise fs.inotify.max_user_watches.',
+  'c.act.item.addedTitle': '“{title}” added to {name}',
+  'c.act.item.added.one': '{n} item added to {name}',
+  'c.act.item.added.other': '{n} items added to {name}',
+  'c.act.playback.failed': '“{title}” could not play: {reason}',
+  'c.act.source_missing': 'The media file could not be read',
+  'c.act.source_unreachable': 'The remote source did not respond',
   'c.stat.movies': 'Movies',
   'c.stat.series': 'Shows　{n} episodes',
   'c.stat.videos': 'Videos',
@@ -136,7 +151,7 @@ const messages = {
   'c.act.library.created': 'Library {name} created',
   'c.act.library.deleted': 'Library {name} removed',
   'c.act.task.failed': 'Maintenance task failed: {task}',
-  'c.act.disk.low': 'Low disk space in the data folder. Automatic backups are paused',
+  'c.act.disk.low': 'Low space on the data drive. Library imports and automatic backups are paused',
   'c.act.playback.cache_disk_low': 'Low disk space in the cache folder. Transcoding is unavailable for now',
   'c.act.playback.hardware_fallback': 'Hardware acceleration is unavailable. Using software encoding',
   'c.act.playback.transcode_timeout': 'A transcode stalled and was stopped',

@@ -1,10 +1,8 @@
 package api
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/mmyysnd/CineSail/internal/auth"
@@ -15,6 +13,7 @@ import (
 // 播放接口都是"浏览"级别：能看这个条目的人就能播放它。流地址另外按播放会话校验归属——
 // 别人的会话与不存在的会话表现相同。
 func (s *Server) registerPlayback(router *httpx.Router) {
+	router.Handle("GET /api/items/{id}/source-status", httpx.Browse, s.localSourceStatus)
 	router.Handle("POST /api/playback/start", httpx.Browse, s.playbackStart)
 	router.Handle("POST /api/playback/{sid}/switch", httpx.Browse, s.playbackSwitch)
 	router.Handle("POST /api/playback/{sid}/progress", httpx.Browse, s.playbackProgress)
@@ -25,6 +24,24 @@ func (s *Server) registerPlayback(router *httpx.Router) {
 	router.Handle("GET /api/stream/{sid}/hls/{generation}/{name}", httpx.Browse, s.streamHLS)
 	router.Handle("GET /api/stream/{sid}/status", httpx.Browse, s.streamStatus)
 	router.Handle("GET /api/stream/{sid}/subtitles/{name}", httpx.Browse, s.streamSubtitle)
+}
+
+func (s *Server) localSourceStatus(w http.ResponseWriter, r *http.Request) {
+	viewer, itemID, ok := s.browsing(w, r, "id")
+	if !ok {
+		return
+	}
+	var versionID int64
+	if raw := r.URL.Query().Get("versionId"); raw != "" {
+		var err error
+		versionID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || versionID <= 0 {
+			badQuery(w, "versionId")
+			return
+		}
+	}
+	ready, err := s.Playback.LocalSourceReady(r.Context(), viewer, itemID, versionID)
+	respond(w, map[string]bool{"ready": ready}, err)
 }
 
 // playbackOwner 认出请求者：登录用户按账户，访客按匿名 Cookie。create 为真时给还没有 Cookie 的访客发一个。
@@ -107,10 +124,7 @@ func decodeReport(w http.ResponseWriter, r *http.Request) (playback.Report, bool
 		return playback.Report{}, false
 	}
 	var body progressBody
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		httpx.WriteError(w, 400, "bad_request", "invalid JSON request")
+	if !decodeJSON(w, r, &body, true) {
 		return playback.Report{}, false
 	}
 	if body.PositionMs < 0 || body.DurationMs < 0 || len(body.Subtitle) > 64 {

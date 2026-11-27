@@ -27,6 +27,21 @@ func (e *Engine) Reconfigure(ctx context.Context, id int64) error {
 	return e.reconfigure(ctx, id, true)
 }
 
+func (e *Engine) watchStatus(ctx context.Context, id int64, unavailable bool) {
+	e.mu.Lock()
+	status := e.progress[id]
+	changed := status.WatchUnavailable != unavailable
+	status.WatchUnavailable = unavailable
+	e.progress[id] = status
+	if unavailable {
+		e.removeWatchesLocked(id)
+	}
+	e.mu.Unlock()
+	if changed && unavailable {
+		_ = activity.New(e.database).Record(ctx, "warn", "scan.watch_unavailable", map[string]any{"libraryId": id}, 0)
+	}
+}
+
 func (e *Engine) reconfigure(ctx context.Context, id int64, resume bool) error {
 	e.triggerMu.Lock()
 	defer e.triggerMu.Unlock()
@@ -47,10 +62,11 @@ func (e *Engine) reconfigure(ctx context.Context, id int64, resume bool) error {
 	e.removeWatchesLocked(id)
 	e.mu.Unlock()
 	if !watch {
+		e.watchStatus(ctx, id, false)
 		return nil
 	}
 	if e.watcher == nil {
-		_ = activity.New(e.database).Record(ctx, "warn", "scan.watch_unavailable", map[string]any{"libraryId": id}, 0)
+		e.watchStatus(ctx, id, true)
 		return nil
 	}
 	rows, err := e.database.Read.QueryContext(ctx, "SELECT path FROM library_folders WHERE library_id=?", id)
@@ -73,10 +89,7 @@ func (e *Engine) reconfigure(ctx context.Context, id int64, resume bool) error {
 		protected := append([]string{e.database.DataDir}, e.options.ProtectedDirs...)
 		dirs, walkErr := watchDirectories(ctx, root, protected)
 		if walkErr != nil {
-			e.mu.Lock()
-			e.removeWatchesLocked(id)
-			e.mu.Unlock()
-			_ = activity.New(e.database).Record(ctx, "warn", "scan.watch_unavailable", map[string]any{"libraryId": id, "path": root}, 0)
+			e.watchStatus(ctx, id, true)
 			return nil
 		}
 		for _, dir := range dirs {
@@ -94,14 +107,12 @@ func (e *Engine) reconfigure(ctx context.Context, id int64, resume bool) error {
 			}
 			e.mu.Unlock()
 			if err != nil {
-				e.mu.Lock()
-				e.removeWatchesLocked(id)
-				e.mu.Unlock()
-				_ = activity.New(e.database).Record(ctx, "warn", "scan.watch_unavailable", map[string]any{"libraryId": id, "path": dir}, 0)
+				e.watchStatus(ctx, id, true)
 				return nil
 			}
 		}
 	}
+	e.watchStatus(ctx, id, false)
 	return nil
 }
 
@@ -237,7 +248,7 @@ func (e *Engine) events(ctx context.Context) {
 			}
 			e.mu.Unlock()
 			for id := range ids {
-				_ = activity.New(e.database).Record(ctx, "warn", "scan.watch_unavailable", map[string]any{"libraryId": id}, 0)
+				e.watchStatus(ctx, id, true)
 			}
 		case <-timer.C:
 			now := time.Now()

@@ -17,6 +17,7 @@
 | 9 | [08-operations.md](08-operations.md) | 账户安全、资源控制、自动维护 |
 | 10 | [09-deployment.md](09-deployment.md) | 怎么构建、发布、部署 |
 | 11 | [10-testing.md](10-testing.md) | 怎么验证做对了 |
+| — | [阶段 10 实测](stage10-performance.md) · [故障演练](stage10-recovery.md) | 万级片库、起播与九路并发的真实测量，故障表逐行验收 |
 | — | [plugin-spec.md](plugin-spec.md) | 《CineSail 插件开发规范与接口协议》（面向插件作者，可独立阅读） |
 | — | [roadmap.md](roadmap.md) | 分阶段实施计划与进度 |
 

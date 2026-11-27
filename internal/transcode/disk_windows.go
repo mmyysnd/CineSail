@@ -22,13 +22,3 @@ func openSegment(path string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(handle), path), nil
 }
-
-func diskFree(path string) (uint64, error) {
-	volume, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return 0, err
-	}
-	var free uint64
-	err = windows.GetDiskFreeSpaceEx(volume, &free, nil, nil)
-	return free, err
-}

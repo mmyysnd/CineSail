@@ -5,13 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"github.com/mmyysnd/CineSail/internal/db"
 )
 
 // selfProtected 是"不能对自己这样做"。不用 403：后台把 403 当作"这个账户已经不是管理员了"来处理。
 func selfProtected() error { return failure(409, "self_protected") }
 
 // 管理操作的保护规则在事务里复查，避免两名管理员并发移除最后一个管理员。
-func protect(ctx context.Context, tx *sql.Tx, actorID, targetID int64, losesAdmin bool) error {
+func protect(ctx context.Context, tx *db.WriteTx, actorID, targetID int64, losesAdmin bool) error {
 	if actorID == targetID {
 		return selfProtected()
 	}

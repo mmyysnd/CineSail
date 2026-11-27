@@ -4,8 +4,8 @@ import { codecLabel } from './format'
 
 /** 失败层上的说明：每个错误代码对应哪一句。没列出的代码用通用的一句。 */
 const reasons: Record<string, MessageKey> = {
-  source_missing: 'pl.errD',
-  source_unreachable: 'pl.errD',
+  source_missing: 'pl.err.source_missing',
+  source_unreachable: 'pl.err.source_unreachable',
   unresolvable: 'pl.err.unresolvable',
   resolver_failed: 'pl.err.resolver_failed',
   transcode_required: 'pl.err.transcode_required',

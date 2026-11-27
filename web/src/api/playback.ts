@@ -17,6 +17,15 @@ export function streamStatus(sessionId: string): Promise<{ error?: string }> {
   return request(`/api/stream/${sessionId}/status`)
 }
 
+export function localSourceStatus(
+  itemId: number,
+  versionId: number | undefined,
+  signal: AbortSignal,
+): Promise<{ ready: boolean }> {
+  const query = versionId ? `?versionId=${versionId}` : ''
+  return request(`/api/items/${itemId}/source-status${query}`, { signal })
+}
+
 export function reportProgress(sessionId: string, body: PlaybackProgress): Promise<void> {
   return post<void>(`/api/playback/${sessionId}/progress`, body)
 }

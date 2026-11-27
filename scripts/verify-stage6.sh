@@ -58,7 +58,7 @@ go build -o "$remote_program" ./tools/demoremote
 "$remote_program" --dir "$play_root/remote" --addr "$host:$remote_port" &
 remote_server=$!
 
-"$program" --host "$host" --port "$port" --data "$data_dir" &
+"$program" --host "$host" --port "$port" --data "$data_dir" --cache "$data_dir/cache" &
 server=$!
 cleanup() {
   rm -f "$cookies"
@@ -73,11 +73,13 @@ api() {
     -H 'X-Requested-With: CineSail' -H 'Content-Type: application/json' "$@"
 }
 
+ready=false
 for _ in $(seq 1 60); do
-  if curl --fail --silent "$base/api/health" >/dev/null 2>&1; then break; fi
   if ! kill -0 "$server" 2>/dev/null; then echo "服务没有启动成功：端口 $port 可能被占用。" >&2; exit 1; fi
+  if [ -f "$data_dir/cinesail.db" ] && curl --fail --silent --max-time 2 "$base/api/health" >/dev/null 2>&1; then ready=true; break; fi
   sleep 0.5
 done
+if [ "$ready" != true ] || ! kill -0 "$server" 2>/dev/null; then echo '未能确认本次演练服务已就绪，未发送初始化请求。' >&2; exit 1; fi
 if ! kill -0 "$remote_server" 2>/dev/null; then
   echo "临时文件服务没有启动成功：端口 $remote_port 可能被占用，可以用 REMOTE_PORT 换一个。" >&2
   exit 1
@@ -98,6 +100,13 @@ add_library "剧集" series "\"$showcase_root/series\",\"$play_root/series\""
 if [ "$stage" != 8 ]; then add_library "纪录片" movie "\"$showcase_root/docs\""; fi
 add_library "影像" video "\"$showcase_root/videos\""
 if [ "$stage" = 7 ]; then add_library "播放实验" video "\"$play_root/matrix\""; fi
+if [ "$stage" = 10 ]; then
+  demo_root="$(mktemp -d "$here/data/stage10-media-XXXXXX")"
+  mkdir "$demo_root/online"
+  cp "$play_root/movies/长夜航行 (2024)/长夜航行 (2024).mp4" "$demo_root/online/归航.mp4"
+  printf '{"name":"恢复演练","kind":"video","folders":["%s/online"],"watch":false}' "$demo_root" |
+    api -X POST "$base/api/console/libraries" --data-binary @- >/dev/null
+fi
 
 echo "正在扫描演示片库……"
 for _ in $(seq 1 300); do
@@ -189,5 +198,12 @@ if [ "$stage" = 9 ]; then
 fi
 echo
 echo "本次数据目录：$data_dir"
+if [ "$stage" = 10 ]; then
+  echo "掉盘演练只动演示副本，不用拔真实硬盘："
+  echo "  1. 打开 http://localhost:$port ，在“恢复演练”里播放《归航》，记一下位置。"
+  echo "  2. 在文件管理器里打开 $demo_root ，把 online 改名为 offline。"
+  echo "  3. 留在播放页，等它提示‘暂时读不到影片文件’，再把 offline 改回 online。"
+  echo "     播放页最多约半分钟会自动接着放，无需重扫；/console 的最近活动能看到这次故障。"
+fi
 echo "看完后按 Ctrl+C 停止。再次运行会使用另一个全新的数据目录。"
 wait "$server"

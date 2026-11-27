@@ -77,6 +77,12 @@ type Entry struct {
 	Params map[string]any `json:"params"`
 }
 
+func (s *Store) LatestID(ctx context.Context) (int64, error) {
+	var latest int64
+	err := s.database.Read.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM activity").Scan(&latest)
+	return latest, err
+}
+
 // List 从新到旧返回一页活动记录与总数。
 func (s *Store) List(ctx context.Context, offset, limit int) ([]Entry, int, error) {
 	var total int

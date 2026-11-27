@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,6 +211,28 @@ func TestHardwareFailureRestartsJobInSoftware(t *testing.T) {
 	if !job.soft || len(activity) != 1 || <-activity != "playback.hardware_fallback" {
 		t.Fatal("failed hardware path did not transparently retry the same segment once in software")
 	}
+}
+
+func TestSoftwareFailureDoesNotEndOtherPlayback(t *testing.T) {
+	ffmpeg := pipelineTools(t)
+	spec := generatedClip(t, ffmpeg)
+	engine := testEngine(t)
+	engine.pipeline = NewPipeline(ffmpeg, nil)
+	engine.pipeline.devices = map[string]hardwareDevice{}
+	broken := spec
+	broken.Input = filepath.Join(t.TempDir(), "missing.mkv")
+	broken.Mode = "video"
+	bad, err := engine.Configure(t.Context(), strings.Repeat("a", 32), broken, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Mode = "remux"
+	good, err := engine.Configure(t.Context(), strings.Repeat("b", 32), spec, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectCode(t, bad.Serve(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "init.mp4"), "transcode_failed")
+	stageAsset(t, good, "seg-00000.m4s", io.Discard)
 }
 
 func TestGeneratedPGSIsBurnedAndHDRBecomesSDR(t *testing.T) {

@@ -318,7 +318,7 @@ defineExpose({
   position: () => art?.currentTime ?? 0,
   /** 时长（秒）；量不到时为 0。 */
   duration: () => (art && Number.isFinite(art.duration) ? art.duration : 0),
-  paused: () => !art?.playing,
+  paused: () => art?.video.paused ?? true,
   seek(seconds: number) {
     if (art) art.currentTime = seconds
   },

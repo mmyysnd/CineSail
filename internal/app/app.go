@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/mmyysnd/CineSail/internal/activity"
@@ -33,8 +34,8 @@ import (
 	"github.com/mmyysnd/CineSail/internal/webui"
 )
 
-// shutdownTimeout 是收到退出信号后留给收尾工作的总时限。
-const shutdownTimeout = 10 * time.Second
+// ShutdownTimeout 是收到退出信号后留给收尾工作的总时限。
+const ShutdownTimeout = 10 * time.Second
 
 // Handler 返回完整的 HTTP 处理器：/api/* 走接口，其余路径交给前端页面。
 func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Handler {
@@ -115,13 +116,20 @@ func scriptHashes(files fs.FS) []string {
 }
 
 // Run 启动 HTTP 服务并阻塞，直到 ctx 被取消（收到退出信号）或服务出错。
-// ctx 取消后停止接收新请求，等待进行中的请求结束，最长 shutdownTimeout。
+// ctx 取消后停止接收新请求并等待模块退出。
 func Run(ctx context.Context, cfg config.Config) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	lock, err := db.AcquireServiceLock(cfg.DataDir)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	ln, err := net.Listen("tcp", cfg.Addr())
+	if err != nil {
+		return fmt.Errorf("cannot listen on %s; if the port is in use, choose a free port with --port or CINESAIL_PORT: %w", cfg.Addr(), err)
+	}
+	defer ln.Close()
 	database, err := db.Open(ctx, cfg.DataDir)
 	if err != nil {
 		return err
@@ -136,56 +144,79 @@ func Run(ctx context.Context, cfg config.Config) error {
 			return fmt.Errorf("create cache directory: %w", err)
 		}
 	}
-	ln, err := net.Listen("tcp", cfg.Addr())
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
-	}
+	var stop []func()
+	var background sync.WaitGroup
+	defer func() {
+		cancel()
+		for _, closeService := range stop {
+			background.Go(closeService)
+		}
+		background.Wait()
+	}()
 	shelf := newCatalog(database, cfg)
 	shelf.started = time.Now()
 	shelf.playback, err = playback.Open(shelf.libraries, store, cfg.FFmpeg)
 	if err != nil {
-		_ = ln.Close()
 		return err
 	}
-	defer shelf.playback.Close()
+	stop = append(stop, shelf.playback.Close)
 	options := scanOptions(cfg, shelf)
 	options.Transcoding = shelf.playback.VideoActive
 	options.ProbeBudget = shelf.playback.ProbeBudget
 	engine := scanner.NewEngine(database, store, options)
+	stop = append(stop, engine.Close)
 	if err = engine.Start(ctx); err != nil {
-		_ = ln.Close()
 		return err
 	}
-	defer engine.Close()
 	// 自动维护：按计划清理缓存、备份数据库、清理过期会话、检查失效媒体、整理数据库。
 	events := activity.New(database)
 	shelf.tasks = tasks.New(tasks.Options{Database: database, Settings: store, Activity: events, CacheDir: cfg.CacheDir, Playback: shelf.playback, Catalog: shelf.libraries})
+	stop = append(stop, shelf.tasks.Close)
 	if err = shelf.tasks.Start(ctx); err != nil {
-		_ = ln.Close()
 		return err
 	}
-	defer shelf.tasks.Close()
 	// 系统状态只在有人查看后台概览时采样，平时不占用任何资源。
 	shelf.system = sysinfo.NewSampler()
-	defer shelf.system.Close()
+	stop = append(stop, shelf.system.Close)
 	if err := events.Record(ctx, "info", "system.started", map[string]any{"version": Version}, 0); err != nil {
 		slog.Warn("record start", "err", err)
 	}
 	// 搜索索引在后台读进内存；读不成也不要紧，第一次搜索时会再读。
-	go func() {
+	background.Go(func() {
 		if err := shelf.libraries.WarmSearch(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("build search index", "err", err)
 		}
-	}()
+	})
 	return serve(ctx, ln, handler(database, store, cfg, shelf, engine))
 }
 
 func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
+	var gate sync.Mutex
+	var active sync.WaitGroup
+	var closing bool
 	srv := &http.Server{
-		Handler:           handler,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gate.Lock()
+			if closing {
+				gate.Unlock()
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			active.Add(1)
+			gate.Unlock()
+			defer active.Done()
+			handler.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
+	defer func() {
+		gate.Lock()
+		closing = true
+		gate.Unlock()
+		_ = srv.Close()
+		active.Wait()
+	}()
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -199,15 +230,16 @@ func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
 
 	slog.Info("shutting down")
 	// ctx 已经取消，收尾需要一个不受它影响的新时限。
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout/4)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		_ = srv.Close()
-		return fmt.Errorf("shutdown: %w", err)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("shutdown: %w", err)
+		}
 	}
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
-	slog.Info("stopped")
 	return nil
 }

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
 import {
   beaconProgress,
+  localSourceStatus,
   reportProgress,
   startPlayback,
   stopPlayback,
@@ -15,6 +16,7 @@ import Icon from '@/components/base/Icon.vue'
 import IconBtn from '@/components/base/IconBtn.vue'
 import { toast } from '@/components/base/toast'
 import CsPlayer from '@/components/player/CsPlayer.vue'
+import { watchForSource } from '@/components/player/sourceRecovery'
 import type { PlayerSource, StreamFailure } from '@/components/player/stream'
 import { useCapabilities } from '@/composables/useCapabilities'
 import { useOnline } from '@/composables/useOnline'
@@ -66,6 +68,8 @@ let checkingFailure = false
 let changingSource = false
 let showResume = false
 let savedChoice: PlaybackChoice = {}
+let stopSourceCheck: (() => void) | undefined
+let resumePaused = false
 
 const itemId = computed(() => {
   const id = Number(route.params.id)
@@ -190,7 +194,10 @@ function forgetOther() {
 }
 
 function fail(code: string) {
-  resumeAt = positionMs() || info.value?.startMs || resumeAt
+  if (info.value?.item.id === itemId.value) {
+    resumePaused = (changingSource ? source.value?.paused : player.value?.paused()) ?? false
+    resumeAt = positionMs()
+  }
   clearTimers()
   player.value?.exitFullscreen()
   endSession()
@@ -242,7 +249,7 @@ function report(extra: Partial<PlaybackProgress> = {}) {
   reportProgress(current.sessionId, body).catch((error: unknown) => {
     if (!(error instanceof ApiError) || info.value !== current || errorCode.value) return
     // 管理员在后台结束了这次播放：停下来并说明原因，不悄悄重建。
-    if (error.code === 'session_terminated') return fail(error.code)
+    if (error.code === 'session_terminated' || error.code === 'source_missing') return fail(error.code)
     // 会话已经不在了（服务器重启过，或者暂停得太久）：在原位置悄悄重建一个。
     if (error.code === 'not_found') {
       info.value = null
@@ -410,15 +417,39 @@ async function onFailure(failure: StreamFailure) {
 /** 断网时停在哪里；网络回来后从这里接着放。 */
 let resumeAt: number | undefined
 
-async function retry() {
+async function retry(automatic = false) {
+  if (retrying.value) return
   retrying.value = true
   fallbacks = 0
   const at = resumeAt
-  const ok = await start({ startMs: at, restore: true })
+  const ok = await start({ startMs: at, restore: true, paused: automatic && resumePaused })
   retrying.value = false
   if (ok) resumeAt = undefined
-  else if (errorCode.value) toast(t('pl.stillFail'), 'warn')
+  else if (errorCode.value && !automatic) toast(t('pl.stillFail'), 'warn')
 }
+
+function syncSourceCheck() {
+  stopSourceCheck?.()
+  stopSourceCheck = undefined
+  if (errorCode.value !== 'source_missing' || !online.value || document.visibilityState !== 'visible') return
+  const id = itemId.value
+  const version = savedChoice.versionId ?? queryNumber('v')
+  stopSourceCheck = watchForSource(
+    async (signal) => (await localSourceStatus(id, version, signal)).ready,
+    () => void retry(true),
+    (error) => {
+      if (
+        !(error instanceof ApiError) ||
+        (error.status !== 404 && error.status !== 401 && error.status !== 403)
+      )
+        return false
+      fail(error.code)
+      return true
+    },
+  )
+}
+
+watch([errorCode, online, itemId], syncSourceCheck, { flush: 'sync' })
 
 watch(online, (now) => {
   if (now && errorCode.value === 'network' && !retrying.value) void retry()
@@ -437,6 +468,7 @@ function onEscape() {
 }
 
 function onHidden() {
+  syncSourceCheck()
   const current = info.value
   if (document.visibilityState !== 'hidden' || !current || changingSource || switching) return
   beaconProgress(current.sessionId, {
@@ -447,6 +479,7 @@ function onHidden() {
 }
 
 function onPageHide() {
+  stopSourceCheck?.()
   endSession()
 }
 
@@ -458,6 +491,7 @@ watch(
     panel.value = false
     fallbacks = 0
     resumeAt = undefined
+    resumePaused = false
     endSession()
     savedChoice = {}
     void start()
@@ -470,6 +504,7 @@ onMounted(() => {
   void start()
 })
 onBeforeUnmount(() => {
+  stopSourceCheck?.()
   document.removeEventListener('visibilitychange', onHidden)
   window.removeEventListener('pagehide', onPageHide)
   request?.abort()

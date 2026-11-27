@@ -44,7 +44,7 @@ type HardwareInfo struct {
 func (engine *Engine) HardwareInfo() HardwareInfo {
 	kinds, done := engine.pipeline.Detected()
 	active := engine.hardware()
-	limit := max(1, runtime.NumCPU()/4)
+	limit := max(1, runtime.GOMAXPROCS(0)/4)
 	if active != "software" {
 		limit = 3
 	}
@@ -58,7 +58,7 @@ func (engine *Engine) videoLimit() int {
 		limit = engine.store.GetInt("transcode.max_video")
 	}
 	if limit == 0 {
-		limit = max(1, runtime.NumCPU()/4)
+		limit = max(1, runtime.GOMAXPROCS(0)/4)
 		if engine.hardware() != "software" {
 			limit = 3
 		}
@@ -77,17 +77,25 @@ func (engine *Engine) cacheLimit() int64 {
 // Stats 返回转码任务数、上限、编码方式与缓存占用。
 func (engine *Engine) Stats() Stats {
 	engine.mu.Lock()
-	defer engine.mu.Unlock()
 	stats := Stats{Available: engine.ffmpeg != "", VideoLimit: engine.videoLimit(), Hardware: engine.hardware(), CacheLimitBytes: engine.cacheLimit()}
 	for _, job := range engine.jobs {
 		if job.spec.Mode == "video" && job.reserved.Load() {
 			stats.Video++
 		}
 	}
-	if now := engine.now(); engine.sizedAt.IsZero() || now.Sub(engine.sizedAt) >= cacheSizeTTL || now.Before(engine.sizedAt) {
-		engine.sized, engine.sizedAt = treeSize(engine.root), now
+	now := engine.now()
+	refresh := !engine.sizing && (engine.sizedAt.IsZero() || now.Sub(engine.sizedAt) >= cacheSizeTTL || now.Before(engine.sizedAt))
+	if refresh {
+		engine.sizing = true
 	}
 	stats.CacheBytes = engine.sized
+	engine.mu.Unlock()
+	if refresh {
+		stats.CacheBytes = treeSize(engine.root)
+		engine.mu.Lock()
+		engine.sized, engine.sizedAt, engine.sizing = stats.CacheBytes, now, false
+		engine.mu.Unlock()
+	}
 	return stats
 }
 
