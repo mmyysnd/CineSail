@@ -53,6 +53,17 @@ const messages = {
   'pl.err.not_found': '这个视频不存在，或者已经被移除。',
   'pl.err.session_terminated': '管理员结束了这次播放。',
   'pl.err.other': '播放没有成功，请稍后再试。',
+  'pl.hint.source':
+    '排查：确认服务器上的文件还在、媒体文件夹已经挂载，或 .strm 里的远端地址仍然有效；修复后可以在控制台重新扫描这个分类。',
+  'pl.hint.policy': '排查：到控制台的“用户”里检查该账户的播放设置。',
+  'pl.hint.busy':
+    '排查：控制台的概览里可以看到正在进行的播放；同时转码上限与缓存上限在“设置”的转码模块里调整。',
+  'pl.hint.streams': '排查：到控制台的“用户”里调整该账户的同时播放设备数。',
+  'pl.hint.ffmpeg':
+    '排查：服务器上没有找到 FFmpeg。安装后重新启动 CineSail，控制台“设置”的关于模块会显示检测到的版本。',
+  'pl.hint.transcode':
+    '排查：具体原因记录在服务器的运行日志里。可以到控制台“设置”的转码模块改为仅软件编码后再试。',
+  'pl.hint.unsupported': '排查：这个文件的媒体信息无法读取。可以在控制台对所在分类执行“重新读取全部信息”。',
 }
 
 export default messages

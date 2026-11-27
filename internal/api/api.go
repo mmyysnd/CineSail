@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mmyysnd/CineSail/internal/activity"
@@ -39,10 +40,17 @@ type Server struct {
 	System *sysinfo.Sampler
 	// Activity 是活动日志；没有配置时在建立路由时自动创建。
 	Activity *activity.Store
+	// Deploy 是部署参数（端口、目录），设置页只读显示；PluginAPI 是插件接口版本。
+	Deploy    Deploy
+	PluginAPI int
+	// UpdateURL 是检查更新查询的地址；为空时用 UpdateSource（测试里换成本地地址）。
+	UpdateURL string
 	// Started 是程序启动的时间，概览据此显示已运行多久。
 	Started    time.Time
 	setupLimit *auth.Limiter
 	hitLimit   *auth.Limiter
+	ffmpegSeen ffmpegCache
+	backupLock sync.Mutex
 	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
 	catalog *library.Service
 }
@@ -111,6 +119,8 @@ func (s *Server) Router() *httpx.Router {
 	s.registerWall(router)
 	s.registerPlayback(router)
 	s.registerConsole(router)
+	s.registerUsers(router)
+	s.registerSettings(router)
 	router.Handle("/api/", httpx.Public, notFound)
 	return router
 }

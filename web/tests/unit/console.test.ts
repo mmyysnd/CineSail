@@ -1,11 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { ActivityEntry, TaskState } from '@/api/types'
+import type { ActivityEntry, PlaybackPolicy, TaskState } from '@/api/types'
 import { ensureNamespace, setLang } from '@/i18n'
 import {
   activityIcon,
   activityText,
   futureLabel,
+  newUserPolicy,
   pastLabel,
+  policyChips,
   scanPercent,
   scanText,
   scheduleLabel,
@@ -13,6 +15,7 @@ import {
   taskPlan,
   taskResult,
   taskTone,
+  togglePolicy,
   tookLabel,
   uptimeLabel,
 } from '@/views/console/text'
@@ -146,5 +149,77 @@ describe('activity entries', () => {
     expect(activityText(entry('playback.hardware_fallback'))).toBe('硬件加速不可用，已改用软件编码')
     expect(activityText(entry('plugin.something', { a: 1 }))).toBe('系统记录了一条事件：plugin.something')
     expect(activityIcon(entry('plugin.something'))).toBe('info')
+  })
+  it('用户、访客与设置的操作', () => {
+    expect(activityText(entry('user.deleted', { username: 'lin' }))).toBe('删除用户 lin')
+    expect(activityText(entry('user.password_reset', { username: 'lin' }))).toBe('重置了 lin 的密码')
+    expect(activityIcon(entry('user.password_reset'))).toBe('key')
+    expect(activityText(entry('guest.changed', { enabled: true }))).toBe('访客观看已开启')
+    expect(activityText(entry('guest.changed', { enabled: false }))).toBe('访客观看已关闭')
+    expect(activityText(entry('settings.changed', { sections: ['access', 'site'] }))).toBe(
+      '设置已更新：访问、站点',
+    )
+    expect(activityText(entry('settings.changed', { sections: ['guest'] }))).toBe('设置已更新：访客播放设置')
+    // 以后的版本多出来的模块名认不出时，只说"设置已更新"。
+    expect(activityText(entry('settings.changed', { sections: ['future'] }))).toBe('设置已更新')
+  })
+})
+
+describe('播放设置的开关联动', () => {
+  const all: PlaybackPolicy = {
+    remux: true,
+    audioTranscode: true,
+    videoTranscode: true,
+    proxy: true,
+    maxBitrateKbps: 8000,
+    maxStreams: 2,
+    libraries: 'all',
+  }
+  const none: PlaybackPolicy = {
+    ...all,
+    remux: false,
+    audioTranscode: false,
+    videoTranscode: false,
+    maxBitrateKbps: 0,
+  }
+
+  it('打开视频转码会连带打开它依赖的两项', () => {
+    expect(togglePolicy(none, 'videoTranscode', true)).toMatchObject({
+      remux: true,
+      audioTranscode: true,
+      videoTranscode: true,
+    })
+    expect(togglePolicy(none, 'audioTranscode', true)).toMatchObject({
+      remux: true,
+      audioTranscode: true,
+      videoTranscode: false,
+    })
+  })
+  it('关掉被依赖的一项会连带关掉依赖它的，码率上限回到不限制', () => {
+    expect(togglePolicy(all, 'remux', false)).toMatchObject({
+      remux: false,
+      audioTranscode: false,
+      videoTranscode: false,
+      maxBitrateKbps: 0,
+    })
+    expect(togglePolicy(all, 'audioTranscode', false)).toMatchObject({
+      remux: true,
+      audioTranscode: false,
+      videoTranscode: false,
+      maxBitrateKbps: 0,
+    })
+    expect(togglePolicy(all, 'videoTranscode', false)).toMatchObject({
+      audioTranscode: true,
+      maxBitrateKbps: 0,
+    })
+  })
+  it('代理转发与其余三项互不影响，别的设置保持原样', () => {
+    expect(togglePolicy(all, 'proxy', false)).toEqual({ ...all, proxy: false })
+    expect(policyChips(none).map((chip) => chip.on)).toEqual([false, false, false, true])
+  })
+  it('新建用户默认只允许重新封装和音频转码', () => {
+    // 默认配置即安全：视频转码与代理转发要管理员自己打开（docs/08-operations.md 第 11 节第 14 条）。
+    expect(policyChips(newUserPolicy).map((chip) => chip.on)).toEqual([true, true, false, false])
+    expect(newUserPolicy).toMatchObject({ maxBitrateKbps: 0, maxStreams: 0, libraries: 'all' })
   })
 })

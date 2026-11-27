@@ -89,7 +89,7 @@ web/
 | `/me/password` | 修改密码 | 无 | 已登录；临时密码账户强制停留在此 |
 | `/setup` | 初始化向导 | 无 | 仅在尚未初始化时 |
 | `/console` | 概览 | 后台 | 管理员 |
-| `/console/libraries`、`/console/users`、`/console/plugins`、`/console/settings` | 后台各页（阶段 8 只有 `/console/libraries`；其余随各自的阶段加入，在那之前 `/console` 下不认识的地址都回到概览）。`/console/libraries?new=1` 直接打开新建分类的抽屉 | 后台 | 管理员 |
+| `/console/libraries`、`/console/users`、`/console/plugins`、`/console/settings` | 后台各页（阶段 8 有 `/console/libraries`，阶段 9 加入 `/console/users` 与 `/console/settings`；`/console/plugins` 随阶段 11 加入，在那之前 `/console` 下不认识的地址都回到概览）。`/console/libraries?new=1` 直接打开新建分类的抽屉 | 后台 | 管理员 |
 | `/console/login` | 控制台登录 | 无 | — |
 | 其他 | 找不到页面（地址保持不变） | 前台 | — |
 | `/dev/gallery` | 组件陈列页（只在开发模式下存在，见第 12 节） | 前台 | — |
@@ -131,7 +131,7 @@ web/
 - 改变服务端状态的操作（收藏、标记已看）采用乐观更新，失败时回滚并提示，集中在 `useItemActions`：同一个条目的请求没回来时再点不重复提交；改动同时同步到首页缓存里的同一个条目。
 - 分类页的筛选条件以地址参数为唯一依据（解析与写回在 `utils/libraryFilter.ts`）：换条件用 `router.replace`，不往历史里加记录；没带参数进入时取 `cs_lib_<id>` 里上次的选择并写回地址。认不出的参数值按默认处理，不报错。
 - 详情页的季同样以地址参数 `season` 为依据：只认纯数字（没写时是空字符串，直接转成数字会变成 0，正好撞上特别篇的季号），认不出时显示第一个正片季。取过的季留在内存里，来回切换不重复请求。
-- 后台概览的实时数据通过轮询获取：页面可见时每 3 秒请求一次 `GET /api/console/overview/live`；页面不可见时暂停。扫描进度同理。实时数据里出现"扫描结束""任务执行完""分类数量变了"时，概览再取一次 `GET /api/console/overview` 更新统计、最近活动与最近入库。媒体分类页有扫描在进行时每 3 秒取一次列表，都空闲时每 15 秒一次。
+- 后台概览的实时数据通过轮询获取：页面可见时每 3 秒请求一次 `GET /api/console/overview/live`；页面不可见时暂停。扫描进度同理。实时数据里出现"扫描结束""任务执行完""分类数量变了"时，概览再取一次 `GET /api/console/overview` 更新统计、最近活动与最近入库。媒体分类页有扫描在进行时每 3 秒取一次列表，都空闲时每 15 秒一次。用户页每 30 秒取一次列表（只为"当前在线"与"最近活动"），新建、保存、删除之后立即再取一次；设置页不轮询，只在保存了硬件加速的设置后每 2 秒看一次检测结果，最多一分钟。
 
 ### API 客户端约定
 
@@ -206,7 +206,9 @@ web/
 | 后台概览 | `GET /api/console/overview`、`GET /api/console/overview/live`、`DELETE /api/console/playback/:sid`、`POST /api/console/tasks/:name/run`、`POST /api/console/scan`、`POST /api/console/libraries/:id/scan` | 骨架；出错可重试；各模块各自的空状态；终止播放要确认 |
 | 后台媒体分类 | `GET /api/console/libraries`、`POST` / `PUT` / `DELETE /api/console/libraries[/:id]`、`PUT /api/console/libraries/order`、`POST /api/console/libraries/:id/scan`、`GET /api/console/fs`、`POST /api/console/fs/check` | 骨架；出错可重试；字段级错误；未保存修改的确认；移除确认；排序保存失败时回到原顺序 |
 | 控制台登录 | `POST /api/auth/login` | 字段级错误；尝试过多；不是管理员的提示 |
-| 后台其余各页 | `/api/console/*` | 见 `02-frontend-design.md` 第 10 节（阶段 9、11） |
+| 后台用户 | `GET /api/console/users`、`POST` / `PUT` / `DELETE /api/console/users[/:id]`、`POST /api/console/users/:id/reset-password`、`GET` / `PUT /api/console/guest` | 骨架；出错可重试；字段级错误；未保存修改的确认；关闭访客、重置密码、删除用户各有确认；临时密码只显示一次；每 30 秒刷新在线状态 |
+| 后台设置 | `GET` / `PATCH /api/console/settings`、`GET /api/console/about`、`POST /api/console/update-check`、`GET` / `POST /api/console/backups` | 骨架；出错可重试；每个模块各自的"撤销 / 保存更改"；字段级错误；离开前有未保存修改的确认；硬件检测进行中；备份进行中；检查更新进行中与连不上的提示 |
+| 后台插件 | `/api/console/plugins*` | 见 `02-frontend-design.md` 第 10 节（阶段 11） |
 
 ## 8. 播放页实现要点
 
@@ -235,6 +237,7 @@ web/
 - 进度上报返回 404（服务器重启过，或暂停太久会话被回收）时，在原位置悄悄重建会话，画面不中断。
 - 换集（下一集、选集面板）用 `router.replace`，同一个播放器实例换流，全屏不退出；返回时回到进入播放器之前的页面，直接打开播放地址的则去详情页。
 - 播放入口：详情页的"播放 / 继续播放"（剧集写"继续播放 S1 E3"，下面是进度条与剩余时间；选了版本时带 `?v=`）、首页大图的播放按钮、"继续观看"行的宽卡、分集列表的每一行、"我的 → 观看历史"的每一条。访客同样能看到播放按钮（访客不记进度）。
+- 阶段 9：失败层给管理员多显示一行排查提示（`ErrorLayer.vue` 按 `auth.isAdmin` 决定显示与否，文案由 `utils/playback.ts` 的 `adminHintKey` 按错误代码给出，对照表见 `07-playback.md` 第 9 节）。提示是纯文字，不带链接。
 
 播放器封装成一个组件 `CsPlayer`，对外只暴露 `source`、`subtitles`、`tracks` 等属性与事件；Artplayer 的实例只在这个组件和浏览器端插件接口里可见。
 

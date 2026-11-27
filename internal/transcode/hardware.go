@@ -112,6 +112,7 @@ type Pipeline struct {
 	devices      map[string]hardwareDevice
 	filters      filterSet
 	filtersReady bool
+	detected     bool
 	failures     int
 	disabled     bool
 	noTone       sync.Once
@@ -165,8 +166,22 @@ func (lineup *Pipeline) Detect(ctx context.Context) {
 	if ctx.Err() == nil {
 		lineup.mu.Lock()
 		lineup.devices = devices
+		lineup.detected = true
 		lineup.mu.Unlock()
 	}
+}
+
+// Detected 返回这台机器上检测到可用的硬件编码方式（按优先顺序）；done 为假表示检测还没有做完。
+func (lineup *Pipeline) Detected() (kinds []string, done bool) {
+	lineup.mu.RLock()
+	defer lineup.mu.RUnlock()
+	kinds = []string{}
+	for _, kind := range hardwareOrder {
+		if _, ok := lineup.devices[kind]; ok {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds, lineup.detected
 }
 
 func (lineup *Pipeline) detectFilters(ctx context.Context) filterSet {

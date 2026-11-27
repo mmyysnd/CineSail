@@ -26,6 +26,31 @@ type Stats struct {
 // cacheSizeTTL 内重复询问缓存占用时直接用上一次量到的结果，不必每次都把目录走一遍。
 const cacheSizeTTL = 10 * time.Second
 
+// HardwareInfo 是给后台设置页看的硬件加速检测结果。
+type HardwareInfo struct {
+	// Available 为假表示服务器上没有 FFmpeg。
+	Available bool `json:"available"`
+	// Ready 为假表示检测还在进行（程序刚启动，或刚改了硬件加速的设置）。
+	Ready bool `json:"ready"`
+	// Detected 是检测到可用的硬件编码方式：nvenc / qsv / vaapi / videotoolbox。
+	Detected []string `json:"detected"`
+	// Active 是按当前设置实际会用的编码方式：software 或上面之一。
+	Active string `json:"active"`
+	// AutoVideoLimit 是"同时转码上限"设为自动时的实际数值。
+	AutoVideoLimit int `json:"autoVideoLimit"`
+}
+
+// HardwareInfo 返回硬件加速的检测结果与按当前设置实际使用的编码方式。
+func (engine *Engine) HardwareInfo() HardwareInfo {
+	kinds, done := engine.pipeline.Detected()
+	active := engine.hardware()
+	limit := max(1, runtime.NumCPU()/4)
+	if active != "software" {
+		limit = 3
+	}
+	return HardwareInfo{Available: engine.ffmpeg != "", Ready: done || engine.ffmpeg == "", Detected: kinds, Active: active, AutoVideoLimit: limit}
+}
+
 // videoLimit 是同时允许的视频转码数：设置里是 0 时按机器自动决定。
 func (engine *Engine) videoLimit() int {
 	limit := 0

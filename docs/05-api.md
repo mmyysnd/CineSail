@@ -588,6 +588,17 @@ interface LibraryScanState { libraryId: number; state: Library['scanState']; las
 
 保护规则：不能删除、停用或降级自己；不能使系统失去最后一个可用的管理员（返回 `409 last_admin`）。
 
+落实时定下的细节（阶段 9）：
+
+- `GET /users` 返回 `{ items, total, libraries }`。每个账户：`{ id, username, displayName, role, disabled, mustChangePassword, policy, createdAt, lastActiveAt?, online }`——管理员排在前面，其余按创建时间；`online` 指最近 10 分钟内有过请求；`lastActiveAt` 在登出、被重置密码之后仍然保留。`libraries` 是全部分类（`{ id, name, kind }`，按前台导航顺序），供"可见分类"选择。响应里没有密码与任何凭据。
+- `policy` 的结构与 `guest.policy` 相同：`{ remux, audioTranscode, videoTranscode, proxy, maxBitrateKbps, maxStreams, libraries }`，`libraries` 是 `"all"` 或分类 id 的数组。依赖关系由服务端强制（`07-playback.md` 第 3 节）：允许视频转码时音频转码与重新封装一并视为允许；不允许视频转码时码率上限归零。管理员的 `policy` 不生效（始终不受限制），照原样保存，以后改回普通用户时沿用。
+- `POST /users`：`displayName` 留空时用用户名；`role` 缺省为 `user`；`policy` 缺省为新用户的默认设置。校验不过返回 `400 validation`，`fields` 里是 `username`、`password`、`displayName`、`role`、`policy` 中出问题的那几项；用户名已被占用（不分大小写）返回 `409 username_taken`。成功返回新建的账户。
+- `PUT /users/:id`：五项都可选，只改提交了的；返回修改后的账户。停用会立即撤销该账户的全部登录并结束它正在进行的播放。
+- **对自己的账户做受保护的操作返回 `409 self_protected`**（删除、停用、降级自己，以及在后台重置自己的密码——改自己的密码走前台的账户设置）。这里故意不用 `403`：前端把后台接口的 `403` 当作"当前账户已经不是管理员"，会带回后台登录页。
+- `POST /users/:id/reset-password` 返回 `{ password }`，带 `Cache-Control: no-store`。临时密码只在这一次响应里出现：不写日志，活动记录里只有"重置了谁的密码"。该账户正在进行的播放同时结束。
+- `GET /guest`、`PUT /guest`：`{ enabled, policy }`，`PUT` 时两项都可选。关闭访客观看会立即结束访客正在进行的播放，未登录的请求一律返回 `401`。
+- 活动记录：`user.created`、`user.deleted`、`user.password_reset`（参数只有 `username`）；`guest.changed`（`enabled`）；修改访客播放设置记为 `settings.changed`（`sections: ["guest"]`）。
+
 ### 10.4 插件
 
 | 方法与路径 | 说明 |
@@ -614,6 +625,16 @@ interface LibraryScanState { libraryId: number; state: Library['scanState']; las
 | `POST /update-check` | 查询 GitHub 上的最新发行版：`{ current, latest, hasUpdate, url }` |
 | `GET /backups` | 备份文件列表 |
 | `POST /backups` | 立即备份 |
+
+落实时定下的细节（阶段 9）：
+
+- `GET /settings` 返回 `{ values, info }`。`values` 是设置页能改的 17 项：`site.name`、`site.language`、`site.theme`、`access.guest`、`access.registration`、`access.session_days`、`transcode.hwaccel`、`transcode.max_video`、`transcode.cache_limit_gb`、`transcode.idle_release`、`network.proxy_concurrency`、`network.trusted_proxies`、`backup.enabled`、`backup.time`、`backup.keep`、`history.retention_days`、`scan.daily_time`。初始化标记、访客播放设置（走 `/guest`）、检查更新的结果不在其中，也不能经 `PATCH` 修改。
+- `info`：`{ port, dataDir, cacheDir, backupDir, hardware, client }`，全部只读。`hardware` = `{ available, ready, detected, active, autoVideoLimit }`：`available` 为假表示没有找到 FFmpeg；`ready` 为假表示检测还在进行（刚启动，或刚改了硬件加速的设置）；`detected` 是检测到可用的硬件编码方式；`active` 是按当前设置实际使用的（`software` 或其中一种）；`autoVideoLimit` 是"同时转码上限"设为自动时的实际数值。`client` = `{ ip, proto, viaProxy }`，是这一次请求被识别成的客户端地址与协议；`viaProxy` 只在对端属于受信任的代理、**并且**这次请求确实带着转发头（`X-Forwarded-For` / `X-Real-IP` / `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host`）时为真——在服务器本机直接打开时，对端 `127.0.0.1` 虽然默认受信任，但没有经过谁转发，为假。
+- `PATCH /settings` 成功后返回与 `GET /settings` 相同的结构。不在上面 17 项里的键、取值不合法的键，一律 `400 validation`，`fields` 里以键名列出（`unknown` 或 `invalid`），**一项都不写入**。保存后立即生效，不需要重启。真的改了值才记一条 `settings.changed`，参数 `sections` 是改到的模块（`site` / `access` / `transcode` / `network` / `maintenance`），不记具体的值；访客开关变化另记 `guest.changed`。
+- `GET /about`：`{ version, pluginApi, ffmpeg: { found, version?, path?, outdated }, dataDir, cacheDir, platform, update }`。`outdated` 表示 FFmpeg 低于 6.1；`update` 是上一次检查更新的结果（没检查过为 `null`），其中的 `hasUpdate` 按现在运行的版本重新判断。
+- `POST /update-check`：`{ current, latest, hasUpdate, url?, checkedAt }`。**这是整个程序唯一会主动访问外部网络的接口**，只在管理员点击时调用。`latest` 为空表示仓库里还没有正式发行版；`url` 只在它确实是 `https://github.com/` 下的地址时给出。连接失败、超时（10 秒）或对方返回异常时为 `502 update_unreachable`，上一次的结果保留。
+- `GET /backups`：`{ items, total, dir }`，`items` 里每个文件 `{ name, kind, sizeBytes, createdAt }`，新的在前；`kind` 为 `auto`（每天自动）、`manual`（手动）、`pre-migrate`（升级前）。只有文件名，没有下载接口——恢复在服务器上用命令行做（`08-operations.md` 8.2）。
+- `POST /backups`：做一份手动备份，返回最新的列表并附 `created`（新文件名）。已有一份正在做时 `409 conflict`；数据目录所在磁盘剩余不足 200 MB 时 `507 disk_low`。手动备份不记活动；它不占自动备份的份数，自己最多保留最近 5 份。
 
 ## 11. 实现要求
 

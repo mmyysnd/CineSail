@@ -46,6 +46,11 @@ func NewSession(userID int64, remember bool, sessionDays int, ip, ua string) (*S
 // InsertSession 可放入初始化或注册的同一个数据库事务。
 func InsertSession(ctx context.Context, tx *sql.Tx, session *Session) error {
 	_, err := tx.ExecContext(ctx, "INSERT INTO sessions(id,user_id,persistent,created_at,expires_at,last_seen_at,ip,user_agent) VALUES(?,?,?,?,?,?,?,?)", session.ID, session.UserID, session.Persistent, session.CreatedAt.Unix(), session.ExpiresAt.Unix(), session.LastSeenAt.Unix(), session.IP, session.UserAgent)
+	if err != nil {
+		return err
+	}
+	// 账户的"最近活动"单独记一份：会话退出或过期被删掉以后，后台的用户列表仍然知道这个人上次是什么时候来的。
+	_, err = tx.ExecContext(ctx, "UPDATE users SET last_active_at=? WHERE id=?", session.LastSeenAt.Unix(), session.UserID)
 	return err
 }
 
@@ -194,6 +199,9 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			}
 		} else if now.Sub(session.LastSeenAt) >= 5*time.Minute {
 			_, err = s.database.Write.ExecContext(r.Context(), "UPDATE sessions SET last_seen_at=? WHERE id=? AND last_seen_at<=?", now.Unix(), session.ID, now.Add(-5*time.Minute).Unix())
+			if err == nil {
+				_, err = s.database.Write.ExecContext(r.Context(), "UPDATE users SET last_active_at=? WHERE id=?", now.Unix(), user.ID)
+			}
 		}
 		if err != nil {
 			httpx.ErrorResponse(w, fmt.Errorf("refresh session: %w", err))

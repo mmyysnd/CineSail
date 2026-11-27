@@ -9,6 +9,7 @@ import {
   localStream,
   nativeHLS,
   pictureTag,
+  adminHintKey,
   playErrorKey,
   streamError,
 } from '@/utils/playback'
@@ -127,6 +128,15 @@ describe('播放器里的文字', () => {
     expect(playErrorKey('transcode_required')).toBe('pl.err.transcode_required')
     expect(playErrorKey('source_unreachable')).toBe('pl.errD')
     expect(playErrorKey('whatever')).toBe('pl.err.other')
+  })
+
+  it('管理员的排查提示：有可排查之处的错误才有', () => {
+    expect(adminHintKey('transcode_required')).toBe('pl.hint.policy')
+    expect(adminHintKey('source_missing')).toBe('pl.hint.source')
+    expect(adminHintKey('ffmpeg_missing')).toBe('pl.hint.ffmpeg')
+    expect(adminHintKey('network')).toBeUndefined()
+    expect(adminHintKey('session_terminated')).toBeUndefined()
+    expect(adminHintKey('whatever')).toBeUndefined()
   })
 
   it('画面规格与时间的写法', () => {

@@ -237,7 +237,7 @@ func TestTemporaryPasswordAndAdminProtection(t *testing.T) {
 	ctx := context.Background()
 	id := addUser(t, database, "Admin", "admin")
 	for _, operation := range []func() error{func() error { return s.DeleteUser(ctx, id, id) }, func() error { return s.SetDisabled(ctx, id, id, true) }, func() error { return s.SetRole(ctx, id, id, "user") }} {
-		if code(operation()) != "forbidden" {
+		if code(operation()) != "self_protected" {
 			t.Fatal("self mutation allowed")
 		}
 	}
