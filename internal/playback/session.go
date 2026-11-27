@@ -15,6 +15,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/library"
 	"github.com/mmyysnd/CineSail/internal/media"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/transcode"
 )
@@ -62,6 +63,9 @@ type source struct {
 	job         *transcode.Job
 	spec        transcode.Spec
 	lifetime    context.Context
+	// headers 是访问 target 必须附带的请求头；origin 不为空表示 target 是解析插件给出的。
+	headers map[string]string
+	origin  *origin
 }
 
 // session 是一次播放。只存在于内存里，重启即清空。
@@ -71,6 +75,8 @@ type session struct {
 	id           string
 	owner        Owner
 	itemID       int64
+	itemType     string
+	title        string
 	live         bool
 	mode         Mode
 	src          source
@@ -101,6 +107,9 @@ type session struct {
 type Service struct {
 	Catalog  *library.Service
 	Settings *settings.Store
+	// Plugins 是插件宿主；为 nil 时与没有插件时完全一样。
+	Plugins  *plugin.Manager
+	resolved resolveCache
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -201,6 +210,7 @@ func (s *Service) endWhere(match func(*session) bool) {
 				writes = append(writes, w)
 			}
 			delete(s.sessions, id)
+			s.emitStopped(sess)
 			if sess.cancelSource != nil {
 				sess.cancelSource()
 			}
@@ -453,6 +463,7 @@ func (s *Service) Stop(ctx context.Context, owner Owner, id string, report Repor
 		writes = append(writes, w)
 	}
 	delete(s.sessions, id)
+	s.emitStopped(sess)
 	if sess.cancelSource != nil {
 		sess.cancelSource()
 	}

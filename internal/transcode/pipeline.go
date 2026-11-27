@@ -24,6 +24,9 @@ func inputOptions(spec Spec) ([]string, error) {
 	args := []string{"-rw_timeout", "15000000"}
 	switch strings.ToLower(address.Scheme) {
 	case "http", "https":
+		if spec.Headers != "" {
+			args = append(args, "-headers", spec.Headers)
+		}
 		return append(args, "-protocol_whitelist", "http,https,tcp,tls,crypto", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "5xx", "-reconnect_delay_max", "3"), nil
 	case "rtsp", "rtsps":
 		return append(args, "-protocol_whitelist", "rtsp,rtsps,rtp,udp,tcp,tls", "-rtsp_transport", "tcp", "-timeout", "15000000"), nil

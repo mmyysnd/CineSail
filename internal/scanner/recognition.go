@@ -5,7 +5,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/mmyysnd/CineSail/internal/plugin"
 )
+
+// Override 让媒体识别插件改写一个视频文件的文件名识别结果；返回 nil 表示不改。
+type Override func(kind string, file File, guess plugin.Guess) *plugin.Guess
 
 type recognitionInventory struct {
 	root      string
@@ -14,6 +19,82 @@ type recognitionInventory struct {
 	subtitles map[string][]File
 	warnings  []Warning
 	localMeta bool
+	kind      string
+	override  Override
+	guesses   map[string]*plugin.Guess
+}
+
+// guess 返回插件对这个文件的改写（每个文件只问一次）。
+func (inv *recognitionInventory) guess(path string) *plugin.Guess {
+	if inv.override == nil {
+		return nil
+	}
+	key := pathKey(path)
+	if g, ok := inv.guesses[key]; ok {
+		return g
+	}
+	file, ok := inv.find(path)
+	if !ok {
+		file = File{Path: path}
+	}
+	var base plugin.Guess
+	if inv.kind == "series" {
+		episode := ParseEpisode(path)
+		show := CleanName(episode.ShowTitle)
+		if rel, err := filepath.Rel(inv.root, path); err == nil {
+			if parts := strings.Split(rel, string(filepath.Separator)); len(parts) > 1 {
+				show = CleanName(parts[0])
+			}
+		}
+		base = plugin.Guess{Title: show.Title, Year: show.Year, VersionLabel: CleanName(path).VersionLabel}
+		if episode.Season >= 0 {
+			base.Season = &episode.Season
+		}
+		if episode.Number > 0 {
+			base.Episode = &episode.Number
+		}
+		if episode.End > 0 {
+			base.EpisodeEnd = &episode.End
+		}
+	} else {
+		name := CleanName(path)
+		base = plugin.Guess{Title: name.Title, Year: name.Year, VersionLabel: name.VersionLabel}
+	}
+	g := inv.override(inv.kind, file, base)
+	if inv.guesses == nil {
+		inv.guesses = map[string]*plugin.Guess{}
+	}
+	inv.guesses[key] = g
+	return g
+}
+
+// clean 是 CleanName 加上插件的改写。
+func (inv *recognitionInventory) clean(path string) Name {
+	name := CleanName(path)
+	if g := inv.guess(path); g != nil {
+		if g.Title != "" && inv.kind != "series" {
+			name.Title = g.Title
+		}
+		if g.Year != 0 && inv.kind != "series" {
+			name.Year = g.Year
+		}
+		if g.VersionLabel != "" {
+			name.VersionLabel = g.VersionLabel
+		}
+	}
+	return name
+}
+
+// mergeIDs 把插件给出的外部编号并进条目（已有的键不覆盖）。
+func mergeIDs(item *Item, ids map[string]string) {
+	for key, value := range ids {
+		if item.Metadata.ExternalIDs == nil {
+			item.Metadata.ExternalIDs = map[string]string{}
+		}
+		if item.Metadata.ExternalIDs[key] == "" {
+			item.Metadata.ExternalIDs[key] = value
+		}
+	}
 }
 
 func pathKey(path string) string { return strings.ToLower(filepath.Clean(path)) }
@@ -122,7 +203,7 @@ func (inv *recognitionInventory) image(dir string, names ...string) string {
 }
 func (inv *recognitionInventory) version(f File) (Version, bool) {
 	v := Version{Path: f.Path, Size: f.Size, Mtime: f.Mtime}
-	n := CleanName(filepath.Base(f.Path))
+	n := inv.clean(f.Path)
 	v.VersionLabel = n.VersionLabel
 	v.PartNumber = n.PartNumber
 	if ext(f.Path) == "strm" {
@@ -182,7 +263,17 @@ func (inv *recognitionInventory) assignSubtitles(versions []Version, dedicated b
 
 // Recognize maps a complete read-only recognitionInventory to movie, series or video items.
 func Recognize(root, kind string, files []File, localMeta bool) Result {
+	return RecognizeWith(root, kind, files, localMeta, nil)
+}
+
+// RecognizeWith 与 Recognize 相同，另外在内置文件名规则之后、归组之前询问媒体识别插件。
+// NFO 的内容始终优先于插件的结果；普通视频分类不询问。
+func RecognizeWith(root, kind string, files []File, localMeta bool, override Override) Result {
 	inv := newInventory(root, files, localMeta)
+	inv.kind = kind
+	if kind == "movie" || kind == "series" {
+		inv.override = override
+	}
 	var items []Item
 	switch kind {
 	case "movie":
@@ -216,10 +307,10 @@ func (inv *recognitionInventory) movies() []Item {
 		if dedicated && len(files) > 1 {
 			same := true
 			prefix := true
-			first := CleanName(files[0].Path)
+			first := inv.clean(files[0].Path)
 			knownYear := first.Year
 			for _, f := range files {
-				parsed := CleanName(f.Path)
+				parsed := inv.clean(f.Path)
 				if NormalizeTitle(first.Title) != NormalizeTitle(parsed.Title) || (knownYear != 0 && parsed.Year != 0 && knownYear != parsed.Year) {
 					same = false
 				}
@@ -239,7 +330,7 @@ func (inv *recognitionInventory) movies() []Item {
 			var names []Name
 			byTitle := map[string][]int{}
 			for _, f := range files {
-				n := CleanName(f.Path)
+				n := inv.clean(f.Path)
 				title := NormalizeTitle(n.Title)
 				found := -1
 				for _, i := range byTitle[title] {
@@ -262,15 +353,26 @@ func (inv *recognitionInventory) movies() []Item {
 		}
 		for _, group := range groups {
 			first := group[0]
-			name := CleanName(first.Path)
+			name := inv.clean(first.Path)
 			identity := first.Path
 			if dedicated {
 				name = CleanName(filepath.Base(dir))
 				identity = dir
+				for _, f := range group {
+					if g := inv.guess(f.Path); g != nil && (g.Title != "" || g.Year != 0) {
+						if g.Title != "" {
+							name.Title = g.Title
+						}
+						if g.Year != 0 {
+							name.Year = g.Year
+						}
+						break
+					}
+				}
 			}
 			if name.Year == 0 {
 				for _, f := range group {
-					if year := CleanName(f.Path).Year; year != 0 {
+					if year := inv.clean(f.Path).Year; year != 0 {
 						name.Year = year
 						break
 					}
@@ -305,6 +407,11 @@ func (inv *recognitionInventory) movies() []Item {
 			item.Poster = inv.image(dir, posters...)
 			item.Backdrop = inv.image(dir, backdrops...)
 			applyMetadata(&item, inv.nfo(dir, nfos...))
+			for _, f := range group {
+				if g := inv.guess(f.Path); g != nil {
+					mergeIDs(&item, g.ExternalIDs)
+				}
+			}
 			inv.assignSubtitles(item.Versions, dedicated && len(item.Versions) == 1)
 			items = append(items, item)
 		}
@@ -349,6 +456,7 @@ func (inv *recognitionInventory) series() []Item {
 	shows := map[string][]episodeFile{}
 	showNames := map[string]Name{}
 	showDirs := map[string]string{}
+	showIDs := map[string]map[string]string{}
 	for _, f := range inv.files {
 		if !IsVideo(f.Path) {
 			continue
@@ -356,6 +464,21 @@ func (inv *recognitionInventory) series() []Item {
 		rel, _ := filepath.Rel(inv.root, f.Path)
 		parts := strings.Split(rel, string(filepath.Separator))
 		parsed := ParseEpisode(f.Path)
+		guess := inv.guess(f.Path)
+		if guess != nil {
+			if guess.Season != nil && *guess.Season >= 0 {
+				parsed.Season = *guess.Season
+			}
+			if guess.Episode != nil && *guess.Episode > 0 {
+				parsed.Number, parsed.End = *guess.Episode, 0
+			}
+			if guess.EpisodeEnd != nil && *guess.EpisodeEnd > parsed.Number {
+				parsed.End = *guess.EpisodeEnd
+			}
+			if guess.Title != "" && parsed.ShowTitle == "" {
+				parsed.ShowTitle = guess.Title
+			}
+		}
 		showPath := ""
 		showDir := ""
 		seasonDir := ""
@@ -383,6 +506,20 @@ func (inv *recognitionInventory) series() []Item {
 		}
 		if season < 0 {
 			season = 1
+		}
+		if guess != nil {
+			if guess.Title != "" {
+				name.Title = guess.Title
+			}
+			if guess.Year != 0 {
+				name.Year = guess.Year
+			}
+			for key, value := range guess.ExternalIDs {
+				if showIDs[showPath] == nil {
+					showIDs[showPath] = map[string]string{}
+				}
+				showIDs[showPath][key] = value
+			}
 		}
 		meta := inv.nfo(filepath.Dir(f.Path), stem(f.Path)+".nfo")
 		if meta.SeasonNumber != nil {
@@ -416,6 +553,7 @@ func (inv *recognitionInventory) series() []Item {
 		} else {
 			series.Metadata.Source = "filename"
 		}
+		mergeIDs(&series, showIDs[showPath])
 		seasons := map[int][]episodeFile{}
 		for _, r := range records {
 			seasons[r.season] = append(seasons[r.season], r)

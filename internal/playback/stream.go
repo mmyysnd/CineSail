@@ -120,7 +120,27 @@ func (s *Service) relay(w http.ResponseWriter, r *http.Request, id string, src s
 		}
 	}
 	req.Header.Set("Accept-Encoding", "identity")
+	src.applyHeaders(req)
 	resp, err := s.upstream.Do(req)
+	// 解析出的地址被上游拒绝：多半是过期了，重新解析一次再试。
+	if err == nil && src.origin != nil && target == src.target && expiredStatus(resp.StatusCode) {
+		if next, ok := s.reresolve(ctx, id, src); ok {
+			_ = resp.Body.Close()
+			src, target = next, next.target
+			req, err = http.NewRequestWithContext(ctx, method, target, nil)
+			if err != nil {
+				return playError(502, "source_unreachable", "remote address is not usable")
+			}
+			for _, name := range []string{"Range", "If-Range"} {
+				if value := r.Header.Get(name); !playlist && value != "" {
+					req.Header.Set(name, value)
+				}
+			}
+			req.Header.Set("Accept-Encoding", "identity")
+			src.applyHeaders(req)
+			resp, err = s.upstream.Do(req)
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			// 浏览器自己断开了（拖动、离开页面）：不是片源的问题。

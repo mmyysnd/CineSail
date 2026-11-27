@@ -45,7 +45,7 @@ INSERT INTO user_data(user_id,item_id,position_ms,duration_ms,media_file_id,subt
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	var version int
-	if err = d.Read.QueryRowContext(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != 4 {
+	if err = d.Read.QueryRowContext(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != 5 {
 		t.Fatalf("version=%d %v", version, err)
 	}
 	var itemID, fileID, subID, userID, position, duration, versionID, artVersion int64

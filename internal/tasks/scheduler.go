@@ -15,6 +15,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/activity"
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/schedule"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
@@ -44,9 +45,9 @@ const (
 
 var (
 	// ErrUnknown 表示没有这个名字的任务。
-	ErrUnknown = errors.New("unknown maintenance task")
+	ErrUnknown = schedule.ErrUnknown
 	// ErrRunning 表示这个任务正在执行：手动与定时互斥，同一时间只运行一个实例。
-	ErrRunning = errors.New("maintenance task is already running")
+	ErrRunning = schedule.ErrRunning
 )
 
 // Playback 是调度器要向播放服务了解和托付的事。
@@ -76,35 +77,11 @@ type Options struct {
 	DiskFree func(string) (uint64, error)
 }
 
-// Schedule 是任务的周期，界面据此写出"每天 04:00"之类的说明。时间按服务器时区。
-type Schedule struct {
-	// Every 取 hour / day / week / month。
-	Every string `json:"every"`
-	// Time 是 HH:MM；每小时执行的任务没有。
-	Time string `json:"time,omitempty"`
-	// Weekday 只用于 week：0 是周日。
-	Weekday *int `json:"weekday,omitempty"`
-	// Day 只用于 month：每月几日。
-	Day *int `json:"day,omitempty"`
-}
-
-// State 是一个任务此刻的状态。
-type State struct {
-	Name     string   `json:"name"`
-	Schedule Schedule `json:"schedule"`
-	// Enabled 为假表示不按计划执行（自动备份被关掉了）；仍然可以手动执行。
-	Enabled bool `json:"enabled"`
-	Running bool `json:"running"`
-	// Deferred 表示到了时间但有人正在观看，推迟了。
-	Deferred       bool           `json:"deferred"`
-	LastStartedAt  int64          `json:"lastStartedAt,omitempty"`
-	LastFinishedAt int64          `json:"lastFinishedAt,omitempty"`
-	LastStatus     string         `json:"lastStatus,omitempty"`
-	LastDetail     map[string]any `json:"lastDetail,omitempty"`
-	NextRunAt      int64          `json:"nextRunAt,omitempty"`
-	// Keep 只有数据库备份有：保留多少份自动备份。
-	Keep int `json:"keep,omitempty"`
-}
+// Schedule 与 State 的定义在 internal/schedule。
+type (
+	Schedule = schedule.Schedule
+	State    = schedule.State
+)
 
 type task struct {
 	name     string
@@ -114,6 +91,8 @@ type task struct {
 	run func(context.Context) (detail map[string]any, skipped bool, err error)
 	// defers：有人在播放时推迟。
 	defers bool
+	// external：插件声明的任务。不出现在自动维护的列表里，失败也不记"自动维护执行失败"。
+	external bool
 
 	// lock 保证同一时间只有一个实例在跑。
 	lock sync.Mutex
@@ -213,6 +192,8 @@ func next(schedule Schedule, after time.Time) time.Time {
 	loc := after.Location()
 	var at time.Time
 	switch schedule.Every {
+	case "interval":
+		return after.Add(time.Duration(max(schedule.IntervalSec, 60)) * time.Second)
 	case "hour":
 		at = time.Date(y, m, d, after.Hour()+1, 0, 0, 0, loc)
 		if !at.After(after) {
@@ -427,10 +408,8 @@ func skippedLowDisk(t *task) bool {
 
 // rearm 在周期或开关变了之后重新排时间，并唤醒调度循环。
 func (s *Scheduler) rearm(name string) {
-	for _, t := range s.tasks {
-		if t.name == name {
-			s.reschedule(t)
-		}
+	if t := s.find(name); t != nil {
+		s.reschedule(t)
 	}
 	s.notify()
 }
@@ -443,6 +422,8 @@ func (s *Scheduler) notify() {
 }
 
 func (s *Scheduler) find(name string) *task {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, t := range s.tasks {
 		if t.name == name {
 			return t
@@ -465,7 +446,7 @@ func (s *Scheduler) Trigger(name string) (State, error) {
 	t.running = true
 	s.work.Go(func() {
 		defer t.lock.Unlock()
-		s.execute(s.ctx, t)
+		s.execute(schedule.WithManual(s.ctx), t)
 		s.settle(t)
 	})
 	s.mu.Unlock()
@@ -487,7 +468,7 @@ func (s *Scheduler) Run(ctx context.Context, name string) (State, error) {
 	s.mu.Unlock()
 	defer s.work.Done()
 	defer t.lock.Unlock()
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(schedule.WithManual(ctx))
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	s.execute(ctx, t)
@@ -530,7 +511,7 @@ func (s *Scheduler) execute(ctx context.Context, t *task) {
 	case err != nil:
 		status = "failed"
 		slog.Error("maintenance task failed", "task", t.name, "err", err)
-		if s.opts.Activity != nil && ctx.Err() == nil {
+		if s.opts.Activity != nil && ctx.Err() == nil && !t.external {
 			if recordErr := s.opts.Activity.Record(context.WithoutCancel(ctx), "error", "task.failed", map[string]any{"task": t.name}, 0); recordErr != nil {
 				slog.Warn("record task failure", "err", recordErr)
 			}
@@ -631,9 +612,79 @@ func (s *Scheduler) snapshot(t *task) State {
 
 // States 返回全部任务此刻的状态，顺序固定。
 func (s *Scheduler) States() []State {
-	states := make([]State, 0, len(s.tasks))
-	for _, t := range s.tasks {
-		states = append(states, s.snapshot(t))
+	s.mu.Lock()
+	list := append([]*task(nil), s.tasks...)
+	s.mu.Unlock()
+	states := make([]State, 0, len(list))
+	for _, t := range list {
+		if !t.external {
+			states = append(states, s.snapshot(t))
+		}
 	}
 	return states
+}
+
+// Manual 表示这一次执行是手动"立即执行"触发的，不是按计划。
+func Manual(ctx context.Context) bool { return schedule.Manual(ctx) }
+
+// Register 登记（或替换）一个外部任务——插件声明的定时任务。它与维护任务共用同一个调度循环：
+// 同一时间只运行一个实例，手动与定时互斥，上次的执行记录保存在 task_state。
+// 上次记下的计划时间已经过去时（服务当时没在运行），5 分钟后补跑一次。
+func (s *Scheduler) Register(name string, schedule Schedule, run func(context.Context) (map[string]any, bool, error)) {
+	t := &task{name: name, schedule: func() Schedule { return schedule }, enabled: func() bool { return true }, run: run, external: true}
+	t.state.Name = name
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	saved, err := s.load(ctx)
+	cancel()
+	if err == nil {
+		if state, ok := saved[name]; ok {
+			t.state = state
+		}
+	}
+	now := s.opts.Now()
+	planned := time.Unix(t.state.NextRunAt, 0)
+	switch {
+	case t.state.NextRunAt > 0 && planned.After(now) && schedule.Every == "interval" && planned.Sub(now) <= time.Duration(schedule.IntervalSec)*time.Second:
+		// 重启或重新启用后沿用原来的节拍，不从头计时。
+		t.due = planned
+	case t.state.NextRunAt > 0 && !planned.After(now):
+		t.due = now.Add(catchUpDelay)
+	default:
+		t.due = next(schedule, now)
+	}
+	t.planned = t.due
+	s.mu.Lock()
+	kept := s.tasks[:0:0]
+	for _, existing := range s.tasks {
+		if existing.name != name {
+			kept = append(kept, existing)
+		}
+	}
+	s.tasks = append(kept, t)
+	s.mu.Unlock()
+	s.saveNext(t)
+	s.notify()
+}
+
+// Unregister 取消一个外部任务；它的执行记录留在 task_state 里。正在执行的那一次由调用方负责中断。
+func (s *Scheduler) Unregister(name string) {
+	s.mu.Lock()
+	kept := s.tasks[:0:0]
+	for _, existing := range s.tasks {
+		if existing.name != name || !existing.external {
+			kept = append(kept, existing)
+		}
+	}
+	s.tasks = kept
+	s.mu.Unlock()
+	s.notify()
+}
+
+// State 返回一个任务此刻的状态（含外部任务）。
+func (s *Scheduler) State(name string) (State, bool) {
+	t := s.find(name)
+	if t == nil {
+		return State{}, false
+	}
+	return s.snapshot(t), true
 }

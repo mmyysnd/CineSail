@@ -740,3 +740,56 @@ func TestCacheCleanupAndOptimizeRun(t *testing.T) {
 		t.Fatal("optimize result not saved")
 	}
 }
+
+// 插件声明的任务：与维护任务共用调度循环，但不出现在自动维护的列表里；取消登记后不再执行。
+func TestExternalTasksRunOnIntervalAndStayOutOfMaintenanceList(t *testing.T) {
+	database, err := db.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	s := New(Options{Database: database})
+	if err = s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	before := len(s.States())
+	ran := make(chan bool, 4)
+	s.Register("plugin:a.b:refresh", Schedule{Every: "interval", IntervalSec: 3600}, func(ctx context.Context) (map[string]any, bool, error) {
+		ran <- Manual(ctx)
+		return map[string]any{"message": "done"}, false, nil
+	})
+	if len(s.States()) != before {
+		t.Fatal("external task listed among maintenance tasks")
+	}
+	state, ok := s.State("plugin:a.b:refresh")
+	if !ok || state.NextRunAt == 0 {
+		t.Fatalf("external task not scheduled: %+v", state)
+	}
+	if _, err = s.Trigger("plugin:a.b:refresh"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case manual := <-ran:
+		if !manual {
+			t.Fatal("a triggered run must be marked manual")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("external task did not run")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		state, _ = s.State("plugin:a.b:refresh")
+		if state.LastStatus == "ok" && state.LastDetail["message"] == "done" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("state not recorded: %+v", state)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.Unregister("plugin:a.b:refresh")
+	if _, err = s.Trigger("plugin:a.b:refresh"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("unregistered task still runs: %v", err)
+	}
+}
