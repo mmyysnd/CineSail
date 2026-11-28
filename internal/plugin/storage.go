@@ -512,6 +512,7 @@ func (m *Manager) SaveConfig(ctx context.Context, id string, values map[string]a
 	m.mu.Lock()
 	r.config, r.updated = next, time.Now().Unix()
 	m.mu.Unlock()
+	m.forgetLookups(ctx, r.id)
 	m.apply(ctx, r, true)
 	return Validation{OK: true}, nil
 }

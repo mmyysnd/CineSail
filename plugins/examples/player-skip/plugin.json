@@ -1,0 +1,31 @@
+{
+  "id": "example.player-skip",
+  "name": { "zh-CN": "示例快进按钮", "en": "Skip Button (example)" },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": {
+    "zh-CN": "示例插件：在播放器里加一个“快进”按钮和一个设置项，一下跳过片头。",
+    "en": "Example plugin: adds a skip button and one setting to the player, to jump past intros in one tap."
+  },
+  "author": "CineSail",
+  "license": "MIT",
+  "provides": ["player"],
+  "main": "main.js",
+  "web": { "entry": "web/index.js", "scopes": ["player"] },
+  "config": [
+    {
+      "key": "seconds",
+      "type": "number",
+      "default": 85,
+      "min": 5,
+      "max": 600,
+      "step": 5,
+      "public": true,
+      "label": { "zh-CN": "快进时长（秒）", "en": "Skip length (seconds)" },
+      "hint": {
+        "zh-CN": "按一下按钮跳过多少秒。",
+        "en": "How many seconds one tap skips."
+      }
+    }
+  ]
+}

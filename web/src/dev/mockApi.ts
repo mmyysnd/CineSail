@@ -761,8 +761,9 @@ async function startMock(init: RequestInit): Promise<Response> {
           seriesId: episode.series.id,
           season: episode.episode.season,
           next,
+          externalIds: {},
         }
-      : { id, type: item!.type, title: item!.title, year: item!.year, art: item!.art },
+      : { id, type: item!.type, title: item!.title, year: item!.year, art: item!.art, externalIds: {} },
     video: { codec: 'vp9', width: 1920, height: 1080, hdr: 'sdr' },
     audio: { index: 0, tracks: [] },
     subtitles: {

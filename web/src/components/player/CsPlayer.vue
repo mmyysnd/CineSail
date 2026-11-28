@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { PlaybackChoice, PlaybackInfo } from '@/api/types'
 import { fillIcons, strokeIcons, type IconName } from '@/components/base/icons'
 import { lang, t } from '@/i18n'
+import { attachPlayer } from '@/plugins-host'
 import { mountCaptions } from './captions'
 import { syncSettings } from './settings'
 import { mountStream, type PlayerSource, type StreamFailure } from './stream'
@@ -33,6 +34,8 @@ const emit = defineEmits<{
   rate: [rate: number]
   next: []
   episodes: []
+  /** 在设置面板里点了“在线搜索字幕”。 */
+  subtitleSearch: []
   /** 不在全屏时按了 Esc。 */
   escape: []
 }>()
@@ -78,7 +81,25 @@ function refreshMenus() {
       },
       (choice) => emit('choice', choice),
       icon,
+      props.info.subtitleSearch ? () => emit('subtitleSearch') : undefined,
     )
+}
+
+// ── 插件：每开始播放一个视频交给它们一次；换下一个或离开时收回它们加的全部东西
+let detachPlugins: (() => void) | undefined
+let pluginItem = 0
+
+function syncPlugins() {
+  if (!art || pluginItem === props.info.item.id) return
+  detachPlugins?.()
+  pluginItem = props.info.item.id
+  detachPlugins = attachPlayer({ art, info: () => props.info, notice })
+}
+
+function releasePlugins() {
+  detachPlugins?.()
+  detachPlugins = undefined
+  pluginItem = 0
 }
 
 function applySubtitle() {
@@ -250,6 +271,7 @@ onMounted(() => {
     readyKey = source.key
     refreshMenus()
     syncControls()
+    syncPlugins()
     applySubtitle()
     player.playbackRate = props.rate
     if (!source.paused) void player.play().catch(() => undefined)
@@ -293,12 +315,14 @@ watch(
   () => props.info.item.id,
   () => {
     offset = 0
+    releasePlugins()
   },
 )
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey)
   window.clearTimeout(noteTimer)
+  releasePlugins()
   release?.()
   captions?.close()
   topHost.value = null

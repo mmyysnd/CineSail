@@ -403,6 +403,10 @@ export interface PlaybackItem {
   seriesId?: number
   season?: number
   next?: { itemId: number; title: string }
+  /** 以下三项给浏览器端插件用：集号、分集自己的标题、各资料站的编号。 */
+  episode?: number
+  episodeTitle?: string
+  externalIds: Record<string, string>
 }
 
 /** 建立或切换播放会话后的响应。 */
@@ -711,4 +715,116 @@ export interface BackupList {
   dir: string
   /** 刚刚做好的那一份（只在"立即备份"的响应里有）。 */
   created?: string
+}
+
+// ── 插件（管理后台）
+
+/** 插件清单里的文字：一句话，或者按语言给出的几句。 */
+export type PluginText = string | Record<string, string>
+
+export type PluginStatus = 'disabled' | 'running' | 'needs_setup' | 'error' | 'incompatible'
+
+export interface PluginInfo {
+  id: string
+  name: PluginText
+  version: string
+  description?: PluginText
+  author?: string
+  icon?: string
+  provides: string[]
+  enabled: boolean
+  status: PluginStatus
+  /** 为什么处于现在的状态：code 由界面翻译，message 是插件自己给出的原文。 */
+  detail?: { code: string; message?: string }
+  lastError?: string
+  lastErrorAt?: number
+  /** 从开发文件夹加载：不能在界面上卸载或被上传的包替换。 */
+  dev: boolean
+  hasConfig: boolean
+  installedAt: number
+  updatedAt: number
+}
+
+export interface PluginField {
+  key: string
+  type: 'text' | 'password' | 'number' | 'switch' | 'select' | 'textarea'
+  label: PluginText
+  hint?: PluginText
+  placeholder?: PluginText
+  default?: unknown
+  required?: boolean
+  options?: { value: string; label: PluginText }[]
+  min?: number
+  max?: number
+  step?: number
+  maxLength?: number
+  group?: PluginText
+}
+
+export interface PluginTask {
+  id: string
+  name: PluginText
+  schedule: { every?: string; daily?: string; weekly?: string }
+  running: boolean
+  lastStartedAt?: number
+  lastFinishedAt?: number
+  lastStatus?: 'ok' | 'failed' | 'skipped'
+  message?: string
+  nextRunAt?: number
+}
+
+export interface PluginNetworkRule {
+  kind: 'host' | 'wildcard' | 'config' | 'any'
+  host?: string
+  key?: string
+}
+
+export interface PluginFull extends PluginInfo {
+  apiVersion: number
+  minAppVersion?: string
+  homepage?: string
+  license?: string
+  fields: PluginField[]
+  values: Record<string, unknown>
+  /** 机密项不返回值，只说明有没有设置过。 */
+  secrets: Record<string, boolean>
+  canTest: boolean
+  network: PluginNetworkRule[]
+  library: boolean
+  events: string[]
+  tasks: PluginTask[]
+}
+
+export interface PluginList {
+  plugins: PluginInfo[]
+  apiVersion: number
+}
+
+/** 配置校验的结果：fields 是插件给出的原文，codes 是网站自己发现的问题。 */
+export interface PluginValidation {
+  ok: boolean
+  message?: string
+  fields?: Record<string, string>
+  codes?: Record<string, string>
+}
+
+export interface ActivityPage {
+  items: ActivityEntry[]
+  total: number
+}
+
+// ── 插件（浏览器端）
+
+export interface PluginContext {
+  config: Record<string, unknown>
+  locales: Record<string, Record<string, string>>
+}
+
+export interface SubtitleHit {
+  key: string
+  plugin: PluginText
+  language: string
+  title: string
+  format: string
+  score?: number
 }

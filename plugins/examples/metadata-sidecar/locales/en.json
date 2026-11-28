@@ -1,0 +1,6 @@
+{
+  "badAddress": "Enter an address that starts with http:// or https://.",
+  "noPosters": "No posters were found under this address (the server answered {status}).",
+  "unreachable": "The image server could not be reached.",
+  "ready": "The image server is reachable."
+}

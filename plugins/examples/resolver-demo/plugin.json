@@ -1,0 +1,51 @@
+{
+  "id": "example.resolver-demo",
+  "name": { "zh-CN": "示例播放解析", "en": "Demo Resolver (example)" },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": {
+    "zh-CN": "示例插件：把 .strm 里的 demo://<路径> 解析成你填写的服务器上的文件地址。",
+    "en": "Example plugin: resolves demo://<path> links in .strm files into file addresses on the server you enter."
+  },
+  "author": "CineSail",
+  "license": "MIT",
+  "provides": ["resolver"],
+  "main": "main.js",
+  "permissions": {
+    "network": ["config:server"]
+  },
+  "resolver": {
+    "schemes": ["demo"]
+  },
+  "config": [
+    {
+      "key": "server",
+      "type": "text",
+      "required": true,
+      "label": { "zh-CN": "服务器地址", "en": "Server address" },
+      "placeholder": "http://127.0.0.1:7247",
+      "hint": {
+        "zh-CN": "demo://letter.mp4 会被解析成这个地址下的 letter.mp4。",
+        "en": "demo://letter.mp4 resolves to letter.mp4 under this address."
+      }
+    },
+    {
+      "key": "token",
+      "type": "password",
+      "label": { "zh-CN": "访问令牌", "en": "Access token" },
+      "hint": {
+        "zh-CN": "填写后，访问文件时会带上它；这样的地址只能由服务器转发，浏览器无法直连。",
+        "en": "When set, it is sent with every file request. Such addresses can only be relayed by the server, not opened by browsers directly."
+      }
+    },
+    {
+      "key": "ttl",
+      "type": "number",
+      "default": 300,
+      "min": 30,
+      "max": 86400,
+      "step": 30,
+      "label": { "zh-CN": "地址有效期（秒）", "en": "Address lifetime (seconds)" }
+    }
+  ]
+}

@@ -490,3 +490,46 @@
     max-width: calc(100% - 24px);
   }
 }
+
+/* 在线搜索字幕的候选：与选集面板里的一行同一种手感。 */
+.pl-sub {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  text-align: left;
+  transition: background var(--t-fast);
+}
+.pl-sub:hover,
+.pl-sub.busy {
+  background: var(--pl-fill-08);
+}
+.pl-sub:disabled:not(.busy) {
+  opacity: 0.5;
+}
+.pl-sub span {
+  font-size: var(--fs-12);
+  color: var(--pl-ink-60);
+}
+.pl-sub b {
+  font-size: var(--fs-13);
+  font-weight: 550;
+  color: var(--pl-ink);
+  overflow-wrap: anywhere;
+}
+.pl-sub em {
+  font-style: normal;
+  font-size: var(--fs-12);
+  color: var(--accent);
+}
+.pl-sub em.bad {
+  color: var(--bad);
+}
+/* 插件加在控制栏上的文字按钮 */
+.pl-ptext {
+  padding: 0 4px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+}

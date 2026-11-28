@@ -1,4 +1,11 @@
-import type { PlaybackInfo, PlaybackProgress, PlaybackStart, PlaybackSwitch } from './types'
+import type {
+  PlaybackInfo,
+  PlaybackProgress,
+  PlaybackStart,
+  PlaybackSubtitle,
+  PlaybackSwitch,
+  SubtitleHit,
+} from './types'
 import { post, request } from './client'
 
 export function startPlayback(body: PlaybackStart, signal?: AbortSignal): Promise<PlaybackInfo> {
@@ -51,4 +58,17 @@ export function beaconProgress(sessionId: string, body: PlaybackProgress): void 
   } catch {
     // 发不出去不要紧：下一次心跳会补上。
   }
+}
+
+/** 在线搜索字幕：候选留在服务器上，这里只拿到一个不透明的 key。 */
+export function searchSubtitles(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<{ results: SubtitleHit[] }> {
+  return post(`/api/playback/${sessionId}/subtitles/search`, {}, signal)
+}
+
+/** 让服务器下载选中的候选并保存；回来的是一条可以直接显示的字幕。 */
+export function downloadSubtitle(sessionId: string, key: string): Promise<PlaybackSubtitle> {
+  return post<PlaybackSubtitle>(`/api/playback/${sessionId}/subtitles/download`, { key })
 }

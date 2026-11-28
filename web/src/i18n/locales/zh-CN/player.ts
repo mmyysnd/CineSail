@@ -66,6 +66,12 @@ const messages = {
   'pl.hint.transcode':
     '排查：具体原因记录在服务器的运行日志里。可以到控制台“设置”的转码模块改为仅软件编码后再试。',
   'pl.hint.unsupported': '排查：这个文件的媒体信息无法读取。可以在控制台对所在分类执行“重新读取全部信息”。',
+  'pl.subSearch': '在线搜索字幕',
+  'pl.subSearching': '正在搜索字幕…',
+  'pl.subSearchFailed': '暂时搜不到字幕，请稍后再试。',
+  'pl.subNone': '没有找到合适的字幕。',
+  'pl.subUnknownLang': '未知语言',
+  'pl.subDownloadFailed': '这条字幕下载失败，请换一条试试。',
 }
 
 export default messages

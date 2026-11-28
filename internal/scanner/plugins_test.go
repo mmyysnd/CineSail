@@ -252,3 +252,50 @@ func TestAnalyzerPluginOverridesFilenameGuessButNotNFO(t *testing.T) {
 		t.Fatalf("unchanged files were analyzed again: %s -> %s", first, second)
 	}
 }
+
+// 管理员常常先启用插件、后填设置：改了设置之后，之前"没找到"的答案不再作数，要重新问。
+func TestPluginIsAskedAgainAfterItsSettingsChange(t *testing.T) {
+	png, _ := base64.StdEncoding.DecodeString(tinyPNG)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png)
+	}))
+	defer upstream.Close()
+	e, d, root, id := scanTest(t, "movie")
+	ctx := context.Background()
+	m := withPlugins(t, e, d)
+	put(t, filepath.Join(root, "Bare.Film.2001.mkv"), "bare")
+	pluginID := installPlugin(t, m, map[string]string{
+		"plugin.json": `{"id":"t.late","name":"Late","version":"1.0.0","apiVersion":1,"provides":["metadata","artwork"],"permissions":{"network":["config:server"]},"config":[{"key":"server","type":"text","label":"S"}]}`,
+		"main.js": `module.exports = {
+			metadata: { lookup(req) { return { overview: 'An overview' } } },
+			artwork: { lookup(req) { const s = cs.config.get('server'); return s ? { poster: [{ url: s + '/p.png' }] } : null } }
+		}`,
+	}, nil)
+	if _, err := e.Scan(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	poster := func() string {
+		t.Helper()
+		var overview, poster string
+		if err := d.Read.QueryRow("SELECT coalesce(overview,''),coalesce(poster,'') FROM items WHERE type='movie'").Scan(&overview, &poster); err != nil || overview != "An overview" {
+			t.Fatalf("overview = %q %v", overview, err)
+		}
+		return poster
+	}
+	if err := e.Enrich(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := poster(); got != "" {
+		t.Fatalf("poster without an image server = %q", got)
+	}
+	if result, err := m.SaveConfig(ctx, pluginID, map[string]any{"server": upstream.URL}); err != nil || !result.OK {
+		t.Fatalf("save = %+v %v", result, err)
+	}
+	if err := e.Enrich(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := poster(); !strings.Contains(got, "plugin-poster") {
+		t.Fatalf("poster after the settings changed = %q", got)
+	}
+}

@@ -1,0 +1,5 @@
+{
+  "badAddress": "Enter an address that starts with http:// or https://.",
+  "unreachable": "The server could not be reached.",
+  "ready": "The server is reachable."
+}

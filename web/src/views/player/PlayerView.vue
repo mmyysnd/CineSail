@@ -11,7 +11,7 @@ import {
   streamStatus,
   switchPlayback,
 } from '@/api/playback'
-import type { PlaybackChoice, PlaybackInfo, PlaybackProgress } from '@/api/types'
+import type { PlaybackChoice, PlaybackInfo, PlaybackProgress, PlaybackSubtitle } from '@/api/types'
 import Icon from '@/components/base/Icon.vue'
 import IconBtn from '@/components/base/IconBtn.vue'
 import { toast } from '@/components/base/toast'
@@ -21,14 +21,17 @@ import type { PlayerSource, StreamFailure } from '@/components/player/stream'
 import { useCapabilities } from '@/composables/useCapabilities'
 import { useOnline } from '@/composables/useOnline'
 import { t } from '@/i18n'
+import { loadPlugins } from '@/plugins-host'
 import { useHomeStore } from '@/stores/home'
 import { usePrefsStore } from '@/stores/prefs'
+import { useSiteStore } from '@/stores/site'
 import { formatDuration } from '@/utils/format'
 import { sized } from '@/utils/image'
 import { canFallback, clock, localStream, modeLabels, pictureTag, playErrorKey } from '@/utils/playback'
 import '@/styles/player.css'
 import EpisodePanel from './EpisodePanel.vue'
 import ErrorLayer from './ErrorLayer.vue'
+import SubtitleSearch from './SubtitleSearch.vue'
 
 /** 片尾接下一集前的倒计时（秒）。 */
 const NEXT_SECONDS = 10
@@ -49,7 +52,8 @@ const loading = ref(true)
 const errorCode = ref('')
 const retrying = ref(false)
 const subtitle = ref('off')
-const panel = ref(false)
+/** 画面右侧开着的面板：选集，或者在线搜索字幕。 */
+const panel = ref<'' | 'episodes' | 'subtitles'>('')
 const resumedAt = ref(0)
 const resumeOut = ref(false)
 const countdown = ref(0)
@@ -203,7 +207,7 @@ function fail(code: string) {
   endSession()
   player.value?.pause()
   source.value = null
-  panel.value = false
+  panel.value = ''
   loading.value = false
   errorCode.value = code
 }
@@ -462,8 +466,26 @@ function back() {
   else void router.replace(detailPath.value ?? '/')
 }
 
+function togglePanel(name: 'episodes' | 'subtitles') {
+  panel.value = panel.value === name ? '' : name
+}
+
+/** 在线搜到的字幕下载好了：加进字幕列表并选中它。 */
+function onSubtitleAdded(track: PlaybackSubtitle) {
+  const current = info.value
+  if (!current) return
+  info.value = {
+    ...current,
+    subtitles: {
+      ...current.subtitles,
+      tracks: [...current.subtitles.tracks.filter((entry) => entry.ref !== track.ref), track],
+    },
+  }
+  void choose({ subtitle: track.ref })
+}
+
 function onEscape() {
-  if (panel.value) panel.value = false
+  if (panel.value) panel.value = ''
   else back()
 }
 
@@ -488,7 +510,7 @@ watch(
   () => route.params.id,
   () => {
     if (route.name !== 'play') return
-    panel.value = false
+    panel.value = ''
     fallbacks = 0
     resumeAt = undefined
     resumePaused = false
@@ -501,6 +523,8 @@ watch(
 onMounted(() => {
   document.addEventListener('visibilitychange', onHidden)
   window.addEventListener('pagehide', onPageHide)
+  // 插件的浏览器端代码只在播放器里加载；加载不到不影响播放。
+  loadPlugins(useSiteStore().plugins)
   void start()
 })
 onBeforeUnmount(() => {
@@ -537,7 +561,8 @@ onBeforeUnmount(() => {
       @volume="onVolume"
       @rate="prefs.rate = $event"
       @next="playNext"
-      @episodes="panel = !panel"
+      @episodes="togglePanel('episodes')"
+      @subtitle-search="togglePanel('subtitles')"
       @escape="onEscape"
     >
       <template #top>
@@ -568,11 +593,18 @@ onBeforeUnmount(() => {
         </div>
         <EpisodePanel
           v-if="info?.item.seriesId"
-          :open="panel"
+          :open="panel === 'episodes'"
           :series-id="info.item.seriesId"
           :episode-id="info.item.id"
           :season="info.item.season ?? 1"
-          @close="panel = false"
+          @close="panel = ''"
+        />
+        <SubtitleSearch
+          v-if="info?.subtitleSearch"
+          :open="panel === 'subtitles'"
+          :session-id="info.sessionId"
+          @close="panel = ''"
+          @added="onSubtitleAdded"
         />
       </template>
     </CsPlayer>
