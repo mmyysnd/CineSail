@@ -90,6 +90,10 @@ type ItemInfo struct {
 	SeriesID int64       `json:"seriesId,omitempty"`
 	Season   int         `json:"season,omitempty"`
 	Next     *NextInfo   `json:"next,omitempty"`
+	// 以下三项给浏览器端插件用（plugin-spec 9.3）：集号、分集自己的标题、各资料站的编号。
+	Episode      int               `json:"episode,omitempty"`
+	EpisodeTitle string            `json:"episodeTitle,omitempty"`
+	ExternalIDs  map[string]string `json:"externalIds"`
 }
 
 // AudioInfo 是音轨列表与选中的那一条。
@@ -784,8 +788,12 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 // describeItem 生成播放器里显示的标题与副标题。分集的标题是剧集名，副标题是"S1 E3　分集标题"，写法与原型一致。
 func describeItem(item library.PlayItem) ItemInfo {
 	card := item.Card
-	info := ItemInfo{ID: card.ID, Type: card.Type, Title: card.Title, Year: card.Year, Art: card.Art}
+	info := ItemInfo{ID: card.ID, Type: card.Type, Title: card.Title, Year: card.Year, Art: card.Art, ExternalIDs: item.ExternalIDs}
+	if info.ExternalIDs == nil {
+		info.ExternalIDs = map[string]string{}
+	}
 	if card.Type == "episode" && card.Series != nil {
+		info.Episode, info.EpisodeTitle = card.Series.Episode, card.Title
 		info.Title, info.SeriesID, info.Season = card.Series.Title, card.Series.ID, card.Series.Season
 		info.Subtitle = library.EpisodeLabel(card.Series.Season, card.Series.Episode)
 		if card.Title != "" {

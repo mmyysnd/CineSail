@@ -18,7 +18,15 @@ const devRoutes: RouteRecordRaw[] = import.meta.env.DEV
 
 /** 管理后台的页面。代码与文案都在第一次进入 /console 时才加载：前台访问者不会下载后台的任何东西。 */
 function consolePage(
-  name: 'ConsoleShell' | 'ConsoleLogin' | 'Overview' | 'Libraries' | 'Users' | 'Settings',
+  name:
+    | 'ConsoleShell'
+    | 'ConsoleLogin'
+    | 'Overview'
+    | 'Libraries'
+    | 'Users'
+    | 'Plugins'
+    | 'Activity'
+    | 'Settings',
 ) {
   return async () => {
     const [pages] = await Promise.all([import('@/views/console'), ensureNamespace('console')])
@@ -81,6 +89,8 @@ export const routes: RouteRecordRaw[] = [
       { path: '', name: 'console-overview', component: consolePage('Overview') },
       { path: 'libraries', name: 'console-libraries', component: consolePage('Libraries') },
       { path: 'users', name: 'console-users', component: consolePage('Users') },
+      { path: 'plugins', name: 'console-plugins', component: consolePage('Plugins') },
+      { path: 'activity', name: 'console-activity', component: consolePage('Activity') },
       { path: 'settings', name: 'console-settings', component: consolePage('Settings') },
       // 后台里不存在的地址回到概览。
       { path: ':rest(.*)*', redirect: '/console' },

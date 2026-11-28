@@ -1539,3 +1539,303 @@
     animation: none;
   }
 }
+
+/* ── 插件 ── */
+.console .mod-link {
+  font-size: var(--fs-12);
+  font-weight: 550;
+  color: var(--text-3);
+  transition: color var(--t-fast);
+}
+.console .mod-link:hover {
+  color: var(--accent);
+}
+.console .board.plugs {
+  align-items: stretch;
+}
+.console .plug {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-height: 100%;
+  transition:
+    transform var(--t-mid) var(--ease-out),
+    box-shadow var(--t-mid);
+}
+.console .plug:hover {
+  transform: translateY(-3px);
+  box-shadow:
+    0 0 0 0.5px var(--hairline-strong),
+    var(--c-lift-shadow);
+}
+/* 整张卡片可以点开；开关与把手浮在这一层上面。 */
+.console .plug-hit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+.console .plug .switch,
+.console .plug .grip {
+  position: relative;
+  z-index: 2;
+}
+.console .plug-h {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.console .plug-h > div {
+  flex: 1;
+  min-width: 0;
+}
+.console .plug-h h2 {
+  font-size: var(--fs-17);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console .plug-h span {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+.plug-ic {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--plug-ink);
+  background: var(--plug-bg);
+  box-shadow: var(--plug-shadow);
+  transition: filter var(--t-mid);
+}
+.plug-ic.lg {
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+}
+/* 插件自带的图标：铺满，不要渐变底。 */
+.plug-ic.img {
+  background: var(--fill);
+}
+.plug-ic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.console .plug.off .plug-ic {
+  filter: grayscale(0.9) opacity(0.6);
+}
+.console .plug > p {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.console .plug-f {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+.console .plug-f .grip {
+  margin-top: -5px;
+  margin-bottom: -5px;
+}
+.plug-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-12);
+  font-weight: 550;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plug-msg svg {
+  flex: none;
+  margin-top: 1.5px;
+}
+.plug-msg.warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 13%, transparent);
+}
+.plug-msg.bad {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 13%, transparent);
+}
+/* 拖动调整顺序：与分类卡片同一套手感。 */
+.console .plug.dragging {
+  z-index: 30;
+  cursor: grabbing;
+  transition: box-shadow var(--t-mid);
+  box-shadow:
+    0 0 0 0.5px var(--hairline-strong),
+    var(--shadow-pop);
+}
+.console .plug.dragging .grip {
+  cursor: grabbing;
+}
+.console .board.sorting .plug:not(.dragging) {
+  transition: transform var(--t-mid) var(--ease-out);
+}
+.console .board.sorting .plug:hover {
+  transform: none;
+}
+.console .board.settling .plug {
+  transition: none;
+}
+/* 上传区 */
+.console .drop {
+  display: grid;
+  grid-auto-flow: column;
+  place-items: center;
+  align-content: center;
+  justify-content: center;
+  gap: 20px;
+  min-height: 132px;
+  text-align: left;
+  position: relative;
+  overflow: hidden;
+  background: none;
+  box-shadow: none;
+  border: 1.5px dashed var(--hairline-strong);
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast),
+    background var(--t-fast);
+}
+.console .drop:hover,
+.console .drop.pulse,
+.console .drop:focus-within {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.console .drop > div:not(.bar) {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.console .drop b {
+  font-size: var(--fs-15);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.console .drop span {
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+.console .drop .add-ic {
+  margin: 0;
+}
+.console .drop .bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 0;
+  height: 3px;
+  background: none;
+}
+.console .drop .bar i {
+  width: 0;
+}
+.console .drop.busy {
+  border-style: solid;
+  border-color: var(--accent);
+  cursor: progress;
+}
+.console .drop.busy .bar i {
+  width: 100%;
+  transition: width 1.8s var(--ease);
+}
+/* 插件抽屉 */
+.plug-hero {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  padding: 4px 2px 6px;
+}
+.plug-hero p {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.dr-g .set-row span.err {
+  color: var(--bad);
+}
+.dr-g textarea.input.area {
+  height: auto;
+  min-height: 84px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.dr-g .plug-clear {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--fs-12);
+  font-weight: 550;
+  color: var(--accent);
+}
+.dr-g .plug-clear:disabled {
+  opacity: 0.5;
+}
+.dr-g .plug-clear + .field,
+.dr-g .plug-clear + .set-row {
+  margin-top: 16px;
+}
+.plug-access {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+.plug-access li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.plug-access svg {
+  flex: none;
+  color: var(--text-3);
+}
+.plug-access code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.plug-link {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.dr-f .plug-test {
+  margin-right: auto;
+}
+/* 活动列表页 */
+.console .actlog-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 16px;
+}
+@media (max-width: 760px) {
+  .console .drop {
+    grid-auto-flow: row;
+    text-align: center;
+    padding: 26px 18px;
+  }
+  .dr-f .plug-test {
+    margin-right: 0;
+  }
+}

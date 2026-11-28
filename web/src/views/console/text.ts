@@ -230,6 +230,11 @@ const activityIcons: Record<string, IconName> = {
   'playback.transcode_timeout': 'warn',
   'playback.tonemap_unavailable': 'warn',
   'system.started': 'pulse',
+  'plugin.installed': 'blocks',
+  'plugin.enabled': 'blocks',
+  'plugin.disabled': 'blocks',
+  'plugin.removed': 'trash',
+  'plugin.error': 'warn',
 }
 
 export function activityIcon(entry: ActivityEntry): IconName {
@@ -296,6 +301,19 @@ export function activityText(entry: ActivityEntry): string {
       return t('c.act.library.deleted', { name })
     case 'task.failed':
       return t('c.act.task.failed', { task: taskName(word(p.task)) })
+    case 'plugin.installed':
+      return t(p.upgrade === true ? 'c.act.plugin.upgraded' : 'c.act.plugin.installed', {
+        name: word(p.name),
+        version: word(p.version),
+      })
+    case 'plugin.enabled':
+    case 'plugin.disabled':
+    case 'plugin.removed':
+      return t(`c.act.${entry.type}`, { name: word(p.name) })
+    case 'plugin.error':
+      return t(p.reason === 'auto_disabled' ? 'c.act.plugin.autoDisabled' : 'c.act.plugin.error', {
+        name: word(p.name),
+      })
     case 'system.started':
       return t('c.act.system.started', { version: word(p.version) })
     case 'disk.low':

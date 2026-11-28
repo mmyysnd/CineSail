@@ -22,6 +22,8 @@ export const useSiteStore = defineStore('site', () => {
   const name = ref('CineSail')
   const access = reactive({ guest: false, registration: false })
   const canBrowse = ref(false)
+  /** 要在播放器里加载的浏览器端插件，按后台排好的顺序。 */
+  const plugins = ref<Bootstrap['plugins']>([])
   let pending: Promise<boolean> | undefined
 
   function apply(data: Bootstrap) {
@@ -31,6 +33,7 @@ export const useSiteStore = defineStore('site', () => {
     access.registration = data.access.registration
     canBrowse.value = data.canBrowse
     libraries.value = data.libraries
+    plugins.value = data.plugins ?? []
     useAuthStore().user = data.user
     applySiteTheme(data.site.theme)
     void applySiteLanguage(data.site.language)
@@ -70,6 +73,7 @@ export const useSiteStore = defineStore('site', () => {
     name,
     access,
     canBrowse,
+    plugins,
     apply,
     load,
   }

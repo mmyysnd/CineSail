@@ -34,6 +34,8 @@ export function syncSettings(
   setOffset: (value: number) => void,
   choose: (choice: PlaybackChoice) => void,
   icon: (name: IconName, size: number) => string,
+  /** 打开在线搜索字幕的面板；这一次播放不能搜索时不传。 */
+  searchSubtitles?: () => void,
 ) {
   function set(name: string, options?: Setting) {
     if (player.setting.find(name)) player.setting.remove(name)
@@ -75,6 +77,19 @@ export function syncSettings(
     [{ id: 'off', label: t('pl.off') }, ...subtitleEntries(info.subtitles.tracks)],
     subtitle,
     'subtitle',
+  )
+  set(
+    'cs-subsearch',
+    searchSubtitles
+      ? {
+          html: t('pl.subSearch'),
+          icon: icon('search', 20),
+          onClick() {
+            player.setting.show = false
+            searchSubtitles()
+          },
+        }
+      : undefined,
   )
   menu(
     'cs-audio',

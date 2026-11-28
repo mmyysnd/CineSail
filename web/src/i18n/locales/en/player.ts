@@ -73,6 +73,12 @@ const messages: Messages<typeof base> = {
     'To troubleshoot: the cause is recorded in the server log. Try switching to software-only encoding under Transcoding in Console Settings.',
   'pl.hint.unsupported':
     'To troubleshoot: the media information of this file cannot be read. Run “Re-read everything” for its library in the Console.',
+  'pl.subSearch': 'Search subtitles online',
+  'pl.subSearching': 'Searching for subtitles…',
+  'pl.subSearchFailed': 'Subtitles could not be searched right now. Please try again later.',
+  'pl.subNone': 'No matching subtitles were found.',
+  'pl.subUnknownLang': 'Unknown language',
+  'pl.subDownloadFailed': 'This subtitle could not be downloaded. Please try another one.',
 }
 
 export default messages

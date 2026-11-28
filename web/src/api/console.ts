@@ -4,6 +4,7 @@ import type {
   AccountInput,
   AccountList,
   AccountPatch,
+  ActivityPage,
   BackupList,
   ConsoleLive,
   ConsoleOverview,
@@ -14,13 +15,17 @@ import type {
   LibraryList,
   LibraryScanState,
   PathCheck,
+  PluginFull,
+  PluginInfo,
+  PluginList,
+  PluginValidation,
   SettingsState,
   SettingValues,
   TaskName,
   TaskState,
   UpdateResult,
 } from './types'
-import { post, request } from './client'
+import { ApiError, post, request } from './client'
 
 export function fetchOverview(signal?: AbortSignal): Promise<ConsoleOverview> {
   return request<ConsoleOverview>('/api/console/overview', { signal })
@@ -138,4 +143,83 @@ export function fetchBackups(signal?: AbortSignal): Promise<BackupList> {
 
 export function createBackup(): Promise<BackupList> {
   return request<BackupList>('/api/console/backups', { method: 'POST' })
+}
+
+// ── 活动
+
+export function fetchActivity(offset: number, limit: number, signal?: AbortSignal): Promise<ActivityPage> {
+  return request<ActivityPage>(`/api/console/activity?offset=${offset}&limit=${limit}`, { signal })
+}
+
+// ── 插件
+
+function pluginPath(id: string, rest = ''): string {
+  return `/api/console/plugins/${encodeURIComponent(id)}${rest}`
+}
+
+export function fetchPlugins(signal?: AbortSignal): Promise<PluginList> {
+  return request<PluginList>('/api/console/plugins', { signal })
+}
+
+export function fetchPlugin(id: string, signal?: AbortSignal): Promise<PluginFull> {
+  return request<PluginFull>(pluginPath(id), { signal })
+}
+
+/**
+ * 上传一个插件包。同标识的插件已经装着时服务器回答 plugin_exists，确认后带 replace 再传一次。
+ * 这里不走 request：文件要按表单发送，由浏览器自己写 Content-Type。
+ */
+export async function uploadPlugin(file: File, replace = false): Promise<PluginInfo> {
+  const body = new FormData()
+  body.append('file', file)
+  let response: Response
+  try {
+    response = await fetch(`/api/console/plugins${replace ? '?replace=1' : ''}`, {
+      method: 'POST',
+      body,
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'CineSail' },
+    })
+  } catch {
+    throw new ApiError('network')
+  }
+  if (!response.ok) {
+    const failure = (await response.json().catch(() => null)) as {
+      error?: { code?: string; message?: string; detail?: Record<string, unknown> }
+    } | null
+    const detail = { ...failure?.error?.detail }
+    // 包为什么不能安装：原因是写给插件作者的一句英文，界面原样附在说明后面。
+    if (failure?.error?.code === 'plugin_invalid') detail.reason = failure.error.message
+    throw new ApiError(failure?.error?.code ?? 'internal', response.status, {}, detail)
+  }
+  return response.json() as Promise<PluginInfo>
+}
+
+export function setPluginEnabled(id: string, enabled: boolean): Promise<PluginInfo> {
+  return request<PluginInfo>(pluginPath(id, '/enabled'), { method: 'PUT', body: JSON.stringify({ enabled }) })
+}
+
+/** 保存配置。机密项传 null 表示不修改，传空字符串表示清除。校验没通过时不保存。 */
+export function savePluginConfig(
+  id: string,
+  values: Record<string, unknown>,
+): Promise<{ result: PluginValidation; plugin?: PluginFull }> {
+  return request(pluginPath(id, '/config'), { method: 'PUT', body: JSON.stringify({ values }) })
+}
+
+/** 用还没保存的值试一次。 */
+export function testPluginConfig(id: string, values: Record<string, unknown>): Promise<PluginValidation> {
+  return post<PluginValidation>(pluginPath(id, '/test'), { values })
+}
+
+export function runPluginTask(id: string, task: string): Promise<void> {
+  return request<void>(pluginPath(id, `/tasks/${encodeURIComponent(task)}/run`), { method: 'POST' })
+}
+
+export function orderPlugins(ids: string[]): Promise<PluginList> {
+  return request<PluginList>('/api/console/plugins/order', { method: 'PUT', body: JSON.stringify({ ids }) })
+}
+
+export function removePlugin(id: string): Promise<void> {
+  return request<void>(pluginPath(id), { method: 'DELETE' })
 }

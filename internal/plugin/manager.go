@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -398,6 +397,14 @@ func (m *Manager) providers(point string) []*unit {
 	return list
 }
 
+// forgetLookups 清掉"这个插件对哪些条目问过、有没有结果"的记录。
+// 设置改了或换了版本之后，之前"没找到"的答案不再作数，下一轮补资料时要重新问。
+func (m *Manager) forgetLookups(ctx context.Context, id string) {
+	if _, err := m.opts.Database.Write.ExecContext(ctx, "DELETE FROM plugin_lookups WHERE plugin_id=?", id); err != nil {
+		slog.Warn("forget plugin lookups", "plugin", id, "err", err)
+	}
+}
+
 // Has 表示某个扩展点此刻有运行中的插件。
 func (m *Manager) Has(point string) bool {
 	if m == nil {
@@ -533,6 +540,7 @@ func (m *Manager) Install(ctx context.Context, data []byte, replace bool) (Info,
 		// 旧实例已经随文件替换停掉，这里让依赖方先知道。
 		m.Changed(append([]string(nil), r.manifest.Provides...))
 	}
+	m.forgetLookups(ctx, id)
 	m.apply(ctx, r, true)
 	m.record("info", "plugin.installed", r, map[string]any{"version": r.manifest.Version, "upgrade": existing != nil})
 	return m.info(r), nil
@@ -759,14 +767,6 @@ func (m *Manager) watchDev() {
 			m.change.Unlock()
 		}
 	}
-}
-
-// nullable 让空字符串写成 NULL。
-func nullable(value string) any {
-	if value == "" {
-		return sql.NullString{}
-	}
-	return value
 }
 
 // ErrBadOrder 表示排序请求没有把每个已安装的插件恰好列出一次。

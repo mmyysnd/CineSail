@@ -544,6 +544,7 @@ async function run(task: TaskState) {
       <section class="mod s4" :style="{ '--i': 5 }">
         <div class="mod-h">
           <h2>{{ t('c.act.title') }}</h2>
+          <RouterLink class="mod-link" to="/console/activity">{{ t('c.act.viewAll') }}</RouterLink>
         </div>
         <div v-if="overview.activity.length" class="list">
           <div v-for="entry in overview.activity" :key="entry.id" class="li wrap">

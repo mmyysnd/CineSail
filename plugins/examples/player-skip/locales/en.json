@@ -1,0 +1,6 @@
+{
+  "skip": "Skip {n} seconds",
+  "skipped": "Skipped {n} seconds",
+  "nearEnd": "Almost at the end",
+  "announce": "Show a notice after skipping"
+}

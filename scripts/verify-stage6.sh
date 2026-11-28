@@ -50,12 +50,15 @@ here="$(pwd -W 2>/dev/null || pwd)"
 showcase_root="$here/testdata/showcase"
 play_root="$here/testdata/playdemo"
 cookies="$(mktemp)"
+remote_dir="$play_root/remote"
+extra_movies=""
+if [ "$stage" = 11 ]; then source scripts/stage11-prepare.sh; fi
 
 # 临时文件服务：扮演 .strm 指向的"远端地址"。先编译成程序再运行，停止时才能干净地结束它。
 remote_program="$data_dir/demoremote"
 if [ -f ./dist/cinesail.exe ]; then remote_program="$remote_program.exe"; fi
 go build -o "$remote_program" ./tools/demoremote
-"$remote_program" --dir "$play_root/remote" --addr "$host:$remote_port" &
+"$remote_program" --dir "$remote_dir" --addr "$host:$remote_port" &
 remote_server=$!
 
 "$program" --host "$host" --port "$port" --data "$data_dir" --cache "$data_dir/cache" &
@@ -89,7 +92,7 @@ fi
 api -X POST "$base/api/setup" --data-binary @- >/dev/null <<JSON
 {"language":"zh-CN","theme":"auto","guest":$guest,
  "admin":{"username":"$username","password":"$password"},
- "library":{"name":"电影","kind":"movie","folders":["$showcase_root/movies","$play_root/movies"]}}
+ "library":{"name":"电影","kind":"movie","folders":["$showcase_root/movies","$play_root/movies"$extra_movies]}}
 JSON
 add_library() {
   printf '{"name":"%s","kind":"%s","folders":[%s]}' "$1" "$2" "$3" |
@@ -196,6 +199,7 @@ if [ "$stage" = 9 ]; then
   echo " 11. 把浏览器窗口拉窄看平板和手机上的布局；用手机看时把 HOST=0.0.0.0 加在启动命令前，"
   echo "     再用手机打开 http://这台电脑的局域网IP:$port/console 。"
 fi
+if [ "$stage" = 11 ]; then source scripts/stage11-howto.sh; fi
 echo
 echo "本次数据目录：$data_dir"
 if [ "$stage" = 10 ]; then

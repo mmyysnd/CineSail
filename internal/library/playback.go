@@ -68,6 +68,8 @@ type PlayItem struct {
 	LastAudio   int // -1 表示没有记录
 	LastSubRef  string
 	NextEpisode *PlayNext
+	// ExternalIDs 是条目在各资料站的编号（给浏览器端插件用），没有时为空表。
+	ExternalIDs map[string]string
 }
 
 // PlayItem 取出一个可见的电影、分集或普通视频的播放资料。不可见与不存在一样是 404；
@@ -80,7 +82,14 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 	if card.Type != "movie" && card.Type != "episode" && card.Type != "video" {
 		return PlayItem{}, itemNotFound()
 	}
-	item := PlayItem{Card: card, Year: card.Year, LastAudio: -1}
+	item := PlayItem{Card: card, Year: card.Year, LastAudio: -1, ExternalIDs: map[string]string{}}
+	var externalIDs string
+	if err = s.Database.Read.QueryRowContext(ctx, "SELECT coalesce(external_ids,'') FROM items WHERE id=?", id).Scan(&externalIDs); err == nil && externalIDs != "" {
+		_ = json.Unmarshal([]byte(externalIDs), &item.ExternalIDs)
+		if item.ExternalIDs == nil {
+			item.ExternalIDs = map[string]string{}
+		}
+	}
 	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,coalesce(f.version_label,''),f.is_default,f.path,f.is_strm,coalesce(f.target,''),coalesce(f.target_kind,''),
 		coalesce(f.container,''),coalesce(f.duration_ms,0),coalesce(f.bitrate,0),coalesce(f.width,0),coalesce(f.height,0),coalesce(f.video_codec,''),coalesce(f.bit_depth,0),f.hdr,
 		f.probed_at IS NOT NULL AND f.probe_error IS NULL,f.fingerprint,coalesce(f.streams,''),coalesce(f.audio_codec,''),coalesce(f.audio_channels,0),coalesce(f.fps,0)

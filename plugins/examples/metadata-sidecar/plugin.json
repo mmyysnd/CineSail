@@ -1,0 +1,35 @@
+{
+  "id": "example.metadata-sidecar",
+  "name": { "zh-CN": "示例资料库", "en": "Sidecar Metadata (example)" },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": {
+    "zh-CN": "示例插件：从自带的资料表里为几部演示影片补上简介、类型、演员与海报，不访问任何第三方网站。",
+    "en": "Example plugin: fills in overviews, genres, cast and posters for a few demo titles from a bundled table. It contacts no third-party site."
+  },
+  "author": "CineSail",
+  "license": "MIT",
+  "provides": ["metadata", "artwork"],
+  "main": "main.js",
+  "permissions": {
+    "network": ["config:imageBase"]
+  },
+  "config": [
+    {
+      "key": "imageBase",
+      "type": "text",
+      "label": { "zh-CN": "图片服务器地址", "en": "Image server address" },
+      "placeholder": "http://127.0.0.1:7247",
+      "hint": {
+        "zh-CN": "海报从这个地址下的 posters/ 文件夹取。留空则只补文字资料。",
+        "en": "Posters are fetched from the posters/ folder under this address. Leave empty to fill in text only."
+      }
+    },
+    {
+      "key": "withPeople",
+      "type": "switch",
+      "default": true,
+      "label": { "zh-CN": "包含演职员", "en": "Include cast and crew" }
+    }
+  ]
+}
