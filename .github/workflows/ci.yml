@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -34,6 +35,8 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} ./...
       - name: go test
         run: go test ./...
+      - name: Check installer
+        run: bash scripts/test-install.sh
 
   frontend:
     name: Frontend
@@ -59,6 +62,8 @@ jobs:
         run: npm run i18n:check
       - name: Unit tests
         run: npm test
+      - name: Check release rules
+        run: node --test ../scripts/tests/release.test.mjs
       - name: Build
         run: npm run build
 
@@ -88,8 +93,19 @@ jobs:
           ./dist/cinesail health --port 17245
           curl -fsS http://127.0.0.1:17245/ | grep -q '<div id="app">'
           kill %1
-      - name: Cross-compile linux/arm64
-        run: SKIP_WEB=1 GOOS=linux GOARCH=arm64 scripts/build.sh
+      - name: Package linux/amd64 and linux/arm64 without publishing
+        run: |
+          SKIP_WEB=1 bash scripts/package-release.sh 0.0.0-ci "$RUNNER_TEMP/assets"
+          mkdir "$RUNNER_TEMP/unpack"
+          tar -xzf "$RUNNER_TEMP/assets/cinesail-0.0.0-ci-linux-amd64.tar.gz" -C "$RUNNER_TEMP/unpack"
+          "$RUNNER_TEMP/unpack/cinesail" version | grep '^CineSail 0\.0\.0-ci$'
+          cmp deploy/cinesail.service "$RUNNER_TEMP/unpack/cinesail.service"
+          cmp LICENSE "$RUNNER_TEMP/unpack/LICENSE"
+          cmp tools/genpinyin/pinyin-data-LICENSE "$RUNNER_TEMP/unpack/licenses/pinyin-data-LICENSE.txt"
+          grep -Fq modernc.org/sqlite "$RUNNER_TEMP/unpack/licenses/native.txt"
+          grep -Fq hls.js "$RUNNER_TEMP/unpack/licenses/frontend.txt"
+      - name: Verify systemd installation on Debian 13 and Ubuntu 24.04
+        run: bash scripts/verify-install.sh dist/cinesail
 
   cross-platform:
     name: go build (${{ matrix.os }})
@@ -104,3 +120,44 @@ jobs:
           go-version-file: go.mod
       - run: go build ./...
       - run: go test ./...
+
+  image:
+    name: Image (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'arm64'
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: cinesail:ci
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
+      - name: Check FFmpeg, FFprobe and service health
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+        run: |
+          docker run --rm --platform "$PLATFORM" --entrypoint /usr/lib/jellyfin-ffmpeg/ffmpeg cinesail:ci -version
+          docker run --rm --platform "$PLATFORM" --entrypoint /usr/lib/jellyfin-ffmpeg/ffprobe cinesail:ci -version
+          docker run -d --name cinesail-ci --platform "$PLATFORM" --health-interval 2s --health-start-period 10s cinesail:ci
+          trap 'docker logs cinesail-ci; docker rm -fv cinesail-ci' EXIT
+          for attempt in $(seq 1 30); do
+            if [[ $(docker inspect -f '{{.State.Health.Status}}' cinesail-ci) == healthy ]]; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Check compressed image budget
+        shell: bash
+        run: |
+          bytes=$(docker save cinesail:ci | gzip -c | wc -c)
+          echo "Compressed image archive: $bytes bytes (limit: 200 MB)"
+          test "$bytes" -le 200000000

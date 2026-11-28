@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { copyFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import type { Plugin } from 'vite'
@@ -11,18 +11,26 @@ const backend = 'http://127.0.0.1:7245'
 const outDir = fileURLToPath(new URL('../internal/webui/dist', import.meta.url))
 
 // 构建会清空产物目录；仓库里靠这个占位文件保留目录，让没构建过前端时 Go 也能编译。
-function keepOutDir(): Plugin {
+function finalizeAssets(): Plugin {
   return {
-    name: 'cinesail:keep-out-dir',
+    name: 'cinesail:finalize-assets',
     apply: 'build',
     closeBundle() {
       writeFileSync(`${outDir}/.gitkeep`, '')
+      copyFileSync(
+        new URL('./node_modules/option-validator/LICENSE', import.meta.url),
+        `${outDir}/licenses/option-validator.txt`,
+      )
+      copyFileSync(
+        new URL('./node_modules/typescript/LICENSE.txt', import.meta.url),
+        `${outDir}/licenses/Apache-2.0.txt`,
+      )
     },
   }
 }
 
 export default defineConfig({
-  plugins: [vue(), keepOutDir()],
+  plugins: [vue(), finalizeAssets()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
@@ -30,6 +38,7 @@ export default defineConfig({
     outDir,
     emptyOutDir: true,
     target: 'es2022',
+    license: { fileName: 'licenses/frontend.txt' },
   },
   server: {
     // 固定用 IPv4 回环地址：有些系统上 localhost 只解析到 IPv6，会让部分工具连不上。

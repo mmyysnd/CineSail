@@ -12,7 +12,7 @@
 | 用户文档 | `README.md`（中文）、`README.en.md`（英文） | 介绍、部署、更新、备份 |
 | 技术文档 | `docs/` | 本套文档与插件开发规范 |
 
-镜像标签：`0.3.1`（完整版本）、`0.3`（次版本最新）、`latest`（最新正式版）。预发布版本（如 `0.4.0-rc.1`）只打完整版本标签，不更新 `latest`。
+镜像标签：`0.3.1`（完整版本）、`0.3`（次版本最新）、`latest`（最新正式版）。补发旧版不把已有滚动标签倒退。预发布版本（如 `0.4.0-rc.1`）只打完整版本标签，不更新 `latest`。首个正式版本发布前，仓库不会提供匿名镜像或发行包；请从本地源码按 [README](../README.md) 构建并安装，不要提前公开仓库来做测试。
 
 ## 2. 默认约定
 
@@ -33,8 +33,8 @@
 
 `Dockerfile` 放在仓库根目录，三段构建：
 
-1. **前端**：`node:<当前 LTS>-slim`（固定在 `$BUILDPLATFORM` 上运行，只构建一次）→ `npm ci` → `npm run build`，产物写入 `internal/webui/dist/`。
-2. **后端**：`golang:<与 go.mod 一致>`（同样固定在 `$BUILDPLATFORM`，用 `GOOS` / `GOARCH` 交叉编译，避免模拟器带来的慢速构建）→ `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X …版本信息"`。
+1. **前端**：`node:26-trixie-slim`（固定在 `$BUILDPLATFORM` 上运行，只构建一次）→ `npm ci` → `npm run build`，产物写入 `internal/webui/dist/`。
+2. **后端**：`golang:1.27`（与 `go.mod` 一致，同样固定在 `$BUILDPLATFORM`，用 `GOOS` / `GOARCH` 交叉编译，避免模拟器带来的慢速构建）→ `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X …版本信息"`。
 3. **运行**：`debian:trixie-slim` → 安装 `ca-certificates`、`tzdata`、**jellyfin-ffmpeg**（见下）→ 复制程序到 `/usr/local/bin/cinesail`。
 
 运行镜像的设置：
@@ -49,15 +49,16 @@ CMD ["serve"]
 LABEL org.opencontainers.image.source="https://github.com/mmyysnd/CineSail" \
       org.opencontainers.image.title="CineSail" \
       org.opencontainers.image.description="Lightweight self-hosted video streaming site" \
-      org.opencontainers.image.licenses="<许可证>"
+      org.opencontainers.image.licenses="MIT"
 ```
 
 - `org.opencontainers.image.source` 标签是镜像与 GitHub 仓库**自动关联**的依据，不可省略。
 - 健康检查用程序自带的 `cinesail health` 子命令（请求本机的 `/api/health`），镜像里不需要安装 curl。
 - 不使用 shell 入口脚本；信号直接送达主程序，保证有序退出。
-- **FFmpeg**：使用 jellyfin-ffmpeg（当前主版本 8）在 Debian trixie 上的 `amd64` / `arm64` 安装包，版本号用 `ARG` 固定在 Dockerfile 里，安装位置 `/usr/lib/jellyfin-ffmpeg/`。选择它的原因：自带常用硬件加速所需的库与色调映射滤镜，且被 Jellyfin 长期在同样的场景下验证。实现阶段 12 时以其发行页当时的包名与安装方式为准，并把最终写法记回本节。
+- **FFmpeg**：已核对并安装 [Jellyfin 官方 v8.1.3-2](https://github.com/jellyfin/jellyfin-ffmpeg/releases/tag/v8.1.3-2)。下载 `jellyfin-ffmpeg8_8.1.3-2-trixie_amd64.deb` 或 `jellyfin-ffmpeg8_8.1.3-2-trixie_arm64.deb`，先与 `Dockerfile` 对应架构固定的 SHA-256 比对，再让 APT 安装本地包及其依赖。安装位置 `/usr/lib/jellyfin-ffmpeg/`，报告 `8.1.3-Jellyfin`；固定版本和摘要必须一起更新。运行镜像保留该包的版权文件。
 - 镜像体积目标 ≤ 200 MB（压缩后）。
-- `.dockerignore` 排除：`.git`、`.github`、`node_modules`、`web/dist`、`internal/webui/dist`、`dist`、`bin`、`data`、`cache`、`testdata/media`、`ui-reference`、`docs`、`*.md`。
+- 影帆的 MIT 与实际链接的 Go 模块、前端包和拼音数据的版权文件随程序内嵌在 `/licenses/` 下，也随程序包的 `licenses/` 和运行镜像的 `/usr/share/doc/cinesail/licenses/` 分发。第三方代码及 Jellyfin FFmpeg 不因影帆选择 MIT 而改用 MIT。
+- `.dockerignore` 只纳入实际构建所需源码、Go 模块文件与许可证，不把本地依赖、构建产物、配置、密钥、媒体、数据目录或不公开的原型发给构建器。
 
 **运行身份**：容器默认以 root 运行，保证"挂上媒体目录就能读、数据目录直接能写"，不需要处理权限问题。希望以普通用户运行时，在运行命令里加 `--user 1000:1000`（Compose 里是 `user: "1000:1000"`），并确保数据目录对该用户可写、媒体目录可读。README 说明这一点。
 
@@ -66,57 +67,35 @@ LABEL org.opencontainers.image.source="https://github.com/mmyysnd/CineSail" \
 README 中给出的标准命令：
 
 ```bash
+export CINESAIL_MEDIA='/path/to/media'
 docker run -d \
   --name cinesail \
   --restart unless-stopped \
   -p 7245:7245 \
   -v /opt/cinesail/data:/data \
-  -v /path/to/media:/media:ro \
+  --mount "type=bind,source=$CINESAIL_MEDIA,target=/media,readonly" \
   -e TZ=Asia/Shanghai \
-  ghcr.io/mmyysnd/cinesail:latest
+  "${CINESAIL_IMAGE:-ghcr.io/mmyysnd/cinesail:latest}"
 ```
 
 说明要点（写进 README）：
 
 - `/opt/cinesail/data` 保存全部设置、账户与进度，**务必保留**；换成自己想放的位置即可。
-- `/path/to/media` 换成存放影片的文件夹；可以写多行 `-v` 挂载多个文件夹。`:ro` 表示只读，网站本来也不会修改媒体文件。
+- `/path/to/media` 换成已有的影片文件夹；可增加只读挂载。路径写错时 `--mount` 会报错，而不是在宿主机创建一个新空目录。首次初始化之前不要向不受信任的网络开放端口；使用主机反向代理时建议绑定 `127.0.0.1:7245:7245`。
 - 在后台添加媒体分类时，填写的是**容器内**的路径（如 `/media/电影`），不是宿主机路径。
 - `.strm` 里写的本地路径同样必须是容器内能访问到的路径。
 - 想换端口：只改冒号左边，如 `-p 8080:7245`。
 
 ### 3.3 Compose 文件
 
-`deploy/docker-compose.yml`：
-
-```yaml
-services:
-  cinesail:
-    image: ghcr.io/mmyysnd/cinesail:latest
-    container_name: cinesail
-    restart: unless-stopped
-    ports:
-      - "7245:7245"
-    environment:
-      TZ: Asia/Shanghai
-    volumes:
-      - ./data:/data
-      - /path/to/media:/media:ro
-    # 硬件加速（Intel / AMD 核显）：取消下面两行的注释
-    # devices:
-    #   - /dev/dri:/dev/dri
-    # 转码缓存放到其他磁盘：取消下面的注释，并在 volumes 里挂载对应目录
-    # environment:
-    #   CINESAIL_CACHE: /cache
-```
-
-启动：`docker compose up -d`。
+使用仓库中的 [Compose 文件](../deploy/docker-compose.yml)，在同目录的 `.env` 写 `CINESAIL_MEDIA`（必填，服务器上**已经存在**的媒体目录）。`CINESAIL_DATA_DIR` 默认 `./data`；`CINESAIL_BIND` 和 `CINESAIL_PORT` 只改宿主机监听地址与端口。时区 `TZ` 默认 `Asia/Shanghai`。公开发行版使用默认镜像并运行 `docker compose up -d`；本地构建时写 `CINESAIL_IMAGE=cinesail:local` 并运行 `docker compose up -d --pull never`。`--user`、设备与独立缓存的示例在 Compose 文件和 README 中。
 
 ### 3.4 硬件加速
 
 | 硬件 | 做法 |
 |---|---|
 | Intel / AMD 核显（VAAPI、Quick Sync） | 映射 `/dev/dri`。以非 root 运行时还需把容器用户加入宿主机 `render` 组的组号（`group_add`） |
-| NVIDIA（NVENC） | 宿主机安装 NVIDIA 驱动与 NVIDIA Container Toolkit；运行时加 `--gpus all`（Compose 里用 `deploy.resources.reservations.devices`） |
+| NVIDIA（NVENC） | 宿主机安装 NVIDIA 驱动与 NVIDIA Container Toolkit；运行时加 `--gpus all`（支持的新版 Compose 可用 `gpus: all`）。镜像声明 `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility`，包含视频编解码需要的驱动库 |
 | 树莓派等 ARM 板 | 1.0 不做专门适配，使用软件编码；直接播放与重新封装不受影响 |
 
 映射是否生效以后台"设置 → 转码"里的检测结果为准。未做映射时自动使用软件编码，不需要任何设置。
@@ -127,7 +106,7 @@ services:
 docker compose pull && docker compose up -d      # Compose
 # 或
 docker pull ghcr.io/mmyysnd/cinesail:latest
-docker rm -f cinesail
+docker stop cinesail && docker rm cinesail
 # 再执行一次 3.2 的 docker run 命令
 ```
 
@@ -154,9 +133,10 @@ curl -fsSL https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/instal
 | `--uninstall` | 停止并移除服务与程序；**默认保留数据目录**，加 `--purge` 才删除数据 |
 | `--version <版本>` | 安装指定版本 |
 | `--port <端口>` | 指定端口（写入配置文件） |
-| `--data <目录>` | 指定数据目录（默认 `/var/lib/cinesail`） |
+| `--data <目录>` | 首次安装指定专用空数据目录（默认 `/var/lib/cinesail`），用绝对路径，如 `/srv/cinesail-data`，其父目录须由 root 管理 |
 | `--from-source` | 不下载成品，在本机从源码构建（需要能安装 Go 与 Node.js，耗时较长） |
 | `--no-ffmpeg` | 不安装 FFmpeg，使用系统已有的 |
+| `--package-dir <目录>` | 配合 `--version`，读取**可信来源**打包的同名压缩包与 `SHA256SUMS`，无需向 GitHub 下载程序；不与 `--from-source` 混用。若机器完全离线，预装 FFmpeg 并加 `--no-ffmpeg` |
 
 ### 4.2 脚本行为
 
@@ -164,13 +144,13 @@ curl -fsSL https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/instal
 
 1. 检查：必须是 root；系统为 Linux 且使用 systemd；架构为 `x86_64` 或 `aarch64`。不满足时说明原因并退出。
 2. 识别发行版（读取 `/etc/os-release`）。
-3. **安装 FFmpeg**：
-   - Debian 12 / 13、Ubuntu 22.04 / 24.04：安装对应的 jellyfin-ffmpeg 软件包；
+3. **获取程序**：
+   - 默认：从 GitHub Releases 下载对应架构的程序包与 `SHA256SUMS`，**校验通过**后解压；
+   - `--from-source`：取得对应标签源码，根据 `go.mod` 与 `web/package.json` 复用兼容的工具，缺少时临时下载并校验官方 Go、Node.js；以非特权身份执行 `scripts/build.sh`，不覆盖宿主机开发工具。
+4. **安装 FFmpeg**：
+   - Debian 12 / 13、Ubuntu 22.04 / 24.04：安装同一官方 `v8.1.3-2` 发行页对应 `bookworm`、`trixie`、`jammy`、`noble` 和架构的 `jellyfin-ffmpeg8` 包，并校验固定摘要；
    - 其他发行版：下载 jellyfin-ffmpeg 的免安装版（portable）解压到 `/opt/cinesail/ffmpeg/`；
    - 以上都失败：尝试用系统包管理器安装 `ffmpeg`；仍失败则给出警告并继续（网站可以启动，直接播放可用）。
-4. **获取程序**：
-   - 默认：从 GitHub Releases 下载对应架构的程序包与 `SHA256SUMS`，**校验通过**后解压；
-   - `--from-source`：安装 Go 与 Node.js（版本以 `go.mod` 与 `web/package.json` 为准）→ 拉取对应标签的源码 → 运行 `scripts/build.sh`。
 5. 创建系统用户 `cinesail`（无登录权限），加入 `video`、`render` 组（存在时）。
 6. 安装文件：
 
@@ -185,7 +165,7 @@ curl -fsSL https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/instal
 7. 启用并启动服务；等待 `/api/health` 就绪（最多 30 秒）。
 8. 打印结果：访问地址（列出本机的局域网 IP）、后台地址、数据目录、常用命令（查看状态、看日志、重启、升级、卸载）。提醒：**媒体文件夹需要让 `cinesail` 用户可读**，并给出一条示例命令。
 
-升级时：下载并校验新程序 → 停止服务 → 替换程序 → 启动 → 健康检查失败则自动换回旧程序并提示。
+升级时：下载并校验新程序 → 停止服务 → 临时保存旧数据库及 SQLite 伴随文件 → 替换程序 → 启动并核实就绪的是本服务。启动失败会恢复旧程序、单元和升级前数据；不会让旧程序直接打开已迁移的库。数据库快照、回滚与清理均使用与程序相同的服务锁、维护锁，遇到其他进程占用不强行写入。请等升级结束再做改密或备份。卸载默认保留数据与配置；`--purge` 只接受本安装记录管理的数据目录，拒绝危险路径及其中的挂载点，不卸系统共用的 FFmpeg。
 
 ### 4.3 systemd 单元
 
@@ -198,6 +178,7 @@ Wants=network-online.target
 [Service]
 User=cinesail
 Group=cinesail
+Environment=PATH=/opt/cinesail/ffmpeg:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EnvironmentFile=/etc/cinesail/cinesail.env
 ExecStart=/opt/cinesail/cinesail serve
 Restart=on-failure
@@ -208,6 +189,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=read-only
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target
@@ -252,7 +234,6 @@ scripts/build.sh            # 产物：dist/cinesail
 ```nginx
 server {
     listen 443 ssl;
-    http2 on;
     server_name video.example.com;
 
     ssl_certificate     /path/to/fullchain.pem;
@@ -263,11 +244,11 @@ server {
     location / {
         proxy_pass http://127.0.0.1:7245;
         proxy_http_version 1.1;
-        proxy_set_header Host              $host;
+        proxy_set_header Host              $http_host;
         proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For   $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header X-Forwarded-Host  $http_host;
 
         proxy_buffering         off;
         proxy_request_buffering off;
@@ -293,7 +274,7 @@ video.example.com {
 }
 ```
 
-Caddy 自动申请证书，并默认传递所需的请求头。
+Caddy 自动申请证书，并默认传递所需的请求头。Nginx 示例假设它直接面对客户端：覆写转发地址，不采信客户端自带的地址；保留请求主机名中的非标准端口，避免 HTTPS 登录时浏览器来源不匹配。若还有上游代理，先单独配准可信的上游地址。
 
 配置完成后，到后台"设置 → 网络"查看"当前连接识别为"的 IP 与协议：应显示自己的公网 IP 与 `https`。
 
@@ -305,7 +286,7 @@ Caddy 自动申请证书，并默认传递所需的请求头。
 2. 前端：`npm ci`、类型检查、lint、单元测试、构建。
 3. 构建检查：`scripts/build.sh` 成功；`linux/amd64` 与 `linux/arm64` 交叉编译成功；`go build` 在 Windows 与 macOS 上通过（保证跨平台可编译）。
 4. 文案检查：中英文语言包键一致。
-5. Docker 镜像试构建（不推送）。
+5. Docker 镜像按两个目标架构试构建并启动、检查健康与 FFmpeg（不推送）。普通检查只读；发布流程复用同一套检查。
 
 ### 7.2 `release.yml`（推送 `v*` 标签时）
 
@@ -316,16 +297,18 @@ Caddy 自动申请证书，并默认传递所需的请求头。
 
 ### 7.3 首次发布需要主人手动做的事
 
-这些操作在 GitHub 网页上进行，由 AI 给出逐步指引、主人点击完成：
+**现在不做。** 仓库和镜像是否公开由主人决定；到阶段 13 确认正式发布后，再按顺序操作：
 
 1. 把仓库 `mmyysnd/CineSail` 改为公开（仓库已在阶段 0 建立，当时设为私有）：仓库 Settings → General → 最下方 Danger Zone → Change visibility。
 2. 仓库 Settings → Actions → General → Workflow permissions 选择 "Read and write permissions"。
 3. 第一次发布镜像后：个人主页 → Packages → `cinesail` → Package settings → 把可见性改为 **Public**（GHCR 的镜像默认是私有的，不改的话别人拉取不了）；并确认它已关联到 CineSail 仓库。
 
+实际操作时，先登录自己的 GitHub 账号，打开 [仓库](https://github.com/mmyysnd/CineSail)。第 1 步前确认要公开的源码和历史里没有密钥、私人媒体或 `ui-reference/`；对话框若要求输入仓库名，核对是 `mmyysnd/CineSail` 再确认。第 2 步选好后点击 **Save**，不需要创建或交给任何人个人令牌。按 7.4 推送标签后，到仓库 **Actions → Release** 看对应版本，绿色对勾后才做第 3 步。回到仓库首页的 **Packages** 应看到 `cinesail`；**Releases** 应有该版本、两个 `.tar.gz` 与 `SHA256SUMS`。最后在未登录 GitHub 的干净机器试拉公开镜像，并照 README 安装验证。若 Packages 有内容但匿名拉取被拒，先核对**镜像本身**的可见性，不要反复打标签。
+
 ### 7.4 发布流程
 
 1. 确认 `main` 上 CI 全绿，`docs/roadmap.md` 中对应阶段已完成。
-2. 更新 `CHANGELOG.md`：把"未发布"小节改为版本号与日期。
+2. 更新 `CHANGELOG.md`：把本次条目移入如 `## 0.1.0 - YYYY-MM-DD` 的版本小节，顶部保留「未发布」。缺少、重复或无正文的对应小节会阻止发布。
 3. 核对 `README.md` 里的命令与版本说明。
 4. **经主人明确同意后**：提交、打标签 `vX.Y.Z`、推送标签。
 5. 等待 `release.yml` 完成；在一台干净的机器上按 README 分别用 Docker 与安装脚本验证一次。
@@ -354,7 +337,7 @@ Caddy 自动申请证书，并默认传递所需的请求头。
 
 | 文件 | 内容 |
 |---|---|
-| `LICENSE` | 由主人确认的许可证全文（见 `00-overview.md` 第 6 节） |
+| `LICENSE` | MIT 许可证全文（主人已确认，见 `00-overview.md` 第 6 节）；第三方组件保留原许可证 |
 | `CHANGELOG.md` | 按版本记录面向使用者的变化，分"新增 / 改进 / 修复"；最上方保留"未发布"小节 |
 | `.gitignore` | 构建产物、`node_modules`、`data/`、`dist/`、`internal/webui/dist/*`（保留占位文件）、`testdata/media/`、编辑器文件 |
 | `.dockerignore` | 见 3.1 |

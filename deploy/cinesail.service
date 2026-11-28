@@ -1,0 +1,23 @@
+[Unit]
+Description=CineSail
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=cinesail
+Group=cinesail
+Environment=PATH=/opt/cinesail/ffmpeg:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/etc/cinesail/cinesail.env
+ExecStart=/opt/cinesail/cinesail serve
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

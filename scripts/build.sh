@@ -6,6 +6,7 @@
 #   GOOS=linux GOARCH=arm64 scripts/build.sh     交叉编译 → dist/cinesail-linux-arm64
 #   VERSION=0.1.0 scripts/build.sh               指定版本号（默认取自 Git）
 #   SKIP_WEB=1 scripts/build.sh                  跳过前端构建，直接使用已有的构建产物
+#   BUILD_OUTPUT=/tmp/cinesail scripts/build.sh  指定输出路径（打发布包时使用）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -37,15 +38,17 @@ host_os="$(go env GOHOSTOS)"
 host_arch="$(go env GOHOSTARCH)"
 os="${GOOS:-$host_os}"
 arch="${GOARCH:-$host_arch}"
+bash scripts/collect-notices.sh "$os" "$arch"
 
 out="dist/cinesail"
 if [ "$os" != "$host_os" ] || [ "$arch" != "$host_arch" ]; then
   out="dist/cinesail-$os-$arch"
 fi
 if [ "$os" = "windows" ]; then out="$out.exe"; fi
+out="${BUILD_OUTPUT:-$out}"
 
 echo "==> 构建程序 $VERSION ($os/$arch)"
-mkdir -p dist
+mkdir -p "$(dirname "$out")"
 CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
   -ldflags "-s -w -X github.com/mmyysnd/CineSail/internal/app.Version=$VERSION" \
   -o "$out" ./cmd/cinesail
