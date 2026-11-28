@@ -353,7 +353,23 @@ CREATE TABLE plugin_storage (            -- 插件的键值存储与缓存
   expires_at INTEGER,                    -- NULL = 永久
   PRIMARY KEY (plugin_id, key)
 ) WITHOUT ROWID;
+
+CREATE TABLE plugin_lookups (            -- 向插件询问过的记录（迁移 0005）
+  item_id   INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  plugin_id TEXT NOT NULL,
+  kind      TEXT NOT NULL,               -- metadata / artwork
+  asked_at  INTEGER NOT NULL,
+  found     INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (item_id, plugin_id, kind)
+) WITHOUT ROWID;
 ```
+
+落实时定下的细节（阶段 11）：
+
+- `plugin_storage` 里 `cs.storage` 的键带前缀 `s:`，`cs.cache` 的键带前缀 `c:`，两者互不相见；配额（总量 10 MB、单个值 256 KB、键不超过 128 个字符）按插件合计。
+- `items` 另有一列 `plugin_meta`（迁移 0005）：插件为这个条目填补的资料单独存一份。扫描按文件名与 NFO 重写条目之后，再把这份资料填回仍然空着的字段。
+- `plugin_lookups`：没找到的 7 天内不再问，找到过的不重复问。完全重新扫描、对单个条目 `cs.library.refresh`、插件保存了配置或升级之后，相应的记录会被清掉，下一轮重新询问；卸载插件时一并删除。
+- 插件取回的图片在 `metadata/items/<条目 id>/plugin-<种类>.<扩展名>`，演职员头像在 `metadata/people/`，下载的字幕在 `metadata/subtitles/<文件 id>/`。媒体文件夹里不写任何东西。
 
 ### 2.9 只在内存里的状态
 

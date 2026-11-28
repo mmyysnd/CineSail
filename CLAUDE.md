@@ -68,6 +68,8 @@ bash scripts/verify-stage8.sh # 看管理后台（地址栏输入 /console）：
 bash scripts/verify-stage9.sh # 看后台的“用户”与“设置”：内容同 verify-stage6.sh，四个分类都建好，普通用户留给主人在后台亲手新建；启动后会列出怎么试（新建受限用户、重置密码、访客开关、各项设置、立即备份、检查更新），用手机看可设置 HOST=0.0.0.0
 bash scripts/gen-fixtures.sh # 生成完整测试媒体和演示片库；加 --quick 只生成演示所需素材；加 --showcase 只生成看界面用的演示片库（testdata/showcase）；加 --playdemo 只生成试播放器用的片库（testdata/playdemo）
 bash scripts/verify-stage10.sh # 用演示副本试掉盘与自动续播，终端会打印可以安全改名的测试文件夹；不需要拔真实硬盘
+bash scripts/verify-stage11.sh # 试插件：内容同 verify-stage6.sh，另备三部没有简介和海报的电影、一部 demo:// 地址的影片，并把三个示例插件打好包（终端会打印所在文件夹）；启动后会列出怎么试
+go run ./tools/packplugin --out <输出的 .csplugin 文件> <插件文件夹> # 校验一个插件文件夹并压成插件包（verify-stage11.sh 会自动调用）
 bash scripts/gen-library.sh --movies 6000 --episodes 4000 # 生成一万文件的规模测试片库
 go run ./tools/scanreport --kind movie --path testdata/library/movies # 只读识别电影清单；剧集用 series，普通视频用 video
 go run ./tools/genpinyin --src <放着 pinyin-data 两个文件的目录> # 重新生成搜索用的汉字拼音表（平时不需要；要补多音字时改 tools/genpinyin/polyphones.txt 后运行）
@@ -82,6 +84,7 @@ VERSION=0.1.0 scripts/build.sh             # 指定版本号（默认取自 Git�
 dist/cinesail.exe                # 启动服务（等同于 serve），默认 http://localhost:7245
 dist/cinesail.exe version        # 打印版本、插件接口版本、FFmpeg 版本
 dist/cinesail.exe health         # 检查本机服务是否正常（正常时退出码 0）
+dist/cinesail.exe plugin validate plugins/examples/player-skip # 安装前校验一个插件文件夹或插件包
 dist/cinesail.exe reset-password admin --data ./data # 隐藏输入新密码，撤销旧登录，可在服务运行时执行
 dist/cinesail.exe backup --data ./data # 在线备份数据库，输出备份文件路径
 dist/cinesail.exe restore <备份文件> --data ./data # 停止服务后恢复，保留被替换的旧库

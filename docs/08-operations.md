@@ -277,9 +277,9 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 
 - 不记录：正常的播放开始与结束（"正在播放"是实时模块）、普通用户的浏览行为。
 - 活动里出现的 IP 是识别后的真实 IP。
-- 阶段 10 已接入上表所有非插件活动；插件活动随阶段 11 加入。界面遇到还不认识的事件类型时显示通用文字，不会空着。
+- 阶段 10 已接入上表所有非插件活动；插件活动在阶段 11 接入：`plugin.installed`（参数 `version`、`upgrade`）、`plugin.enabled`、`plugin.disabled`、`plugin.removed`、`plugin.error`（参数 `reason`，取值同插件状态的原因代码），参数里都有插件的 `id` 与 `name`。后台另有完整的活动列表页（`/console/activity`，从概览"最近活动"的"查看全部"进入），每次显示 50 条，可以继续加载。界面遇到还不认识的事件类型时显示通用文字，不会空着。
 - 参数：与分类有关的活动只存 `libraryId`，分类的名称由接口按现在的名称补上（`libraryName`）——改了名的分类在旧活动里显示新名字，已移除的分类显示"已移除的分类"；`library.created` 与 `library.deleted` 另存当时的名称（`name`）。`task.failed` 存任务名（`task`），`system.started` 存版本号（`version`）。
-- 阶段 10 起，`item.added` 每次扫描按分类合并，参数为 `libraryId`、`count`，只有一个新电影、分集或普通视频时另存 `title`，不重复计算剧和季的层级。`playback.failed` 只为已通过可见性检查的片源记 `title` 与稳定错误码 `reason`；同一流反复报告同一错误不会刷屏，不记路径、令牌、上游地址。插件活动仍待阶段 11。
+- 阶段 10 起，`item.added` 每次扫描按分类合并，参数为 `libraryId`、`count`，只有一个新电影、分集或普通视频时另存 `title`，不重复计算剧和季的层级。`playback.failed` 只为已通过可见性检查的片源记 `title` 与稳定错误码 `reason`；同一流反复报告同一错误不会刷屏，不记路径、令牌、上游地址。
 - 用户与设置的活动（阶段 9）：`user.created`、`user.deleted`、`user.password_reset` 只存用户名（`username`）——**临时密码不进活动，也不进进程日志**；`guest.changed` 存开关的新状态（`enabled`）；`settings.changed` 存改到的模块（`sections`：`site` / `access` / `transcode` / `network` / `maintenance`，访客播放设置记为 `guest`），不存具体的值，界面写成"设置已更新：访问、站点"。保存时没有任何一项真的变了，就不记。修改用户的资料或播放设置、停用与启用账户、手动备份、检查更新不记活动。
 
 ## 10. 检查更新
