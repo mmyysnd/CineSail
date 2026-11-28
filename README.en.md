@@ -29,6 +29,8 @@ Supported targets: **Linux x86-64 (amd64) and ARM64**. Docker is recommended; a 
 
 ### Docker (recommended)
 
+[View the public image, version tags and supported architectures on GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail).
+
 You need Docker Engine running Linux containers. The Compose option also needs Docker Compose v2. Both methods below pull the stable image, `ghcr.io/mmyysnd/cinesail:latest`, without cloning or building the source. To stay on [v0.1.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.1.0), use `ghcr.io/mmyysnd/cinesail:0.1.0` instead.
 
 #### Option A: Docker run

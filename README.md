@@ -29,6 +29,8 @@
 
 ### Docker（推荐）
 
+[在 GitHub Packages 查看公开镜像、版本标签与支持的架构](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail)。
+
 需要可运行 Linux 容器的 Docker Engine，Compose 方式还需要 Docker Compose v2。以下两种方式默认从 `ghcr.io/mmyysnd/cinesail:latest` 下载稳定版，不需要克隆源码或自行编译。如果想固定使用 [v0.1.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.1.0)，请使用镜像 `ghcr.io/mmyysnd/cinesail:0.1.0`。
 
 #### 方式一：直接运行

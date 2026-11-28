@@ -1,6 +1,14 @@
 # 阶段 13 · 首发验收记录
 
-2026-11-28，基于阶段 12 提交 `b0eb3b0` 后的首发候选源码。主人已确认先发布 `v0.1.0`、部署使用后补做实机验证；24 小时长测等主人通知，未启动或排期。只免做四个宽度并排审核布局，窄屏功能与双语检查照常进行。
+2026-11-28，[首个正式版本 v0.1.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.1.0) 已发布。主人确认先部署使用，之后补做实机验证；24 小时长测等主人通知，未启动或排期。只免做四个宽度并排审核布局，窄屏功能与双语检查照常进行。
+
+## 公开交付实测
+
+- 标签指向 `2ffb509e98c930dfd0745cbd062a22ef335a89b7`。[主分支七项检查](https://github.com/mmyysnd/CineSail/actions/runs/46152252810)及[标签发布流程](https://github.com/mmyysnd/CineSail/actions/runs/46152701855)通过；同一提交重新构建后，Chromium、Firefox、WebKit 各 27 项通过。GitHub 于北京时间 22:08 发布为最新正式版，不是草稿或预发布版。
+- 在镜像列表为空、没有登录信息的独立 Linux Docker 引擎执行匿名拉取：[公开镜像](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail)的 `0.1.0`、`0.1`、`latest` 都指向 `sha256:60f309fbaeb806380ca67e289d7c1db96d147f040a28f151aa92d420502872ef`，清单同时含 `linux/amd64` 和 `linux/arm64`。用 `docker run` 及从公开标签下载的 Compose 配置分别建新站，均通过初始化、健康检查及浏览器真实播放（各 28 帧）；媒体文件校验值不变。
+- 匿名下载 Release 的两个 `.tar.gz` 和 `SHA256SUMS`，同时核对清单和 GitHub 资产摘要；两个架构的正式程序解包后均报告 `0.1.0`、启动且通过健康检查（amd64 原生、arm64 模拟）。
+- 在全新 Debian 13、Ubuntu 24.04 amd64 的 systemd 环境按 README 匿名下载公开安装器，从正式发行包安装。两个系统均实际走完向导并解码 29 帧，在线更新后用原账号登录并再次解码 29 帧；卸载保留原库、配置和媒体，片源校验值未变。上述验证都不需要部署者提供 GitHub 令牌。
+- 外观记录：首发后匿名核对时，GitHub 仓库主页右侧尚未列出包；公开 Packages 页面已显示 `cinesail` 和三个版本标签。中英文 README 均提供直达入口，不影响安装或更新。
 
 ## 已实测
 
@@ -57,8 +65,7 @@
 - **试安装和代理**：安装/回滚用 `bash scripts/verify-install.sh dist/cinesail-linux-amd64`，原生 Linux amd64 常规构建用 `dist/cinesail`。Docker 部署复验用 `docker build -t cinesail-stage13:rc-amd64 .`；准备好 FFmpeg、OpenSSL、Docker Compose、可运行的 Chromium（`CHROME`）与独立测试包的绝对路径（`PLAYWRIGHT_CORE`）后，运行 `node tools/stage13/deploy.mjs cinesail-stage13:rc-amd64`，NVIDIA 机器可加 `--nvenc`。它建立、移除自己的容器并随机分配本机端口，保留现有站点。
 - **复测性能**：`bash scripts/measure-stage10.sh scale`；浏览器测量另设 `CHROME`，依次用 `assets`、`startup`、`low`、`multi`。不要同时启动这些负载。短测命令及真正 24 小时的判断方法见[长测说明](stage13-soak.md)。
 
-## 发布前后还有什么
+## 发布后待补验
 
 1. **部署后：真机。** Mac Safari、iPhone、Android 手机及平板没有接入本次测试。可按[真机操作单](stage13-playback.md#给手机平板和-safari-的操作单)试播放、横竖屏、全屏、锁屏恢复、画中画与音画同步。
 2. **待通知：24 小时。** 主人要求延后，等通知才启动。届时在仓库外用发布版本运行整天，复核内存趋势、进程与目录回收。
-3. **公开交付。** 主人已授权推送和发布。按[发布指南](09-deployment.md#74-发布流程)在未登录 GitHub 的干净环境验证公开镜像和安装脚本，核对 Packages、两个架构的 `.tar.gz` 与 `SHA256SUMS`。阶段验收状态与版本是否已发布分别记录。
