@@ -1,6 +1,9 @@
 package playback
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,7 +12,28 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/encoding/traditionalchinese"
 	"golang.org/x/text/encoding/unicode"
+
+	"github.com/mmyysnd/CineSail/internal/library"
 )
+
+func TestExternalSubtitleSizeBoundary(t *testing.T) {
+	track := library.PlaySubtitle{Path: filepath.Join(t.TempDir(), "film.srt"), Format: "srt"}
+	data := bytes.Repeat([]byte(" "), (10<<20)+1)
+	copy(data, "1\n00:00:00,000 --> 00:00:01,000\nWelcome\n\n")
+	service := &Service{}
+	for _, size := range []int{10 << 20, (10 << 20) + 1} {
+		if err := os.WriteFile(track.Path, data[:size], 0600); err != nil {
+			t.Fatal(err)
+		}
+		body, err := service.externalSubtitle(source{}, track)
+		if size == 10<<20 && (err != nil || !bytes.Contains(body, []byte("Welcome"))) {
+			t.Fatalf("valid subtitle at the limit rejected: %v", err)
+		}
+		if size > 10<<20 && (err == nil || len(body) != 0) {
+			t.Fatal("oversized subtitle converted")
+		}
+	}
+}
 
 // TestDecodeText 固定字幕编码的识别顺序：BOM → UTF-8 → GB18030 → Big5 → Windows-1252。
 func TestDecodeText(t *testing.T) {

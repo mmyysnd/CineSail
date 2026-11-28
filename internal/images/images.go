@@ -45,9 +45,6 @@ func New(cacheDir string) *Service {
 
 // Serve sends a known local image and never accepts source paths from requests.
 func (s *Service) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request, source string, version int64, public bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	width := 0
 	if raw := r.URL.Query().Get("w"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -55,6 +52,17 @@ func (s *Service) Serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return ErrInvalidWidth
 		}
 		width = bucket(n)
+	}
+	return s.serve(ctx, w, r, source, version, width, public, true)
+}
+
+func (s *Service) ServeWallPoster(ctx context.Context, w http.ResponseWriter, r *http.Request, source string, version int64) error {
+	return s.serve(ctx, w, r, source, version, 320, true, false)
+}
+
+func (s *Service) serve(ctx context.Context, w http.ResponseWriter, r *http.Request, source string, version int64, width int, public, allowOriginal bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	fi, err := os.Stat(source)
 	if err != nil {
@@ -65,21 +73,24 @@ func (s *Service) Serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%d\x00%d", source, fi.ModTime().UnixNano(), fi.Size(), version, width)))
 	key := sourcePrefix(source) + hex.EncodeToString(digest[:])
+	output, err := s.image(ctx, source, key, width)
+	if err != nil {
+		return err
+	}
+	if !allowOriginal && output == source {
+		return os.ErrNotExist
+	}
 	etag := `"` + key + `"`
 	privacy := "private"
 	if public {
 		privacy = "public"
 	}
-	w.Header().Set("Cache-Control", privacy+", max-age=31536000, immutable")
+	w.Header().Set("Cache-Control", privacy+", no-cache")
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Vary", "Cookie")
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return nil
-	}
-	output, err := s.image(ctx, source, key, width)
-	if err != nil {
-		return err
 	}
 	return serveFile(w, r, output)
 }

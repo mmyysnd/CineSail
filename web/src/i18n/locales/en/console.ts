@@ -158,7 +158,8 @@ const messages = {
   'c.act.playback.tonemap_unavailable':
     'This FFmpeg cannot tone-map HDR. Transcoded HDR video may look washed out',
   'c.act.system.started': 'CineSail {version} started',
-  'c.act.other': 'An event was recorded: {type}',
+  'c.act.setup.done': 'Site setup completed',
+  'c.act.other': 'A system event was recorded',
 
   'c.recent.title': 'Recently added',
   'c.recent.empty': 'New titles appear here after a scan.',

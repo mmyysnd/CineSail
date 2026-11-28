@@ -29,16 +29,7 @@ Supported targets: **Linux x86-64 (amd64) and ARM64**. Docker is recommended; a 
 
 ### Docker (recommended)
 
-You need Docker Engine running Linux containers. The Compose option also needs Docker Compose v2.
-
-**From this source tree:** there is no public release yet. Copy the project folder containing `Dockerfile` to the server and run these two lines in that folder. The build downloads tools and dependencies, but does not publish anything.
-
-```bash
-docker build -t cinesail:local .
-export CINESAIL_IMAGE=cinesail:local
-```
-
-**After the first public release:** skip the build and follow the steps below in a new shell; the default image is `ghcr.io/mmyysnd/cinesail:latest`. To switch an existing shell to the public image, run `unset CINESAIL_IMAGE` first.
+You need Docker Engine running Linux containers. The Compose option also needs Docker Compose v2. Both methods below pull the stable image, `ghcr.io/mmyysnd/cinesail:latest`, without cloning or building the source. To stay on [v0.1.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.1.0), use `ghcr.io/mmyysnd/cinesail:0.1.0` instead.
 
 #### Option A: Docker run
 
@@ -53,7 +44,7 @@ docker run -d \
   -v /opt/cinesail/data:/data \
   --mount "type=bind,source=$CINESAIL_MEDIA,target=/media,readonly" \
   -e TZ=Asia/Shanghai \
-  "${CINESAIL_IMAGE:-ghcr.io/mmyysnd/cinesail:latest}"
+  ghcr.io/mmyysnd/cinesail:latest
 ```
 
 | Argument | What it means |
@@ -63,44 +54,34 @@ docker run -d \
 | `-p 7245:7245` | To use port 8080, change just the left side to `8080:7245`. This form listens on all interfaces; use `127.0.0.1:7245:7245` for a local proxy or an SSH tunnel. |
 | `TZ=Asia/Shanghai` | Set your time zone so scheduled scans and backups run when expected. |
 
-Exported variables apply only in the current shell. If you recreate the container from a new shell, set the media path and local image name again, or use Compose below to keep those settings. The container runs as root by default for access to the mounts. To run as a different user, insert `--user 1000:1000` before the image name (use your UID:GID). Create the data directory first and give that user write access to data, read access to media and permission to traverse parent directories.
+Exported variables apply only in the current shell. If you recreate the container from a new shell, set the media path again, or use Compose below to keep those settings. The container runs as root by default for access to the mounts. To run as a different user, insert `--user 1000:1000` before the image name (use your UID:GID). Create the data directory first and give that user write access to data, read access to media and permission to traverse parent directories.
 
 #### Option B: Docker Compose
 
-Place [docker-compose.yml](deploy/docker-compose.yml) in a dedicated folder. Create `.env` beside it with the contents below. Replace the path on the first line. Keep the third line for a local build; **remove it for the public image**. Open a new shell so that old environment variables do not override `.env`.
+Download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.1.0/deploy/docker-compose.yml) into a dedicated folder. Create `.env` beside it with the contents below, replacing the path on the first line with your media directory:
 
 ```dotenv
 CINESAIL_MEDIA='/path/to/media'
 CINESAIL_DATA_DIR=/opt/cinesail/data
-CINESAIL_IMAGE=cinesail:local
 ```
 
-For local-only access, add `CINESAIL_BIND=127.0.0.1` to `.env`; add `CINESAIL_PORT=8080` to change the port. In **the folder with the Compose file**, run:
+For local-only access, add `CINESAIL_BIND=127.0.0.1` to `.env`. To change the port, add `CINESAIL_PORT=8080`; to pin the version, add `CINESAIL_IMAGE=ghcr.io/mmyysnd/cinesail:0.1.0`. In **the folder with the Compose file**, run:
 
 ```bash
-docker compose up -d --pull never
+docker compose up -d
 ```
 
-This uses the image you built. **After the public release**, run `docker compose up -d` instead on first start to download the image. For either Docker method, `docker exec cinesail cinesail health` checks the service. Open `http://SERVER-IP:7245`, replacing `SERVER-IP` with your server's address; on the server itself use `http://localhost:7245`.
+For either Docker method, `docker exec cinesail cinesail health` checks the service. Open `http://SERVER-IP:7245`, replacing `SERVER-IP` with your server's address, and complete the setup wizard. On the server itself, use `http://localhost:7245`.
 
 ### Without Docker: install a Linux service
 
-You need Linux, systemd and administrator access. Debian 13 and Ubuntu 24.04 are suitable hosts.
-
-**From this source tree:** on Linux with Go 1.27, Node.js 24 or later, npm and GNU tar, run these commands from the project root. Build as your normal user; the second line installs the packages you just built without relying on a GitHub release. To build on a different machine, copy `dist/release` and `deploy/install.sh` to the server with the same folder layout, and run only the second line there.
-
-```bash
-bash scripts/package-release.sh 0.0.0-local.1
-sudo bash deploy/install.sh --package-dir "$PWD/dist/release" --version 0.0.0-local.1
-```
-
-**After the first public release:** you will not need Go or Node.js. In a folder where you want to keep the installer, run:
+You need Linux, systemd and administrator access. Debian 13 and Ubuntu 24.04 are suitable hosts; Go and Node.js are not required. In a folder where you want to keep the installer, run:
 
 ```bash
 curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh
 ```
 
-You can also download and read the script before running it with `sudo`. By default it verifies the release package against SHA-256 checksums, creates the `cinesail` user and registers a service that starts on boot. The installer prints the site address. The `cinesail` user must be able to read the media and traverse its directories; it does not need write access to your films.
+You can also download and read the script before running it with `sudo`. It downloads the latest stable package for your architecture, verifies its SHA-256 checksum, creates the `cinesail` user and registers a service that starts on boot. The installer prints the site address. The `cinesail` user must be able to read the media and traverse its directories; it does not need write access to your films.
 
 | Installer option | Purpose |
 | --- | --- |
@@ -110,6 +91,16 @@ You can also download and read the script before running it with `sudo`. By defa
 | `--update`, `--uninstall` | An update keeps your settings and data; uninstall also retains data by default. **Only add `--purge` if you really want to remove CineSail data.** |
 
 Deployment settings live in `/etc/cinesail/cinesail.env`. Check status with `systemctl status cinesail` and follow the logs with `journalctl -u cinesail -f`.
+
+### Optional: build from source
+
+If you prefer to compile instead of using a prebuilt binary, download the installer above and run `sudo bash cinesail-install.sh --version 0.1.0 --from-source`. It builds the selected tag and installs it as a service. To build your own Docker image instead, run the following from the root of the [v0.1.0 source tree](https://github.com/mmyysnd/CineSail/tree/v0.1.0):
+
+```bash
+docker build --build-arg VERSION=0.1.0 -t cinesail:local .
+```
+
+For Docker run, replace the image name with `cinesail:local`. For Compose, add `CINESAIL_IMAGE=cinesail:local` to `.env`, then run `docker compose up -d --pull never`.
 
 ## Start watching
 
@@ -134,8 +125,10 @@ Make a backup first. **Keep the data directory.** Do not open an upgraded databa
 | --- | --- |
 | Compose, public image | In the Compose directory, run `docker compose pull && docker compose up -d`. |
 | Docker run, public image | Run `docker pull ghcr.io/mmyysnd/cinesail:latest`, then `docker stop cinesail && docker rm cinesail`. Repeat your original `docker run` command with the same data and media mounts. |
-| Locally built image | Get the updated source and repeat `docker build -t cinesail:local .` in the project directory. With Compose, return to the Compose directory and repeat `docker compose up -d --pull never`; with Docker run, replace the container as above, still using `cinesail:local`. |
-| Installer | For public releases, use the update command below. For a local build, rebuild the packages and repeat the local install command with `--update` and the matching package version. To uninstall instead, use `sudo bash cinesail-install.sh --uninstall` (use `deploy/install.sh` for a source checkout). |
+| Locally built image | Rebuild from the new source tree as above, setting `VERSION` to the new release number. With Compose, run `docker compose up -d --pull never`; with Docker run, replace the container as above, still using `cinesail:local`. |
+| Installer | Use the command below to update to the latest stable release. Add `--from-source` if you want to compile on the server. To uninstall instead, use `sudo bash cinesail-install.sh --uninstall`. |
+
+If you pinned an image version, change its tag to the version you want before pulling and recreating the container.
 
 ```bash
 curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh --update

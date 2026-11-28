@@ -55,6 +55,7 @@ func TestCSRFAndHeaders(t *testing.T) {
 		{"read", "GET", "198.51.100.1:20", "https://foreign", "", "", 200},
 		{"missing custom header", "POST", "198.51.100.1:20", "http://site", "", "", 403},
 		{"same host", "POST", "198.51.100.1:20", "http://site", "CineSail", "", 200},
+		{"protocol differs", "POST", "198.51.100.1:20", "https://site", "CineSail", "", 403},
 		{"foreign origin", "POST", "198.51.100.1:20", "http://other", "CineSail", "", 403},
 		{"null origin", "POST", "198.51.100.1:20", "null", "CineSail", "", 403},
 		{"trusted host", "POST", "127.0.0.1:20", "https://external", "CineSail", "external", 200},
@@ -87,6 +88,21 @@ func TestCSRFAndHeaders(t *testing.T) {
 				t.Fatal("missing hsts")
 			}
 		})
+	}
+}
+
+func TestRequestLogPathHidesPlaybackAndPosterKeys(t *testing.T) {
+	for path, want := range map[string]string{
+		"/api/playback/start":                "/api/playback/start",
+		"/api/playback/session-id/progress":  "/api/playback/:id/progress",
+		"/api/stream/session-id/hls/1/0.m4s": "/api/stream/:id/hls/1/0.m4s",
+		"/api/console/playback/session-id":   "/api/console/playback/:id",
+		"/api/wall/poster-key":               "/api/wall/:id",
+		"/api/home":                          "/api/home",
+	} {
+		if got := requestLogPath(path); got != want {
+			t.Errorf("requestLogPath(%q) = %q, want %q", path, got, want)
+		}
 	}
 }
 

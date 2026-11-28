@@ -94,7 +94,7 @@
 - 也接受标准的 `Forwarded` 头（`for=`、`proto=`），优先级低于 `X-Forwarded-*`。
 - 真实 IP 用于：登录限速、访客同时播放数、活动日志、后台"正在播放"的展示。
 - 不使用 `Host` 头拼接任何绝对地址（全站使用相对路径），因此不存在 Host 头注入问题。
-- CSRF 的 `Origin` 检查：`Origin` 的主机必须等于请求的 `Host`（或受信任代理传来的 `X-Forwarded-Host`）。
+- CSRF 的 `Origin` 检查：协议、主机与端口须与站点对外地址一致；只有受信任代理提供的转发头才能参与判断。没有 `Origin` 的命令行请求仍须带写请求头。
 - 后台"网络"模块显示：当前这次请求识别出的客户端 IP 与协议，便于管理员确认反代配置正确。后面另写"直接连接"或"经过受信任的反向代理"：后者只在对端属于受信任的代理、并且这次请求确实带着转发头时出现——在服务器本机直接打开时，`127.0.0.1` 虽然默认受信任，但没有经过谁转发，写"直接连接"（阶段 9 落实）。
 
 Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
@@ -107,7 +107,7 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 |---|---|---|---|
 | `cache_cleanup` | 清理转码缓存 | 每小时 | 删除没有对应播放会话的转码目录；图片缓存与字幕缓存超过各自上限时按最近访问时间从旧到新删除（图片 2 GB、字幕 500 MB） |
 | `db_backup` | 数据库备份 | 每天 `backup.time`（默认 04:00）；`backup.enabled` 关闭时跳过 | 用 `VACUUM INTO` 生成一份一致的数据库副本到 `backups/`，校验可打开后，只保留最近 `backup.keep` 份自动备份 |
-| `session_cleanup` | 清理过期会话 | 每天 04:10 | 删除过期登录会话；按 `history.retention_days` 清理过期的观看历史（只清历史记录与已看完条目的进度，不动收藏）；活动日志只保留最近 1000 条；删除过期的插件缓存数据 |
+| `session_cleanup` | 清理过期会话 | 每天 04:10 | 删除过期登录会话；按 `history.retention_days` 清理观看历史（只清历史记录与已看完条目的进度，不动收藏）；活动只留最近 1000 条；删除过期插件缓存与三十天前的搜索点击计数 |
 | `media_check` | 检查失效媒体 | 每周日 03:30 | 清除标记消失超过 30 天的文件与条目（连同其进度与收藏）；删除 `metadata/` 下已无对应条目的生成物；检查各分类的根文件夹是否可读，不可读时记一条警告活动 |
 | `db_optimize` | 数据库整理 | 每月 1 日 04:30 | `PRAGMA optimize`、`wal_checkpoint(TRUNCATE)`；数据库空闲页超过 20% 时执行 `VACUUM` |
 
@@ -138,7 +138,7 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 |---|---|
 | `cache_cleanup` | `transcodeDirs`、`images`、`subtitles`（各删了多少项）、`freedBytes` |
 | `db_backup` | `file`、`sizeBytes`、`removed`（清掉的旧备份数）；跳过时 `reason: "disk_low"` |
-| `session_cleanup` | `sessions`、`history`、`activity`、`pluginData`（各清了多少条） |
+| `session_cleanup` | `sessions`、`history`、`activity`、`pluginData`、`searchHits`（各清了多少条；点击计数为按条目和秒合并后的行数） |
 | `media_check` | `items`、`files`、`artifacts`（清掉的条目、文件记录、生成物）、`folders`（此刻读不到的文件夹数） |
 | `db_optimize` | `vacuumed`、`pages`、`freePages` |
 
@@ -260,6 +260,7 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 
 | 类型 | 级别 | 示例文案（中文） |
 |---|---|---|
+| `setup.done` | info | 站点初始化已完成 |
 | `scan.done` | info | 「电影」扫描完成：新增 12，更新 3，移除 0 |
 | `scan.failed` / `scan.folder_unavailable` / `scan.watch_unavailable` | warn | 「剧集」的文件夹当前不可用：/media/tv ／ 「剧集」暂时无法监听文件变更 |
 | `item.added` | info | 新增《流浪地球》（同一次扫描新增较多时合并为一条"新增 12 部影片"） |
@@ -269,7 +270,7 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 | `library.created` / `library.deleted` | info | 新建分类「动画」 |
 | `plugin.installed` / `plugin.enabled` / `plugin.disabled` / `plugin.removed` / `plugin.error` | info / error | 插件「TMDB」因连续出错已自动停用 |
 | `playback.failed` | warn | 《盗梦空间》播放失败：视频处理失败 |
-| `playback.hardware_fallback` / `playback.transcode_timeout` / `playback.tonemap_unavailable` / `playback.cache_disk_low` | warn | 硬件加速不可用，已改用软件编码 ／ 一个转码任务长时间没有进展，已停止 ／ 缓存目录剩余空间不足，暂时无法转码 |
+| `playback.hardware_fallback` / `playback.transcode_timeout` / `playback.tonemap_unavailable` / `playback.cache_disk_low` | warn | 硬件加速不可用，已改用软件编码 ／ 一个转码任务长时间没有进展，已停止 ／ HDR 色调映射不可用，画面可能偏灰 ／ 缓存目录剩余空间不足，暂时无法转码 |
 | `task.failed` | error | 自动维护「数据库备份」执行失败 |
 | `disk.low` | error | 数据盘剩余空间不足，扫描入库与自动备份暂停（缓存盘不足记 `playback.cache_disk_low`） |
 | `settings.changed` | info | 设置已更新：访问 |
@@ -284,14 +285,14 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 
 ## 10. 检查更新
 
-- 只在管理员点击"检查更新"时进行，程序**从不主动联网**。
+- 只在管理员点击"检查更新"时进行，不自动检查或上报站点使用情况。
 - 请求 GitHub 的公开接口，读取仓库 `mmyysnd/CineSail` 的最新正式发行版，与当前版本比较；结果存入 `update.last_check`。超时 10 秒。
 - 只提示有新版本并给出发行说明链接与升级命令，**不自动下载、不自动升级**。
 - 网络不通时显示"无法连接到更新服务器"。
 
 落实时定下的细节（阶段 9）：
 
-- 这是整个程序唯一会主动访问外部网络的地方；请求里只有通用的客户端名称，不带站点名称、地址或任何使用数据。
+- 检查更新的请求只有通用的客户端名称，不带站点名称、地址或任何使用数据。按需播放远端地址、启用的插件按权限访问其声明的主机，是另外两种网络用途。
 - 版本比较只看版本号开头的三段数字（`v0.2.0` 与 `0.2.0` 相同；`0.2.0-rc1` 按 `0.2.0` 算）。开发版（`0.0.0-dev+…`）遇到任何正式版都会提示有新版本；当前版本号认不出时不提示；对方给的版本号认不出时按"无法连接到更新服务器"处理。
 - 仓库里还没有正式发行版时（接口返回 404）如实写"还没有发布正式版本"，不算出错。
 - 发行说明的链接只在它确实是 `https://github.com/` 下的地址时才给出。阶段 12 已核对后台列出的两条命令：`docker compose pull && docker compose up -d` 在 Compose 文件所在目录更新公开镜像；官方 `deploy/install.sh` 接受 `sudo bash -s -- --update` 并保留原配置和数据。使用自己构建的本地镜像或本地包时按 README 的本地更新方式，不去拉尚未发布的镜像。
@@ -301,18 +302,18 @@ Nginx 与 Caddy 的配置示例见 `09-deployment.md`。
 
 实现与评审时逐条核对：
 
-1. 所有 SQL 使用参数绑定；排序与筛选字段使用白名单。
-2. 所有文件访问都从数据库记录的路径出发，接口不接受客户端传入的文件路径——后台的目录浏览与路径检查除外（仅管理员；只列目录名、只返回是否存在与可读）。
+1. 来自请求的 SQL 值使用参数绑定；排序与筛选字段使用白名单。批量查询中的 ID 列表仅由已解析的整数生成，不拼入请求文本。
+2. 提供媒体时只用数据库记录的路径，接口不接受客户端传入的文件路径。选片库目录是例外：只有首次初始化向导、之后的管理员后台能浏览、检查并保存目录；浏览只列目录，检查只报告可用性，不能读取任意文件正文。
 3. 代理与 FFmpeg 的输入地址只来自数据库记录或插件解析结果，从不来自请求参数。
 4. 启动子进程一律使用参数数组，不经过 shell。
 5. 插件包解压时拒绝绝对路径、`..`、符号链接与超大文件；插件前端资源只从其安装目录提供。
 6. 上传只有一处（插件包），限制大小与类型，只有管理员可用。
 7. 图片接口只读取数据库里登记的图片路径；解码前检查尺寸上限（单边 ≤ 12000 像素），防止解压炸弹。
-8. 字幕与 NFO 的解析设置大小上限（字幕 10 MB、NFO 2 MB），XML 解析不解析外部实体。
+8. 字幕与 NFO 的解析设置大小上限（本地与插件字幕原始输入 10 MiB、NFO 2 MiB、`.strm` 16 KiB）；按实际读取字节限流，XML 解析不解析外部实体。
 9. Cookie：`HttpOnly`、`SameSite=Lax`，HTTPS 下 `Secure`。写操作检查 `X-Requested-With` 与 `Origin`。
 10. 响应头见 `01-architecture.md` 第 6 节；用户可控的文字（标题、文件名、NFO 内容、插件文案）在前端一律按纯文本渲染，不使用 `v-html`。
 11. 日志与活动里不出现密码、令牌、远端地址的查询参数、插件机密配置。
 12. 错误响应不包含堆栈、SQL、内部路径。
 13. 时间敏感的比较（令牌、散列）使用恒定时间比较。
 14. 默认配置即安全：访客关闭、注册关闭、新用户不允许视频转码与代理。
-15. 不登录就能读到的片库内容只有登录页海报墙：只给图片、固定尺寸、最多 24 张、只取所有人都看得到的分类，地址是猜不出来的不透明标识（`05-api.md` 第 8 节）。
+15. 访客观看关闭时，不登录就能读到的片库内容只有登录页海报墙：只给小图、固定尺寸档、最多 24 张、只取所有人都看得到的分类，地址是猜不出来的不透明标识（`05-api.md` 第 8 节）。访客观看开启时另按访客的可见分类授权。

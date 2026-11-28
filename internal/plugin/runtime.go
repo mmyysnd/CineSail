@@ -1,10 +1,12 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +60,7 @@ type unit struct {
 	program  *goja.Program
 	locales  map[string]map[string]string
 	config   map[string]any
+	secrets  []string
 	dev      bool
 	sem      chan struct{}
 	ctx      context.Context
@@ -91,6 +94,22 @@ type instance struct {
 
 func newUnit(host *Manager, id string, manifest *Manifest, source []byte, locales map[string]map[string]string, config map[string]any, dev bool) (*unit, error) {
 	u := &unit{host: host, id: id, manifest: manifest, locales: locales, config: config, dev: dev, sem: make(chan struct{}, maxInstances)}
+	for _, field := range manifest.Config {
+		secret, ok := config[field.Key].(string)
+		if field.Type != "password" || !ok || secret == "" {
+			continue
+		}
+		u.secrets = append(u.secrets, secret)
+		var buffer bytes.Buffer
+		encoder := json.NewEncoder(&buffer)
+		encoder.SetEscapeHTML(false)
+		if encoder.Encode(secret) == nil {
+			encoded := strings.TrimSpace(buffer.String())
+			if escaped := encoded[1 : len(encoded)-1]; escaped != secret {
+				u.secrets = append(u.secrets, escaped)
+			}
+		}
+	}
 	u.ctx, u.cancel = context.WithCancel(context.Background())
 	if manifest.NeedsServer() {
 		program, err := goja.Compile(manifest.MainFile(), wrapModule(string(source)), false)
@@ -100,6 +119,21 @@ func newUnit(host *Manager, id string, manifest *Manifest, source []byte, locale
 		u.program = program
 	}
 	return u, nil
+}
+
+var diagnosticURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"']+`)
+
+func (u *unit) diagnostic(text string, limit int) string {
+	for _, secret := range u.secrets {
+		if strings.Contains(text, secret) {
+			return "[redacted]"
+		}
+	}
+	text = diagnosticURL.ReplaceAllString(text, "[URL]")
+	if len(text) > limit {
+		text = strings.ToValidUTF8(text[:limit], "")
+	}
+	return text
 }
 
 // close 让这个 unit 上所有进行中的调用尽快结束，并丢掉全部实例。
@@ -222,10 +256,7 @@ func (inst *instance) describe(err error, ctx context.Context) *CallError {
 		if inst.u.dev {
 			message = strings.TrimSpace(exception.String())
 		}
-		if len(message) > 500 {
-			message = message[:500]
-		}
-		return callError("exception", "%s", message)
+		return callError("exception", "%s", inst.u.diagnostic(message, 500))
 	}
 	return callError("exception", "%s", firstLine(err.Error()))
 }
@@ -334,8 +365,8 @@ func (u *unit) invoke(ctx context.Context, kind string, path []string, args ...a
 	run := func() (err error) {
 		// 宿主函数里的意外（不是插件抛出的错误）只算这一次调用失败。
 		defer func() {
-			if reason := recover(); reason != nil {
-				err = callError("exception", "internal error: %v", reason)
+			if recover() != nil {
+				err = callError("exception", "internal plugin error")
 			}
 		}()
 		values := make([]goja.Value, 0, len(args))
@@ -371,10 +402,7 @@ func (u *unit) invoke(ctx context.Context, kind string, path []string, args ...a
 						message = m.String()
 					}
 				}
-				if len(message) > 500 {
-					message = message[:500]
-				}
-				return callError("exception", "%s", message)
+				return callError("exception", "%s", u.diagnostic(message, 500))
 			case goja.PromiseStatePending:
 				return callError("exception", "the returned promise never settles (there are no timers; host functions are synchronous)")
 			}

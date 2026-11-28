@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mmyysnd/CineSail/internal/auth"
@@ -303,7 +304,8 @@ func (s *Server) pluginRPC(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &failure):
 		// 插件自己抛出的错误：说明文字交还给它的浏览器端代码。
-		httpx.ErrorResponse(w, &httpx.APIError{Status: 502, Code: "plugin_error", Message: failure.Message, Detail: map[string]any{"reason": failure.Code}})
+		message, _, _ := strings.Cut(failure.Message, "\n")
+		httpx.ErrorResponse(w, &httpx.APIError{Status: 502, Code: "plugin_error", Message: message, Detail: map[string]any{"reason": failure.Code}})
 	case err != nil:
 		pluginError(w, err)
 	default:

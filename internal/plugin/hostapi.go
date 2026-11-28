@@ -109,10 +109,7 @@ func (u *unit) log(level slog.Level, parts []string) {
 	}
 	u.logs = append(u.logs, now)
 	u.mu.Unlock()
-	message := strings.Join(parts, " ")
-	if len(message) > 2000 {
-		message = message[:2000]
-	}
+	message := u.diagnostic(strings.Join(parts, " "), 2000)
 	// 开发目录里的插件日志完整输出，不受主程序日志级别影响。
 	if u.dev && level < slog.LevelInfo {
 		level = slog.LevelInfo

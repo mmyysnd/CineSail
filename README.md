@@ -29,16 +29,7 @@
 
 ### Docker（推荐）
 
-需要可运行 Linux 容器的 Docker Engine，Compose 方式还需要 Docker Compose v2。
-
-**从当前源码部署：**首个公开发行版尚未发布。把含 `Dockerfile` 的项目目录放到服务器，在该目录运行以下两行。构建需要联网下载工具和依赖，不会发布镜像。
-
-```bash
-docker build -t cinesail:local .
-export CINESAIL_IMAGE=cinesail:local
-```
-
-**正式版公开后：**可以跳过构建，在新终端直接使用以下步骤；镜像默认是 `ghcr.io/mmyysnd/cinesail:latest`。如果一直在同一终端而要改用正式版，请先执行 `unset CINESAIL_IMAGE`。
+需要可运行 Linux 容器的 Docker Engine，Compose 方式还需要 Docker Compose v2。以下两种方式默认从 `ghcr.io/mmyysnd/cinesail:latest` 下载稳定版，不需要克隆源码或自行编译。如果想固定使用 [v0.1.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.1.0)，请使用镜像 `ghcr.io/mmyysnd/cinesail:0.1.0`。
 
 #### 方式一：直接运行
 
@@ -53,7 +44,7 @@ docker run -d \
   -v /opt/cinesail/data:/data \
   --mount "type=bind,source=$CINESAIL_MEDIA,target=/media,readonly" \
   -e TZ=Asia/Shanghai \
-  "${CINESAIL_IMAGE:-ghcr.io/mmyysnd/cinesail:latest}"
+  ghcr.io/mmyysnd/cinesail:latest
 ```
 
 | 参数 | 怎么选 |
@@ -63,44 +54,34 @@ docker run -d \
 | `-p 7245:7245` | 要用 8080，只改左边为 `8080:7245`。此写法会监听所有网卡；只供本机代理或 SSH 隧道访问时用 `127.0.0.1:7245:7245`。 |
 | `TZ=Asia/Shanghai` | 按服务器所在地设置时区，让定时扫描与备份在预期时间运行。 |
 
-`export` 的变量只在当前终端有效。以后新开终端重建容器时，请重新指定媒体目录和本地镜像名，或使用下面的 Compose 保存这些设置。容器默认用 root 以方便访问挂载目录。也可以在镜像名之前加 `--user 1000:1000`（换成你的 UID:GID）；请先创建数据目录，确保该用户能写数据、读影片，并能进入影片所在的各级目录。
+`export` 的变量只在当前终端有效。以后新开终端重建容器时，请重新指定媒体目录，或使用下面的 Compose 保存这些设置。容器默认用 root 以方便访问挂载目录。也可以在镜像名之前加 `--user 1000:1000`（换成你的 UID:GID）；请先创建数据目录，确保该用户能写数据、读影片，并能进入影片所在的各级目录。
 
 #### 方式二：Docker Compose
 
-把 [docker-compose.yml](deploy/docker-compose.yml) 放进一个专用文件夹；在同一文件夹新建 `.env`，内容如下。替换第一行的路径。从当前源码构建时保留第三行；**使用公开镜像时删掉第三行**。新开终端，以免终端里旧的同名变量覆盖 `.env`。
+把 [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.1.0/deploy/docker-compose.yml) 下载到一个专用文件夹。在同一文件夹新建 `.env`，内容如下，将第一行替换为实际媒体目录：
 
 ```dotenv
 CINESAIL_MEDIA='/path/to/media'
 CINESAIL_DATA_DIR=/opt/cinesail/data
-CINESAIL_IMAGE=cinesail:local
 ```
 
-若只供本机访问，可在 `.env` 再加 `CINESAIL_BIND=127.0.0.1`；换端口加 `CINESAIL_PORT=8080`。到 **Compose 文件所在目录**运行：
+若只供本机访问，可在 `.env` 再加 `CINESAIL_BIND=127.0.0.1`；换端口加 `CINESAIL_PORT=8080`；固定版本加 `CINESAIL_IMAGE=ghcr.io/mmyysnd/cinesail:0.1.0`。到 **Compose 文件所在目录**运行：
 
 ```bash
-docker compose up -d --pull never
+docker compose up -d
 ```
 
-这条命令使用已经构建的镜像。**正式版公开后**，首次改用 `docker compose up -d` 让 Docker 下载镜像。两种方式完成后，都可运行 `docker exec cinesail cinesail health` 检查服务；接着打开 `http://服务器IP:7245`（换成实际地址；在服务器本机可用 `http://localhost:7245`）。
+两种 Docker 方式启动后，都可运行 `docker exec cinesail cinesail health` 检查服务。打开 `http://服务器IP:7245`（换成实际地址；在服务器本机可用 `http://localhost:7245`），完成初始化向导。
 
 ### 不使用 Docker：安装为 Linux 服务
 
-需要 Linux、systemd 和管理员权限；软件包方式适合 Debian 13、Ubuntu 24.04 等服务器。
-
-**从当前源码部署：**在装有 Go 1.27、Node.js 24 或更新版本、npm 和 GNU tar 的 Linux 环境中，进入项目根目录运行。第一行用普通用户打包；第二行安装你刚刚构建的本地包，不需要 GitHub 上有发行版。若在另一台机器构建，把 `dist/release` 和 `deploy/install.sh` 按同样目录结构拷到服务器，只执行第二行即可。
-
-```bash
-bash scripts/package-release.sh 0.0.0-local.1
-sudo bash deploy/install.sh --package-dir "$PWD/dist/release" --version 0.0.0-local.1
-```
-
-**正式版公开后：**无需 Go 或 Node.js。在准备保留安装脚本的文件夹运行：
+需要 Linux、systemd 和管理员权限；适合 Debian 13、Ubuntu 24.04 等服务器，无需 Go 或 Node.js。在准备保留安装脚本的文件夹运行：
 
 ```bash
 curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh
 ```
 
-也可以先下载并阅读脚本再用 `sudo` 运行。默认获取经 SHA-256 校验的发行程序，创建 `cinesail` 用户并注册开机启动的服务。完成时会打印访问地址。影片目录须让 `cinesail` 用户可读、可进入，不需要写权限。
+也可以先下载并阅读脚本再用 `sudo` 运行。安装器按机器架构下载最新稳定版程序，核对 SHA-256 校验值，然后创建 `cinesail` 用户并注册开机启动的服务。完成时会打印访问地址。影片目录须让 `cinesail` 用户可读、可进入，不需要写权限。
 
 | 安装参数 | 用途 |
 | --- | --- |
@@ -110,6 +91,16 @@ curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSa
 | `--update`、`--uninstall` | 更新保留配置和数据；卸载也默认保留数据。**只有确定不再需要影帆数据时才加 `--purge`。** |
 
 部署配置在 `/etc/cinesail/cinesail.env`；服务状态看 `systemctl status cinesail`，日志看 `journalctl -u cinesail -f`。
+
+### 可选：从源码构建
+
+不想使用预编译程序时，可下载上述安装脚本，运行 `sudo bash cinesail-install.sh --version 0.1.0 --from-source`，由安装器编译指定标签并安装为服务。若要自行构建 Docker 镜像，请进入 [v0.1.0 源码](https://github.com/mmyysnd/CineSail/tree/v0.1.0)的项目根目录运行：
+
+```bash
+docker build --build-arg VERSION=0.1.0 -t cinesail:local .
+```
+
+直接运行时将镜像名替换为 `cinesail:local`；使用 Compose 时在 `.env` 添加 `CINESAIL_IMAGE=cinesail:local`，然后运行 `docker compose up -d --pull never`。
 
 ## 开始使用
 
@@ -134,8 +125,10 @@ Videos/Family/First swim.mp4
 | --- | --- |
 | Compose，公开镜像 | 在 Compose 文件夹运行 `docker compose pull && docker compose up -d`。 |
 | 直接运行，公开镜像 | `docker pull ghcr.io/mmyysnd/cinesail:latest`，再 `docker stop cinesail && docker rm cinesail`，重跑原先的 `docker run`，沿用相同数据和媒体挂载。 |
-| 自己构建的镜像 | 得到新版源码后，在项目目录重跑 `docker build -t cinesail:local .`。Compose 用户回到 Compose 目录重跑 `docker compose up -d --pull never`；直接运行用户按上一行更换容器，继续用 `cinesail:local`。 |
-| 安装脚本 | 公开发行版按下面的命令更新。本地包则重新打包，重跑本地安装命令并带上 `--update`；版本号要与新包一致。卸载用 `sudo bash cinesail-install.sh --uninstall`（本地源码用户把脚本名换成 `deploy/install.sh`）。 |
+| 自己构建的镜像 | 从新版源码按上例重新构建，`VERSION` 改成新版本号。Compose 用户运行 `docker compose up -d --pull never`；直接运行用户按上一行更换容器，继续用 `cinesail:local`。 |
+| 安装脚本 | 用下面的命令更新到最新稳定版。如需在服务器上编译，更新时也加 `--from-source`。卸载用 `sudo bash cinesail-install.sh --uninstall`。 |
+
+如果固定了镜像版本，先把镜像标签改成目标版本，再拉取并重建容器。
 
 ```bash
 curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh --update

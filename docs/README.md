@@ -19,6 +19,7 @@
 | 11 | [10-testing.md](10-testing.md) | 怎么验证做对了 |
 | — | [阶段 10 实测](stage10-performance.md) · [故障演练](stage10-recovery.md) | 万级片库、起播与九路并发的真实测量，故障表逐行验收 |
 | — | [阶段 12 部署实测](stage12-deployment.md) | 两种部署方式、两个架构、HTTPS、升级和回退的实测，以及尚待公开首发的检查 |
+| — | [阶段 13 首发验收](stage13-acceptance.md) | 当前候选的实测、未满足的发布条件和主人如何复验 |
 | — | [plugin-spec.md](plugin-spec.md) | 《CineSail 插件开发规范与接口协议》（面向插件作者，可独立阅读） |
 | — | [roadmap.md](roadmap.md) | 分阶段实施计划与进度 |
 

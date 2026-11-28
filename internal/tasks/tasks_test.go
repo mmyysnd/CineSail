@@ -518,6 +518,7 @@ func TestSessionCleanup(t *testing.T) {
 	}
 	f.exec(t, "INSERT INTO plugins(id,version,api_version,manifest,status,position,installed_at,updated_at) VALUES('demo','1',1,'{}','running',0,0,0)")
 	f.exec(t, "INSERT INTO plugin_storage(plugin_id,key,value,expires_at) VALUES('demo','gone','1',?),('demo','fresh','1',?),('demo','forever','1',NULL)", now-1, now+3600)
+	f.exec(t, "INSERT INTO search_hits(item_id,hit_at,hits) VALUES(1,?,3),(1,?,2),(2,?,1)", now-30*day-1, now-30*day, now)
 
 	// 观看历史默认永久保留。
 	state, err := f.Run(ctx, SessionCleanup)
@@ -526,6 +527,9 @@ func TestSessionCleanup(t *testing.T) {
 	}
 	if state.LastDetail["sessions"] != int64(1) || state.LastDetail["history"] != 0 || state.LastDetail["activity"] != int64(5) || state.LastDetail["pluginData"] != int64(1) {
 		t.Fatalf("detail %+v", state.LastDetail)
+	}
+	if state.LastDetail["searchHits"] != int64(1) || f.count(t, "SELECT sum(hits) FROM search_hits") != 3 {
+		t.Fatalf("unexpected search hit retention: %+v", state.LastDetail)
 	}
 	if f.count(t, "SELECT count(*) FROM sessions") != 1 || f.count(t, "SELECT count(*) FROM activity") != 1000 || f.count(t, "SELECT min(ts) FROM activity") != 5 {
 		t.Fatal("sessions or activity not trimmed")

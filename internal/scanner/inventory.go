@@ -18,6 +18,16 @@ type inventoryEntry struct {
 	File
 	Fingerprint string
 }
+
+func readSidecar(path string, limit int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, limit+1))
+}
+
 type inventory struct {
 	Files       []File
 	Entries     map[string]inventoryEntry
@@ -147,24 +157,25 @@ func walkInventoryInner(ctx context.Context, root string, old map[string]invento
 			}
 			previous, ok := old[path]
 			record := inventoryEntry{File: File{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}}
-			if ok && !full && record.Size == previous.Size && record.Mtime == previous.Mtime {
+			if ok && !full && record.Size == previous.Size && record.Mtime == previous.Mtime && !(ext == ".nfo" && len(previous.Data) > maxNFOBytes) {
 				record = previous
 			} else {
 				if ext == ".strm" || ext == ".nfo" {
-					limit := int64(4 << 20)
+					limit := int64(maxNFOBytes)
 					if ext == ".strm" {
 						limit = 16 << 10
 					}
-					if info.Size() > limit {
-						result.Warnings = append(result.Warnings, Warning{"sidecar_too_large", path})
-						record.Data = []byte{}
-					} else {
-						record.Data, err = os.ReadFile(path)
+					if info.Size() <= limit {
+						record.Data, err = readSidecar(path, limit)
 						if err != nil {
 							result.Warnings = append(result.Warnings, Warning{"file_unreadable", path})
 							result.Protected = append(result.Protected, path)
 							continue
 						}
+					}
+					if info.Size() > limit || int64(len(record.Data)) > limit {
+						result.Warnings = append(result.Warnings, Warning{"sidecar_too_large", path})
+						record.Data = []byte{}
 					}
 				}
 				if IsVideo(path) {

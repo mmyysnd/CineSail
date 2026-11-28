@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const maxNFOBytes = 2 << 20
+
 func nfoLocalPath(dir, path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -129,6 +131,9 @@ func externalFromURL(s string) map[string]string {
 
 // ParseNFO accepts one Kodi root, multiple episode roots, or an external ID URL.
 func ParseNFO(data []byte) (Metadata, error) {
+	if len(data) > maxNFOBytes {
+		return Metadata{}, fmt.Errorf("NFO exceeds 2 MiB")
+	}
 	text := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff"))
 	m := Metadata{Source: "nfo", ExternalIDs: map[string]string{}}
 	if u, err := url.Parse(text); err == nil && (u.Scheme == "http" || u.Scheme == "https") {

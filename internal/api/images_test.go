@@ -113,10 +113,19 @@ INSERT INTO credits(item_id,person_id,kind) VALUES(1,1,'actor'),(2,1,'actor'),(2
 	if err = s.Settings.Set(ctx, "access.guest", true); err != nil {
 		t.Fatal(err)
 	}
+	for _, path := range []string{"/api/images/items/2/poster", "/api/images/people/2"} {
+		rec = request(h, "GET", path, "", admin)
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "private, no-cache" || rec.Header().Get("Vary") != "Cookie" {
+			t.Fatalf("signed-in image %s: %d %v", path, rec.Code, rec.Header())
+		}
+	}
 	for _, tc := range []struct{ id, status int }{{1, 200}, {2, 404}} {
 		rec = request(h, "GET", fmt.Sprintf("/api/images/items/%d/poster?w=160", tc.id), "")
 		if rec.Code != tc.status {
 			t.Fatalf("guest scope %d = %d", tc.id, rec.Code)
+		}
+		if tc.status == 200 && rec.Header().Get("Cache-Control") != "public, no-cache" {
+			t.Fatalf("anonymous response must revalidate: %v", rec.Header())
 		}
 	}
 	if err = s.Settings.Set(ctx, "access.guest", false); err != nil {

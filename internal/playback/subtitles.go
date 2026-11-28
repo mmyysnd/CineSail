@@ -18,10 +18,11 @@ import (
 	"golang.org/x/text/encoding/unicode"
 
 	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 )
 
 // maxSubtitleBytes 是一个外挂字幕文件的大小上限；超过的不转换。
-const maxSubtitleBytes = 8 << 20
+const maxSubtitleBytes = plugin.MaxSubtitleBytes
 
 // subtitleVersion 给字幕地址带上一个随文件变化的版本号，字幕文件被替换后浏览器会重新取。
 func subtitleVersion(sub library.PlaySubtitle) string {

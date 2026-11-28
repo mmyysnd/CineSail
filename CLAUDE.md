@@ -70,6 +70,9 @@ bash scripts/gen-fixtures.sh # 生成完整测试媒体和演示片库；加 --q
 bash scripts/verify-stage10.sh # 用演示副本试掉盘与自动续播，终端会打印可以安全改名的测试文件夹；不需要拔真实硬盘
 bash scripts/verify-stage11.sh # 试插件：内容同 verify-stage6.sh，另备三部没有简介和海报的电影、一部 demo:// 地址的影片，并把三个示例插件打好包（终端会打印所在文件夹）；启动后会列出怎么试
 bash scripts/verify-stage12.sh # 用 Docker 在本机试部署：临时片库、空白站点、自动分配本机端口；向导目录填 /media。按回车清理，只查启动加 --check；正式部署见 README.md
+bash scripts/verify-stage13.sh chromium firefox # 用全新站点和合成片库验收前后台、真实播放与窄屏操作；不做多宽度视觉审核
+bash scripts/verify-stage13-webkit.sh # Linux Docker 内用带视频解码的 WebKit 跑同一套用例；不是 Safari 真机
+bash scripts/verify-stage13-soak.sh --smoke # 约一分钟的长测演习；与主人约好连续开机时段后才用 --24h
 bash scripts/verify-install.sh dist/cinesail-linux-amd64 # 在隔离的 Debian 13 / Ubuntu 24.04 容器中演练安装、升级失败回滚及卸载；需要支持 Linux 特权容器的 Docker
 bash scripts/package-release.sh 0.0.0-local.1 # 构建并校验两个 Linux 架构的本地安装包 → dist/release，不发布
 go run ./tools/packplugin --out <输出的 .csplugin 文件> <插件文件夹> # 校验一个插件文件夹并压成插件包（verify-stage11.sh 会自动调用）

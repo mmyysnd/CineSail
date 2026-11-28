@@ -14,7 +14,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "i18n:check": "node scripts/check-i18n.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "node ../tools/stage13/browser.mjs"
   },
   "dependencies": {
     "artplayer": "5.3.0",

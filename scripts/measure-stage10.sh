@@ -57,6 +57,9 @@ echo "测量 $mode（$cpu 核 / $memory）：结果与服务日志保留在 $run
 if [ "$mode" = scale ]; then
   docker exec -e CINESAIL_BENCH_PASSWORD "$name" python3 /suite/scale.py --setup | tee "$run/results.txt"
   docker logs "$name" 2>&1 | node tools/stage10/request-times.mjs | tee -a "$run/results.txt"
+  docker exec "$name" /tools/cinesail backup /tmp/scale.db --data /db >/dev/null
+  docker cp "$name:/tmp/scale.db" "$tools/scale.db"
+  echo "万文件测试片库的一致备份：$run/scale.db（供独立冷启动复验）"
 else
   docker exec -e CINESAIL_BENCH_PASSWORD "$name" python3 /suite/scale.py --play --root /media/play
   node tools/stage10/browser.mjs "$url" "$mode" | tee "$run/results.txt"

@@ -173,7 +173,21 @@ func csrfAllowed(r *http.Request) bool {
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return false
 	}
-	return strings.EqualFold(parsed.Host, Client(r).Host)
+	client := Client(r)
+	return parsed.Scheme == client.Proto && strings.EqualFold(parsed.Host, client.Host)
+}
+
+func requestLogPath(path string) string {
+	for _, prefix := range []string{"/api/playback/", "/api/stream/", "/api/console/playback/", "/api/wall/"} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok && !(prefix == "/api/playback/" && rest == "start") {
+			_, action, found := strings.Cut(rest, "/")
+			if found {
+				return prefix + ":id/" + action
+			}
+			return prefix + ":id"
+		}
+	}
+	return path
 }
 
 // Security 是统一入口；仅文本响应压缩，日志不包含查询参数、Cookie 或正文。
@@ -199,7 +213,7 @@ func Security(next http.Handler, trustedProxies func() []string, inlineHashes []
 					WriteError(record, 500, "internal", "internal server error")
 				}
 			}
-			slog.Info("http request", "method", r.Method, "path", r.URL.Path, "ip", info.IP, "status", record.status, "bytes", record.bytes, "duration", time.Since(start))
+			slog.Info("http request", "method", r.Method, "path", requestLogPath(r.URL.Path), "ip", info.IP, "status", record.status, "bytes", record.bytes, "duration", time.Since(start))
 		}()
 		h := record.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
