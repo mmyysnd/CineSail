@@ -151,7 +151,7 @@ interface SetupRequest {
 
 校验：用户名 3–32 位，仅字母、数字、`.`、`_`、`-`，不区分大小写唯一；密码至少 8 位，最长 128 位；显示名称 1–40 字符。
 
-密码长度按 Unicode 字符数计算，首尾空格是密码的一部分；用户名、显示名称与路径才去除首尾空白。JSON 请求体统一上限为 1 MiB（含空白与分块传输，超出为 `413 too_large`），不接受未知字段、多段 JSON 或错误类型。播放心跳的 `text/plain` 信标同样受限。插件包另有专用接口与上限，随阶段 11 加入。
+密码长度按 Unicode 字符数计算，首尾空格是密码的一部分；用户名、显示名称与路径才去除首尾空白。JSON 请求体统一上限为 1 MiB（含空白与分块传输，超出为 `413 too_large`），不接受未知字段、多段 JSON 或错误类型。播放心跳的 `text/plain` 信标同样受限。插件包走专用的上传接口，上限 20 MB（10.4）。
 
 登录失败统一返回 `invalid_credentials`，不区分"用户不存在"与"密码错误"。
 
@@ -610,16 +610,33 @@ interface LibraryScanState { libraryId: number; state: Library['scanState']; las
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /plugins` | 已安装插件列表 |
-| `POST /plugins` | 上传安装（`multipart/form-data`，字段 `file`，上限 20 MB）；同标识已存在时为升级 |
-| `GET /plugins/:id` | 详情：清单、状态、配置结构、当前配置（机密字段以占位符返回） |
+| `POST /plugins` | 上传安装（`multipart/form-data`，字段 `file`，上限 20 MB）；同标识已存在时先返回 `409 plugin_exists`，带 `?replace=1` 再传一次才升级 |
+| `GET /plugins/:id` | 详情：清单、状态、配置结构、当前配置（机密字段不返回值，只说明是否已设置） |
 | `PUT /plugins/:id/enabled` | `{ enabled }` |
-| `PUT /plugins/:id/config` | 保存配置（机密字段传占位符表示不修改） |
-| `POST /plugins/:id/test` | 用请求体里的配置（未保存也可以）调用插件的配置校验钩子，返回 `{ ok, message?, fields? }` |
+| `PUT /plugins/:id/config` | 保存配置（机密字段不传或传 `null` 表示不修改，传空字符串表示清除） |
+| `POST /plugins/:id/test` | 用请求体里的配置（未保存也可以）调用插件的配置校验钩子，返回 `{ ok, message?, fields?, codes? }` |
 | `POST /plugins/:id/tasks/:taskId/run` | 立即执行插件声明的一个定时任务 |
 | `PUT /plugins/order` | `{ ids: string[] }` |
 | `DELETE /plugins/:id` | 卸载 |
 
-另有：`POST /api/plugins/:id/rpc/:method`（浏览级别）——浏览器端插件调用自己的服务端方法，见 `plugin-spec.md`。
+另有两个浏览级别的接口，给浏览器端插件用（见 `plugin-spec.md` 第 9 节）：
+
+- `GET /api/plugins/:id/context` → `{ config, locales }`：`config` 只含清单里标记为 `public` 的配置项，`locales` 是插件包里的文案（按语言）。
+- `POST /api/plugins/:id/rpc/:method`，请求体 `{ params }` → `{ result }`：调用插件自己的服务端方法。插件抛错时为 `502 plugin_error`；插件没在运行时为 `409 plugin_not_running`；每个访问者每分钟最多 120 次。
+
+插件的浏览器端文件由 `GET /plugins/:id/<路径>` 提供（只从它的安装目录读取，只有运行中的插件可取）。
+
+落实时定下的细节（阶段 11）：
+
+- 列表项 `{ id, name, version, description?, author?, icon?, provides, enabled, status, detail?, lastError?, lastErrorAt?, dev, hasConfig, installedAt, updatedAt }`，按管理员排好的顺序给出。`name`、`description` 是"一句话或按语言给出"的文字，由前端按界面语言取。`status` 取 `disabled` / `running` / `needs_setup` / `error` / `incompatible`；`detail` = `{ code, message? }`，`code` 取 `api_version`、`app_version`、`missing_config`、`load_failed`、`export_missing`、`files_missing`、`auto_disabled`。`dev` 为真表示它来自开发目录（`CINESAIL_PLUGIN_DEV`），不能在后台卸载或替换（`409 plugin_dev`）。
+- 详情在列表项之外另有 `apiVersion`、`minAppVersion`、`homepage`、`license`、`library`（是否声明了读取片库）、`events`（订阅的事件）、`fields`（清单里的配置项）、`values`（当前值，不含机密项）、`secrets`（`{ 配置项: 是否已设置 }`）、`tasks`（每个定时任务的周期、上次与下次执行时间、上次结果）、`network`（它能访问的主机）、`canTest`（是否导出了配置校验）。
+- 上传：不是有效的插件包时为 `422 plugin_invalid`，`message` 是原因（英文，面向插件作者）；超过 20 MB 为 `413 too_large`；同标识已安装为 `409 plugin_exists`，`detail` 里有 `id`、`current`、`next` 两个版本号，界面据此询问是否替换。安装后默认停用，升级保留原来的启用状态与配置。
+- 保存与测试配置的请求体都是 `{ values: { … } }`。保存返回 `{ result, plugin? }`：`result` 与测试接口的返回相同；通过时 `plugin` 是保存后的详情。`codes` 是宿主自己查出的问题（`{ 配置项: required / invalid / range / too_long }`），`fields` 与 `message` 是插件的配置校验给出的文字。校验不通过时不保存，状态码仍是 `200`。
+- 立即执行定时任务：插件没在运行为 `409 plugin_not_running`；这个任务正在执行为 `409 task_running`。
+- 排序：`ids` 必须把每个已安装的插件恰好列出一次，否则 `400 bad_request`。
+- 启用、停用、保存配置、排序、升级、卸载都立即生效；涉及元数据或海报的变化会让后台重新走一遍"补资料"，涉及媒体识别的变化会重新扫描。
+- 播放接口返回的 `item` 增加 `episode`、`episodeTitle`（分集）与 `externalIds`，供浏览器端插件的 `PlayerHandle.info` 使用。
+- `GET /api/console/activity?offset=&limit=` → `{ items, total }`，每页最多 200 条；活动列表页每次取 50 条。
 
 ### 10.5 设置与维护
 
