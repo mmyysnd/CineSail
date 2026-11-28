@@ -2,6 +2,7 @@ package images
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io/fs"
 	"math"
 	"net/http"
 	"os"
@@ -77,9 +79,16 @@ func (s *Service) serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return err
 	}
-	if !allowOriginal && output == source {
-		return os.ErrNotExist
+	if output == nil {
+		if !allowOriginal {
+			return os.ErrNotExist
+		}
+		output, err = os.Open(source)
+		if err != nil {
+			return err
+		}
 	}
+	defer output.Close()
 	etag := `"` + key + `"`
 	privacy := "private"
 	if public {
@@ -92,7 +101,12 @@ func (s *Service) serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusNotModified)
 		return nil
 	}
-	return serveFile(w, r, output)
+	info, err := output.Stat()
+	if err != nil {
+		return err
+	}
+	http.ServeContent(w, r, filepath.Base(output.Name()), info.ModTime(), output)
+	return nil
 }
 
 func bucket(n int) int {
@@ -113,21 +127,15 @@ func sourcePrefix(source string) string {
 func (s *Service) Invalidate(ctx context.Context, source string) error {
 	s.access.Lock()
 	defer s.access.Unlock()
-	cacheAbs, err := filepath.Abs(s.cacheDir)
-	if err != nil {
-		return err
-	}
-	cacheReal, err := filepath.EvalSymlinks(cacheAbs)
+	cache, err := s.cacheRoot(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(cacheAbs, cacheReal) {
-		return errors.New("image cache must not be a symbolic link")
-	}
-	entries, err := os.ReadDir(cacheReal)
+	defer cache.Close()
+	entries, err := fs.ReadDir(cache.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -136,7 +144,7 @@ func (s *Service) Invalidate(ctx context.Context, source string) error {
 			return err
 		}
 		if !entry.IsDir() && strings.HasPrefix(entry.Name(), sourcePrefix(source)) && (filepath.Ext(entry.Name()) == ".jpg" || filepath.Ext(entry.Name()) == ".png") {
-			if err := os.Remove(filepath.Join(cacheReal, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := cache.Remove(entry.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove derived image: %w", err)
 			}
 		}
@@ -144,36 +152,12 @@ func (s *Service) Invalidate(ctx context.Context, source string) error {
 	return nil
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	http.ServeContent(w, r, filepath.Base(path), fi.ModTime(), f)
-	return nil
-}
-
-func (s *Service) lookup(key string) string {
-	for _, ext := range []string{".jpg", ".png"} {
-		path := filepath.Join(s.cacheDir, key+ext)
-		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
-			return path
-		}
-	}
-	return ""
-}
-
-func (s *Service) image(ctx context.Context, source, key string, width int) (string, error) {
+func (s *Service) image(ctx context.Context, source, key string, width int) (*os.File, error) {
 	queued, cancel := context.WithTimeout(ctx, s.wait)
 	defer cancel()
 	for {
-		if path := s.lookup(key); path != "" {
-			return path, nil
+		if cached, err := s.lookup(key); cached != nil || err != nil {
+			return cached, err
 		}
 		s.mu.Lock()
 		changed := s.active[key]
@@ -190,8 +174,8 @@ func (s *Service) image(ctx context.Context, source, key string, width int) (str
 			}()
 			s.access.RLock()
 			defer s.access.RUnlock()
-			if path := s.lookup(key); path != "" {
-				return path, nil
+			if cached, err := s.lookup(key); cached != nil || err != nil {
+				return cached, err
 			}
 			return s.render(ctx, source, key, width)
 		}
@@ -203,38 +187,38 @@ func (s *Service) image(ctx context.Context, source, key string, width int) (str
 		case <-changed:
 		case <-queued.Done():
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return nil, err
 			}
-			return "", &httpx.APIError{Status: 503, Code: "busy", Message: "image processing is busy", RetryAfter: 1}
+			return nil, &httpx.APIError{Status: 503, Code: "busy", Message: "image processing is busy", RetryAfter: 1}
 		}
 	}
 }
 
-func (s *Service) render(ctx context.Context, source, key string, width int) (string, error) {
+func (s *Service) render(ctx context.Context, source, key string, width int) (*os.File, error) {
 	f, err := os.Open(source)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer f.Close()
 	cfg, _, err := image.DecodeConfig(f)
 	if err != nil {
-		return source, nil
+		return nil, nil
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 12000 || cfg.Height > 12000 || int64(cfg.Width)*int64(cfg.Height) > 64_000_000 {
-		return source, nil
+		return nil, nil
 	}
 	if _, err = f.Seek(0, 0); err != nil {
-		return "", err
+		return nil, err
 	}
 	img, _, err := image.Decode(f)
 	if err != nil {
-		return source, nil
+		return nil, nil
 	}
 	if width == 0 || width > cfg.Width {
 		width = cfg.Width
 	}
 	if err = ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	alpha := false
 	if opaque, ok := img.(interface{ Opaque() bool }); ok {
@@ -259,26 +243,17 @@ func (s *Service) render(ctx context.Context, source, key string, width int) (st
 	if alpha {
 		ext = ".png"
 	}
-	if err = os.MkdirAll(s.cacheDir, 0700); err != nil {
-		return "", err
-	}
-	cacheAbs, err := filepath.Abs(s.cacheDir)
+	cache, err := s.cacheRoot(true)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	cacheReal, err := filepath.EvalSymlinks(cacheAbs)
+	defer cache.Close()
+	name := ".image-" + rand.Text()
+	temp, err := cache.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if !strings.EqualFold(cacheAbs, cacheReal) {
-		return "", errors.New("image cache must not be a symbolic link")
-	}
-	temp, err := os.CreateTemp(cacheReal, ".image-*")
-	if err != nil {
-		return "", err
-	}
-	name := temp.Name()
-	defer os.Remove(name)
+	defer cache.Remove(name)
 	if alpha {
 		err = png.Encode(temp, output)
 	} else {
@@ -286,16 +261,15 @@ func (s *Service) render(ctx context.Context, source, key string, width int) (st
 	}
 	closeErr := temp.Close()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if closeErr != nil {
-		return "", closeErr
+		return nil, closeErr
 	}
-	path := filepath.Join(cacheReal, key+ext)
-	if err = os.Rename(name, path); err != nil {
-		return "", err
+	if err = cache.Rename(name, key+ext); err != nil {
+		return nil, err
 	}
-	return path, nil
+	return cache.Open(key + ext)
 }
 
 // Bilinear sampling preserves alpha and provides smooth poster edges without a dependency.

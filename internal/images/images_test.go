@@ -35,9 +35,11 @@ func TestSaturatedResizeQueueIsBoundedAndCacheHitsBypassIt(t *testing.T) {
 	if err := os.WriteFile(path, []byte("already cached"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := service.image(t.Context(), "unused", "hit", 160); err != nil || got != path {
-		t.Fatalf("cache hit waited: %q %v", got, err)
+	cached, err := service.image(t.Context(), "unused", "hit", 160)
+	if err != nil || cached == nil {
+		t.Fatalf("cache hit waited: %v", err)
 	}
+	cached.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := service.image(ctx, "unused", "other", 160); !errors.Is(err, context.Canceled) {

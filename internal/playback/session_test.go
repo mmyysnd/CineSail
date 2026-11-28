@@ -56,7 +56,11 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, db: database, store: store, now: time.Unix(1_700_000_000, 0), media: t.TempDir()}
+	media := filepath.Join(t.TempDir(), "private-playback-fixtures")
+	if err := os.Mkdir(media, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, db: database, store: store, now: time.Unix(1_700_000_000, 0), media: media}
 	w.remote = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		w.hits = append(w.hits, r.Clone(context.Background()))
@@ -231,8 +235,14 @@ func TestStartOutcomes(t *testing.T) {
 	if info.DurationMs != 600_000 || info.HeartbeatSec != 10 || info.Item.Title != "Feature" || len(info.Versions) != 1 || info.Video == nil || info.Video.Codec != "h264" {
 		t.Errorf("info = %+v", info)
 	}
-	if raw, _ := json.Marshal(info); strings.Contains(string(raw), filepath.Base(w.media)) {
-		t.Errorf("response leaks a media path: %s", raw)
+	raw, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{filepath.Base(w.media), "feature.mp4", "feature.zh.srt", "/m/101"} {
+		if strings.Contains(string(raw), private) {
+			t.Errorf("response leaks %q: %s", private, raw)
+		}
 	}
 	// 标记为默认的外挂字幕自动选中，并带着可以直接交给播放器的地址。
 	if len(info.Subtitles.Tracks) != 1 || info.Subtitles.Selected != "x:9" || !strings.HasPrefix(info.Subtitles.Tracks[0].URL, "/api/stream/"+info.SessionID+"/subtitles/x:9.vtt?v=") {
@@ -240,7 +250,7 @@ func TestStartOutcomes(t *testing.T) {
 	}
 
 	// 需要服务器处理的片源：权限不够时说缺哪一项；权限够时如实说服务器现在处理不了。
-	_, err := w.start(reader, StartRequest{ItemID: 102})
+	_, err = w.start(reader, StartRequest{ItemID: 102})
 	if detail := wantError(t, err, 503, "ffmpeg_missing").Detail; detail["need"] != "remux" {
 		t.Errorf("mkv detail = %v", detail)
 	}

@@ -196,3 +196,26 @@ func TestWatchDirectoryTraversalRespectsBoundariesWithoutReadingMedia(t *testing
 		t.Fatalf("cancelled traversal=%v", err)
 	}
 }
+
+func TestScanAndWatchRespectAliasedProtectedRoot(t *testing.T) {
+	root := t.TempDir()
+	protected := filepath.Join(root, "Generated")
+	if err := os.Mkdir(protected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "storage")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("directory links unavailable: %v", err)
+	}
+	t.Chdir(filepath.Dir(alias))
+	put(t, filepath.Join(protected, "preview.mp4"), "generated preview")
+	excluded := []string{filepath.Join("storage", "Generated")}
+	dirs, err := watchDirectories(t.Context(), root, excluded)
+	if err != nil || len(dirs) != 1 || dirs[0] != root {
+		t.Fatalf("unexpected watch list %v: %v", dirs, err)
+	}
+	result := walkInventory(t.Context(), root, nil, false, excluded)
+	if len(result.Files) != 0 || len(result.Warnings) != 1 || result.Warnings[0].Code != "generated_directory" {
+		t.Fatalf("unexpected scan result: %+v", result)
+	}
+}

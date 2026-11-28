@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -85,7 +84,7 @@ func (s *Service) PurgeMissing(ctx context.Context, before time.Time) (Purged, e
 	// 生成物的清理放在同一个写事务里：事务没结束前不会有新条目占用刚腾出来的编号，
 	// 不会把新条目的图片当成没人要的删掉。
 	for _, group := range []struct{ dir, table string }{{"items", "items"}, {"subtitles", "media_files"}} {
-		count, err := s.removeOrphans(ctx, tx, filepath.Join(s.Database.DataDir, "metadata", group.dir), group.table)
+		count, err := s.removeOrphans(ctx, tx, group.dir, group.table)
 		purged.Artifacts += count
 		if err != nil {
 			return purged, err
@@ -103,11 +102,16 @@ func (s *Service) PurgeMissing(ctx context.Context, before time.Time) (Purged, e
 
 // removeOrphans 删除 root 下名字是编号、而 table 里已经没有这个编号的文件夹。
 // 名字不是编号的东西不是本程序生成的，一律不动。
-func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, root, table string) (int, error) {
-	entries, err := os.ReadDir(root)
+func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, group, table string) (int, error) {
+	root, err := s.generatedDir(group)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return 0, err
 	}
@@ -143,7 +147,7 @@ func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, root, table
 		if parseErr != nil || id < 1 || itoa(id) != entry.Name() || !entry.IsDir() || alive[id] {
 			continue
 		}
-		if err = removeGenerated(root, entry.Name()); err != nil {
+		if err = root.RemoveAll(entry.Name()); err != nil {
 			return count, err
 		}
 		count++
