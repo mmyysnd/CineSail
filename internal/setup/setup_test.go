@@ -79,7 +79,11 @@ func TestOptionalLibraryAndInvalidSetup(t *testing.T) {
 		t.Fatal("setup settings not committed")
 	}
 	var path string
-	if err = database.Read.QueryRow("SELECT path FROM library_folders").Scan(&path); err != nil || path != media {
+	want, err := filepath.EvalSymlinks(media)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = database.Read.QueryRow("SELECT path FROM library_folders").Scan(&path); err != nil || path != want {
 		t.Fatalf("folder=%s err=%v", path, err)
 	}
 	if _, err = s.Complete(ctx, req, "127.0.0.1", "test"); err == nil {

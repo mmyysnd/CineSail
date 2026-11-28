@@ -18,6 +18,7 @@ import (
 
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
+	"github.com/mmyysnd/CineSail/internal/plaindir"
 	"github.com/mmyysnd/CineSail/internal/setup"
 )
 
@@ -576,12 +577,12 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	// Keep the serialized write transaction open during cleanup so SQLite cannot
 	// reuse a removed id for a newly scanned item before its old artwork is gone.
 	for _, itemID := range itemIDs {
-		if err = removeGenerated(filepath.Join(s.Database.DataDir, "metadata", "items"), itoa(itemID)); err != nil {
+		if err = s.removeGenerated("items", itemID); err != nil {
 			return err
 		}
 	}
 	for _, fileID := range fileIDs {
-		if err = removeGenerated(filepath.Join(s.Database.DataDir, "metadata", "subtitles"), itoa(fileID)); err != nil {
+		if err = s.removeGenerated("subtitles", fileID); err != nil {
 			return err
 		}
 	}
@@ -604,26 +605,31 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-func removeGenerated(root, name string) error {
-	root, err := filepath.Abs(root)
+func (s *Service) generatedDir(group string) (*os.Root, error) {
+	data, err := plaindir.Open(s.Database.DataDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	target := filepath.Join(root, name)
-	if filepath.Dir(target) != root || name == "" || strings.ContainsAny(name, "/\\") {
-		return errors.New("generated path outside metadata")
+	defer data.Close()
+	metadata, err := plaindir.Child(data, "metadata")
+	if err != nil {
+		return nil, err
 	}
-	// Resolve the parent separately. Removing a symlink target would risk following
-	// a metadata folder redirected into a user's media directory.
-	resolved, err := filepath.EvalSymlinks(root)
+	defer metadata.Close()
+	return plaindir.Child(metadata, group)
+}
+
+func (s *Service) removeGenerated(group string, id int64) error {
+	if id < 1 {
+		return errors.New("invalid generated directory id")
+	}
+	root, err := s.generatedDir(group)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if filepath.Clean(resolved) != root {
-		return errors.New("refusing cleanup through metadata symlink")
-	}
-	return os.RemoveAll(target)
+	defer root.Close()
+	return root.RemoveAll(itoa(id))
 }

@@ -52,6 +52,7 @@ func awaitQueue(t *testing.T, check func() bool) {
 
 func waitForFile(t *testing.T, database *db.DB, id int64, path string) {
 	t.Helper()
+	path = physicalTestPath(t, path)
 	awaitQueue(t, func() bool {
 		var ready bool
 		return database.Read.QueryRow(`SELECT scan_state='idle' AND EXISTS(SELECT 1 FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? AND f.path=? AND f.missing_since IS NULL) FROM libraries WHERE id=?`, id, path, id).Scan(&ready) == nil && ready
@@ -104,7 +105,7 @@ func TestCommittedLibraryScanSurvivesBusyWriterAndRollback(t *testing.T) {
 	ctx, cancel = context.WithTimeout(t.Context(), 2*time.Second)
 	updated, err := service.Update(ctx, lib.ID, Input{Name: "Video", Folders: []string{second}})
 	cancel()
-	if err != nil || updated.ScanState != "queued" || updated.Folders[0] != second {
+	if err != nil || updated.ScanState != "queued" || len(updated.Folders) != 1 || updated.Folders[0] != physicalTestPath(t, second) {
 		t.Fatalf("update did not publish committed scan: %+v, %v", updated, err)
 	}
 	awaitQueue(t, func() bool { return service.Database.Write.Stats().WaitDuration-baseline >= 5*time.Second })

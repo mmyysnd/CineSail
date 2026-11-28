@@ -42,6 +42,23 @@ func inside(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func protectedRoots(paths []string) []string {
+	var roots []string
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		if absolute, err := filepath.Abs(path); err == nil {
+			path = absolute
+		}
+		roots = append(roots, path)
+		if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+			roots = append(roots, resolved)
+		}
+	}
+	return roots
+}
+
 // Inventory reads only supported sidecars and never follows a directory twice
 // along the same branch. It is shared by the development scanreport tool.
 func Inventory(ctx context.Context, root string) ([]File, []Warning, error) {
@@ -63,6 +80,7 @@ func walkInventory(ctx context.Context, root string, old map[string]inventoryEnt
 }
 
 func walkInventoryInner(ctx context.Context, root string, old map[string]inventoryEntry, full bool, protected []string, mount bool) inventory {
+	protected = protectedRoots(protected)
 	result := inventory{Entries: map[string]inventoryEntry{}, Warnings: []Warning{}}
 	rootEntries, err := os.ReadDir(root)
 	if err != nil {
@@ -93,7 +111,7 @@ func walkInventoryInner(ctx context.Context, root string, old map[string]invento
 			return
 		}
 		for _, p := range protected {
-			if inside(p, real) {
+			if inside(p, real) || inside(p, dir) {
 				result.Warnings = append(result.Warnings, Warning{"generated_directory", dir})
 				return
 			}

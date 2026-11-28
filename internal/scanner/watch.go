@@ -119,6 +119,7 @@ func (e *Engine) reconfigure(ctx context.Context, id int64, resume bool) error {
 // Watch installation needs only directories; it must not hash videos or read
 // NFO/STRM contents again after every incremental scan.
 func watchDirectories(ctx context.Context, root string, protected []string) ([]string, error) {
+	protected = protectedRoots(protected)
 	dirs := []string{}
 	branch := map[string]bool{}
 	var visit func(string, int) error
@@ -137,7 +138,7 @@ func watchDirectories(ctx context.Context, root string, protected []string) ([]s
 			return nil
 		}
 		for _, path := range protected {
-			if inside(path, real) {
+			if inside(path, real) || inside(path, dir) {
 				return nil
 			}
 		}

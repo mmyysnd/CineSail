@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/mmyysnd/CineSail/internal/db"
@@ -36,6 +38,62 @@ func serviceFixture(t *testing.T) (*Service, *scanStub, string) {
 	t.Cleanup(func() { _ = d.Close() })
 	scan := &scanStub{}
 	return &Service{Database: d, ProtectedDirs: []string{d.DataDir}, Scanner: scan}, scan, t.TempDir()
+}
+
+func physicalTestPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+func TestGeneratedCleanupAllowsAliasedAncestorButNotMetadataLink(t *testing.T) {
+	physical := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	linkDirectory := func(target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, name); err == nil {
+			return
+		} else if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		command := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:CINESAIL_TEST_LINK -Target $env:CINESAIL_TEST_TARGET | Out-Null")
+		command.Env = append(os.Environ(), "CINESAIL_TEST_LINK="+name, "CINESAIL_TEST_TARGET="+target)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("create test junction: %v: %s", err, output)
+		}
+	}
+	linkDirectory(physical, alias)
+	database, err := db.Open(t.Context(), filepath.Join(alias, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	service := Service{Database: database}
+	root := filepath.Join(database.DataDir, "metadata", "items")
+	generated := filepath.Join(root, "1")
+	if err := os.Mkdir(generated, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(database.DataDir, "metadata", "subtitles")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	linkDirectory(root, link)
+	if err := service.removeGenerated("subtitles", 1); err == nil {
+		t.Fatal("accepted a link within the metadata tree")
+	}
+	if _, err := os.Stat(generated); err != nil {
+		t.Fatalf("refused cleanup changed its target: %v", err)
+	}
+	if err := service.removeGenerated("items", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(generated); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("real generated directory was not removed: %v", err)
+	}
 }
 
 func TestLibraryCRUDOrderAndReadOnlyRemoval(t *testing.T) {
