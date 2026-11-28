@@ -90,7 +90,7 @@ func TestServeResizeTransparencyAndCache(t *testing.T) {
 			if format != want {
 				t.Fatalf("format=%s, want %s", format, want)
 			}
-			if w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			if w.Header().Get("Cache-Control") != "public, no-cache" {
 				t.Fatalf("cache header=%s", w.Header().Get("Cache-Control"))
 			}
 			files, err := os.ReadDir(cache)
@@ -104,7 +104,7 @@ func TestServeResizeTransparencyAndCache(t *testing.T) {
 			if err = s.Serve(context.Background(), w, r, source, 4, false); err != nil {
 				t.Fatal(err)
 			}
-			if w.Code != 304 || w.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
+			if w.Code != 304 || w.Header().Get("Cache-Control") != "private, no-cache" {
 				t.Fatalf("conditional response=%d %s", w.Code, w.Header().Get("Cache-Control"))
 			}
 			unrelated := filepath.Join(cache, "unrelated.jpg")
@@ -162,6 +162,10 @@ func TestImageOriginalFallbackAndWidth(t *testing.T) {
 	}
 	if w.Body.String() != string(raw) {
 		t.Fatal("unknown image was changed")
+	}
+	wall := httptest.NewRecorder()
+	if err := s.ServeWallPoster(context.Background(), wall, r, unknown, 0); !os.IsNotExist(err) || wall.Body.Len() != 0 {
+		t.Fatalf("public poster must not fall back to the original: %v", err)
 	}
 }
 

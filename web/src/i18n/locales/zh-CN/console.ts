@@ -153,7 +153,8 @@ const messages = {
   'c.act.playback.transcode_timeout': '一个转码任务长时间没有进展，已停止',
   'c.act.playback.tonemap_unavailable': '当前的 FFmpeg 无法转换 HDR 色彩，HDR 影片转码后颜色可能偏灰',
   'c.act.system.started': 'CineSail {version} 已启动',
-  'c.act.other': '系统记录了一条事件：{type}',
+  'c.act.setup.done': '站点初始化已完成',
+  'c.act.other': '系统记录了一条活动',
 
   'c.recent.title': '最近入库',
   'c.recent.empty': '扫描完成后，新加入的影片会出现在这里。',

@@ -286,7 +286,7 @@ func TestSearchTrendingAndHits(t *testing.T) {
 	}
 	// 三十天前的点击不再算数；再被点到时次数从头算。
 	old := time.Now().Add(-31 * 24 * time.Hour).Unix()
-	if _, err := s.Database.Write.ExecContext(ctx, "UPDATE search_hits SET hits=50,last_hit_at=? WHERE item_id=101", old); err != nil {
+	if _, err := s.Database.Write.ExecContext(ctx, "UPDATE search_hits SET hits=50,hit_at=? WHERE item_id=101", old); err != nil {
 		t.Fatal(err)
 	}
 	if got := trending(reader); got != "Bravo,Show,Echo,Delta,Charlie,Alpha,Clip" {
@@ -294,8 +294,17 @@ func TestSearchTrendingAndHits(t *testing.T) {
 	}
 	hit(101, 204, reader)
 	var hits int
-	if err := s.Database.Read.QueryRowContext(ctx, "SELECT hits FROM search_hits WHERE item_id=101").Scan(&hits); err != nil || hits != 1 {
+	if err := s.Database.Read.QueryRowContext(ctx, "SELECT sum(hits) FROM search_hits WHERE item_id=101 AND hit_at>?", old).Scan(&hits); err != nil || hits != 1 {
 		t.Fatalf("hits after a long gap = %d %v", hits, err)
+	}
+	if got := trending(reader); got != "Bravo,Alpha,Show,Echo,Delta,Charlie,Clip" {
+		t.Errorf("expired clicks returned to the ranking after a new click: %s", got)
+	}
+	if _, err := s.Database.Write.ExecContext(ctx, "INSERT INTO search_hits(item_id,hit_at,hits) VALUES(101,?,2)", time.Now().Add(-29*24*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if got := trending(reader); got != "Alpha,Bravo,Show,Echo,Delta,Charlie,Clip" {
+		t.Errorf("clicks across multiple dates were not summed: %s", got)
 	}
 	// 点击不够时先用近期热播的补足：看过的人多的在前，看的是分集算在剧集上；三十天前看的不算；私藏分类里的只有管理员看得到。
 	watch := func(user string, item int64, at int64) {
@@ -351,7 +360,7 @@ func TestSearchHitsAreRateLimited(t *testing.T) {
 		}
 	}
 	var hits int
-	if err := s.Database.Read.QueryRowContext(context.Background(), "SELECT hits FROM search_hits WHERE item_id=105").Scan(&hits); err != nil || hits != searchHitsPerMinute {
+	if err := s.Database.Read.QueryRowContext(context.Background(), "SELECT sum(hits) FROM search_hits WHERE item_id=105").Scan(&hits); err != nil || hits != searchHitsPerMinute {
 		t.Fatalf("hits = %d %v, want %d", hits, err, searchHitsPerMinute)
 	}
 }

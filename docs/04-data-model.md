@@ -303,11 +303,13 @@ CREATE INDEX idx_user_data_fav ON user_data(user_id, favorited_at DESC) WHERE fa
 ### 2.7 搜索统计、活动、任务
 
 ```sql
-CREATE TABLE search_hits (              -- "大家在搜"：每个条目一行，只记电影、剧集、普通视频
-  item_id     INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
-  hits        INTEGER NOT NULL DEFAULT 0,  -- 从搜索结果被点进去的次数；距上一次点击超过 30 天时从 1 重新算
-  last_hit_at INTEGER NOT NULL             -- 最近一次点击；30 天内有点击的才参与"大家在搜"
-);
+CREATE TABLE search_hits (              -- 只按条目和秒汇总，不保存搜索词、账户或访问地址
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  hit_at  INTEGER NOT NULL,
+  hits    INTEGER NOT NULL CHECK(hits > 0),
+  PRIMARY KEY (item_id, hit_at)
+) WITHOUT ROWID;
+CREATE INDEX idx_search_hits_time ON search_hits(hit_at);
 
 CREATE TABLE activity (                 -- 后台"最近活动"，只保留最近 1000 条
   id      INTEGER PRIMARY KEY,

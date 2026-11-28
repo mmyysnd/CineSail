@@ -16,9 +16,6 @@ import (
 // 为此只给图片本身：地址里是一串不透明的标识，不带片名、条目编号或文件路径；
 // 图片固定为一种小尺寸；而且只取"所有人都看得到的分类"里的海报（library.PublicViewer）。
 
-// wallWidth 是海报墙图片的固定宽度，请求里的 w 不起作用。
-const wallWidth = 320
-
 // wallSecret 只在本次运行期间有效：地址里的标识由它算出，猜不出来，重启后全部换新。
 var wallSecret = func() []byte {
 	secret := make([]byte, 32)
@@ -77,10 +74,7 @@ func (s *Server) wallImage(w http.ResponseWriter, r *http.Request) {
 	key := []byte(r.PathValue("key"))
 	for _, poster := range posters {
 		if hmac.Equal([]byte(wallKey(poster)), key) {
-			// 尺寸由服务端定死，不让未登录的请求挑别的尺寸。
-			fixed := r.Clone(r.Context())
-			fixed.URL.RawQuery = "w=" + strconv.Itoa(wallWidth)
-			s.serveImage(w, fixed, poster.Source, poster.Version, true)
+			imageResult(w, r, s.Images.ServeWallPoster(r.Context(), w, r, poster.Source, poster.Version))
 			return
 		}
 	}

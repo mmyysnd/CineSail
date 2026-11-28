@@ -16,8 +16,8 @@ const (
 	suggestPeople = 3  // 下拉预览里的演员
 	searchPeople  = 20 // 结果页"全部"里的演员区
 	trendingSize  = 8  // "大家在搜"
-	// trendingWindow 之内被点过的条目才算"大家在搜"；隔了这么久再被点，次数从头算。
-	trendingWindow = 30 * 24 * time.Hour
+	// SearchHitWindow 是搜索点击计入排名的时间范围，也用于自动清理过期计数。
+	SearchHitWindow = 30 * 24 * time.Hour
 )
 
 // 搜索只覆盖这三种条目，不含季与分集。
@@ -425,9 +425,11 @@ func (s *Service) Trending(ctx context.Context, v Viewer) ([]string, error) {
 			titles = append(titles, title)
 		}
 	}
-	since := time.Now().Add(-trendingWindow).UTC().Unix()
+	now := time.Now()
+	since := now.Add(-SearchHitWindow).Unix()
 	rows, err := s.Database.Read.QueryContext(ctx, `SELECT i.title FROM search_hits h JOIN items i ON i.id=h.item_id
-		WHERE h.last_hit_at>=? AND i.type IN `+searchTypes+` AND `+v.visible("i")+` ORDER BY h.hits DESC,h.last_hit_at DESC,i.id DESC LIMIT ?`, since, trendingSize*2)
+		WHERE h.hit_at BETWEEN ? AND ? AND i.type IN `+searchTypes+` AND `+v.visible("i")+`
+		GROUP BY i.id ORDER BY sum(h.hits) DESC,max(h.hit_at) DESC,i.id DESC LIMIT ?`, since, now.Unix(), trendingSize*2)
 	if err != nil {
 		return nil, err
 	}
@@ -505,9 +507,7 @@ func (s *Service) SearchHit(ctx context.Context, v Viewer, itemID int64) error {
 	if card.Type != "movie" && card.Type != "series" && card.Type != "video" {
 		return &httpx.APIError{Status: 400, Code: "bad_request", Message: "this item is not searchable"}
 	}
-	now := time.Now().UTC()
-	_, err = s.Database.Write.ExecContext(ctx, `INSERT INTO search_hits(item_id,hits,last_hit_at) VALUES(?,1,?)
-		ON CONFLICT(item_id) DO UPDATE SET hits=CASE WHEN search_hits.last_hit_at<? THEN 1 ELSE search_hits.hits+1 END,last_hit_at=excluded.last_hit_at`,
-		itemID, now.Unix(), now.Add(-trendingWindow).Unix())
+	_, err = s.Database.Write.ExecContext(ctx, `INSERT INTO search_hits(item_id,hit_at,hits) VALUES(?,?,1)
+		ON CONFLICT(item_id,hit_at) DO UPDATE SET hits=search_hits.hits+1`, itemID, time.Now().Unix())
 	return err
 }

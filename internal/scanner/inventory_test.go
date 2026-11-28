@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"os"
@@ -8,6 +9,28 @@ import (
 	"testing"
 	"time"
 )
+
+func TestNFOSizeBoundary(t *testing.T) {
+	root := t.TempDir()
+	data := append([]byte("<movie><title>Film</title></movie>"), bytes.Repeat([]byte(" "), maxNFOBytes)...)
+	for _, size := range []int{maxNFOBytes, maxNFOBytes + 1} {
+		path := filepath.Join(root, "movie.nfo")
+		if err := os.WriteFile(path, data[:size], 0600); err != nil {
+			t.Fatal(err)
+		}
+		files, warnings, err := Inventory(context.Background(), root)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("inventory: files=%d err=%v", len(files), err)
+		}
+		metadata, err := ParseNFO(data[:size])
+		if size == maxNFOBytes && (err != nil || metadata.Title != "Film" || len(warnings) != 0 || len(files[0].Data) != size) {
+			t.Fatal("valid 2 MiB NFO rejected")
+		}
+		if size > maxNFOBytes && (err == nil || len(warnings) != 1 || warnings[0].Code != "sidecar_too_large" || len(files[0].Data) != 0) {
+			t.Fatal("oversized NFO retained or parsed")
+		}
+	}
+}
 
 func TestScopedInventoryUsesUnchangedSubtreeCacheAndAllowsLocalRemoval(t *testing.T) {
 	ctx := context.Background()

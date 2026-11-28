@@ -35,7 +35,7 @@
 | 插件运行时 | **goja**（纯 Go 的 JavaScript 引擎）+ 浏览器端 ES 模块 | 插件是一个与 CPU 架构无关的 zip 包；JS 是最多人（和 AI）会写的语言；纯 Go 不破坏单文件部署。详见 `plugin-spec.md` |
 | 文件监听 | `github.com/fsnotify/fsnotify` | Linux inotify 的标准封装 |
 | 密码散列 | `golang.org/x/crypto/argon2`（Argon2id） | 当前推荐算法 |
-| 图片缩放 | 标准库 `image/*`（双线性缩放；无法解码的格式原样返回） | 纯 Go，无需 libvips；阶段 3 不需要额外图片依赖 |
+| 图片缩放 | 标准库 `image/*`（双线性缩放；片库内可回退原图，登录页海报墙只给小图） | 纯 Go，无需 libvips |
 
 **版本原则**：阶段 0 建立工程时取各依赖当时的最新稳定版，写入 `go.mod` 与 `package.json` 并提交锁文件；之后只在有明确理由时升级。
 
@@ -54,7 +54,7 @@
 |---|---|---|
 | 工具链 | Go | 1.27 |
 | 工具链 | Node.js（构建前端用，不随程序分发） | 最低 24、CI 用 24、Docker 构建用 26 LTS |
-| 部署测试工具（可选） | `playwright-core`（操作独立浏览器验证初始化、HTTPS 登录与真实解码，不随站点安装） | 阶段 12 验收用 1.65.1 |
+| 浏览器验收工具（可选） | `playwright-core`（操作独立浏览器验证关键流程、HTTPS 登录与真实解码，不随站点安装） | 阶段 12、13 验收用 1.65.1 |
 | 后端（阶段 2） | `modernc.org/sqlite` | v1.63.0 |
 | 后端（阶段 2） | `golang.org/x/crypto` | v0.59.0 |
 | 后端（阶段 2） | `golang.org/x/sys` | v0.50.0 |
@@ -84,9 +84,9 @@
 
 - **TypeScript 用 6.0 而不是最新的 7.0**：代码规范检查工具 `typescript-eslint` 8.74 只支持到 TypeScript 6.0。等它支持 7.x 后再升级。
 - `@playwright/test` 等后续依赖在用到它们的阶段再引入并补记版本。
-- `go.mod` 里有一行 `ignore ./web/node_modules`：前端依赖里夹带了少量 Go 文件，这一行让 `go vet ./...`、`go test ./...` 不把它们当成本项目的代码。
+- `go.mod` 让 `go vet ./...`、`go test ./...` 跳过前端依赖 `web/node_modules/`、运行数据 `data/` 和构建产物 `dist/`；不遍历正在被播放器回收的临时目录，也不测试安装演练保存的旧源码。
 - 阶段 2 新增依赖的原因：标准库不提供 SQLite 驱动、Argon2id、跨平台操作系统文件锁与终端隐藏输入，也不提供 Brotli 编码器；其余路由、日志、JSON、随机数、gzip 均使用标准库。没有新增前端依赖。
-- 阶段 3 使用 `fsnotify` 实现 Linux、Windows、macOS 的目录事件监听：标准库没有可跨平台使用的文件事件接口。图片缩放使用标准库双线性采样；无法解码的格式按图片接口约定原样返回，暂不引入 `x/image`。
+- 阶段 3 使用 `fsnotify` 实现 Linux、Windows、macOS 的目录事件监听：标准库没有可跨平台使用的文件事件接口。图片缩放使用标准库双线性采样，未引入 `x/image`；只有通过片库权限检查的图片接口可回退到原文件。
 
 不使用：ORM、Web 框架、UI 组件库、CSS 框架、状态机库、日期库（用 `Intl`）、图标库（沿用原型的图标集）。
 

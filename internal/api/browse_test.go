@@ -160,7 +160,7 @@ func TestBrowseHidesInvisibleLibrariesEverywhere(t *testing.T) {
 		SELECT id,301,1,99,1000,2000,99 FROM users WHERE username='reader'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Database.Write.ExecContext(context.Background(), "INSERT INTO search_hits(item_id,hits,last_hit_at) VALUES(301,99,?),(108,99,?)", time.Now().Unix(), time.Now().Unix()); err != nil {
+	if _, err := s.Database.Write.ExecContext(context.Background(), "INSERT INTO search_hits(item_id,hits,hit_at) VALUES(301,99,?),(108,99,?)", time.Now().Unix(), time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	// 普通用户能看到的每一个接口：没有不可见分类的内容，也没有任何文件路径。

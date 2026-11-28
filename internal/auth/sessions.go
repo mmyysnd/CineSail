@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -78,7 +79,7 @@ func (s *Service) createSession(ctx context.Context, userID int64, remember bool
 	if disabled {
 		return nil, failure(401, "account_disabled")
 	}
-	if expectedHash != "" && expectedHash != passwordHash {
+	if expectedHash != "" && subtle.ConstantTimeCompare([]byte(expectedHash), []byte(passwordHash)) != 1 {
 		return nil, failure(401, "invalid_credentials")
 	}
 	if err = InsertSession(ctx, tx, session); err != nil {

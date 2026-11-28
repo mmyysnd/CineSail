@@ -125,8 +125,10 @@ function taskDetail(task: TaskState): string {
     return size ? t('c.task.res.backup', { size: sizeLabel(size) }) : ''
   }
   if (task.name === 'session_cleanup') {
-    const n =
-      count(detail.sessions) + count(detail.history) + count(detail.activity) + count(detail.pluginData)
+    const n = ['sessions', 'history', 'activity', 'pluginData', 'searchHits'].reduce(
+      (total, key) => total + count(detail[key]),
+      0,
+    )
     return n ? t('c.task.res.removed', { n }) : ''
   }
   if (task.name === 'media_check') {
@@ -316,6 +318,7 @@ export function activityText(entry: ActivityEntry): string {
       })
     case 'system.started':
       return t('c.act.system.started', { version: word(p.version) })
+    case 'setup.done':
     case 'disk.low':
     case 'playback.cache_disk_low':
     case 'playback.hardware_fallback':
@@ -323,7 +326,7 @@ export function activityText(entry: ActivityEntry): string {
     case 'playback.tonemap_unavailable':
       return t(`c.act.${entry.type}`)
     default:
-      return t('c.act.other', { type: entry.type })
+      return t('c.act.other')
   }
 }
 

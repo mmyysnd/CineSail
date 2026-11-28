@@ -297,21 +297,21 @@ Caddy 自动申请证书，并默认传递所需的请求头。Nginx 示例假�
 
 ### 7.3 首次发布需要主人手动做的事
 
-**现在不做。** 仓库和镜像是否公开由主人决定；到阶段 13 确认正式发布后，再按顺序操作：
+仓库和镜像是否公开由主人决定；以下是首次正式发布获批后的设置步骤：
 
 1. 把仓库 `mmyysnd/CineSail` 改为公开（仓库已在阶段 0 建立，当时设为私有）：仓库 Settings → General → 最下方 Danger Zone → Change visibility。
-2. 仓库 Settings → Actions → General → Workflow permissions 选择 "Read and write permissions"。
+2. 确认仓库允许 GitHub Actions。默认工作流权限可保持只读：只有 `release.yml` 的发布任务显式请求 `contents: write` 和 `packages: write`，不需要给所有任务提高权限。
 3. 第一次发布镜像后：个人主页 → Packages → `cinesail` → Package settings → 把可见性改为 **Public**（GHCR 的镜像默认是私有的，不改的话别人拉取不了）；并确认它已关联到 CineSail 仓库。
 
-实际操作时，先登录自己的 GitHub 账号，打开 [仓库](https://github.com/mmyysnd/CineSail)。第 1 步前确认要公开的源码和历史里没有密钥、私人媒体或 `ui-reference/`；对话框若要求输入仓库名，核对是 `mmyysnd/CineSail` 再确认。第 2 步选好后点击 **Save**，不需要创建或交给任何人个人令牌。按 7.4 推送标签后，到仓库 **Actions → Release** 看对应版本，绿色对勾后才做第 3 步。回到仓库首页的 **Packages** 应看到 `cinesail`；**Releases** 应有该版本、两个 `.tar.gz` 与 `SHA256SUMS`。最后在未登录 GitHub 的干净机器试拉公开镜像，并照 README 安装验证。若 Packages 有内容但匿名拉取被拒，先核对**镜像本身**的可见性，不要反复打标签。
+实际操作时，先登录自己的 GitHub 账号，打开 [仓库](https://github.com/mmyysnd/CineSail)。第 1 步前确认要公开的源码和历史里没有密钥、私人媒体或 `ui-reference/`；对话框若要求输入仓库名，核对是 `mmyysnd/CineSail` 再确认。不需要创建或交给任何人个人令牌。按 7.4 推送标签后，到仓库 **Actions → Release** 看对应版本，绿色对勾后才做第 3 步。回到仓库首页的 **Packages** 应看到 `cinesail`；**Releases** 应有该版本、两个 `.tar.gz` 与 `SHA256SUMS`。最后在未登录 GitHub 的干净机器试拉公开镜像，并照 README 安装验证。若 Packages 有内容但匿名拉取被拒，先核对**镜像本身**的可见性，不要反复打标签。
 
 ### 7.4 发布流程
 
-1. 确认 `main` 上 CI 全绿，`docs/roadmap.md` 中对应阶段已完成。
+1. 确认 `main` 上候选提交的 CI 全绿、路线图里全部**发布前**验收项已通过，或剩余项已由主人明确接受并记录。阶段 13 本身含有发布后的验收，此时仍为「进行中」，不能为了打标签而提前写成完成。
 2. 更新 `CHANGELOG.md`：把本次条目移入如 `## 0.1.0 - YYYY-MM-DD` 的版本小节，顶部保留「未发布」。缺少、重复或无正文的对应小节会阻止发布。
 3. 核对 `README.md` 里的命令与版本说明。
 4. **经主人明确同意后**：提交、打标签 `vX.Y.Z`、推送标签。
-5. 等待 `release.yml` 完成；在一台干净的机器上按 README 分别用 Docker 与安装脚本验证一次。
+5. 等待 `release.yml` 完成；在未登录 GitHub 的干净机器上按 README 分别用 Docker 与安装脚本验证，核对 Packages、两个架构的发行包和校验文件。主人确认后才关闭阶段 13。
 
 ## 8. README 要求
 

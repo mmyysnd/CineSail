@@ -459,9 +459,12 @@ func (m *Manager) check(ctx context.Context, r *record, config map[string]any) V
 		return Validation{OK: false, Codes: map[string]string{"": "validate_failed"}}
 	}
 	result.Codes = nil
-	for key := range result.Fields {
+	result.Message = u.diagnostic(result.Message, 500)
+	for key, message := range result.Fields {
 		if r.manifest.Field(key) == nil {
 			delete(result.Fields, key)
+		} else {
+			result.Fields[key] = u.diagnostic(message, 500)
 		}
 	}
 	return result

@@ -99,6 +99,9 @@ describe('maintenance task lines', () => {
       lastDetail: { items: 2, files: 3, artifacts: 0, folders: 1 },
     }
     expect(taskResult(checked, now)).toBe('上次 10 小时前　已完成　清理 5 项　1 个文件夹不可用')
+    expect(taskResult({ ...done, name: 'session_cleanup', lastDetail: { searchHits: 3 } }, now)).toContain(
+      '清理 3 项',
+    )
   })
 })
 
@@ -160,7 +163,8 @@ describe('activity entries', () => {
     expect(activityText(entry('task.failed', { task: 'db_backup' }))).toBe('自动维护「数据库备份」执行失败')
     expect(activityText(entry('system.started', { version: '0.1.0' }))).toBe('CineSail 0.1.0 已启动')
     expect(activityText(entry('playback.hardware_fallback'))).toBe('硬件加速不可用，已改用软件编码')
-    expect(activityText(entry('plugin.something', { a: 1 }))).toBe('系统记录了一条事件：plugin.something')
+    expect(activityText(entry('setup.done'))).toBe('站点初始化已完成')
+    expect(activityText(entry('plugin.something', { a: 1 }))).toBe('系统记录了一条活动')
     expect(activityIcon(entry('plugin.something'))).toBe('info')
   })
   it('用户、访客与设置的操作', () => {

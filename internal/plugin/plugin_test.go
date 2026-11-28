@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -550,6 +551,42 @@ func TestConfigSecretsAndValidation(t *testing.T) {
 	defer reopened.Close()
 	if list := reopened.List(); len(list) != 1 || list[0].Status != StatusRunning {
 		t.Fatalf("after restart: %+v", list)
+	}
+}
+
+func TestPluginDiagnosticsProtectConfiguration(t *testing.T) {
+	h := open(t)
+	files := store("t.diagnostics")
+	files["main.js"] = `module.exports = {
+		metadata: { lookup() { return null } },
+		rpc: { report() { throw new Error(cs.config.get("key")) }, later() { return Promise.reject(cs.config.get("key")) } },
+		validateConfig(config) {
+			console.warn(config);
+			return {ok: config.name === "ok", message: config.key, fields: {name: "see https://service.invalid/check?detail=private-query or demo://film?detail=private-query"}};
+		}
+	}`
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h.add(t, files)
+	ctx := context.Background()
+	values := map[string]any{"name": "check", "key": `secret"&suffix`}
+	result, err := h.TestConfig(ctx, "t.diagnostics", values)
+	if err != nil || result.OK || result.Message != "[redacted]" || result.Fields["name"] != "see [URL] or [URL]" {
+		t.Fatalf("validation did not filter diagnostics: %+v %v", result, err)
+	}
+	values["name"] = "ok"
+	if result, err := h.SaveConfig(ctx, "t.diagnostics", values); err != nil || !result.OK {
+		t.Fatal("save:", result, err)
+	}
+	for _, method := range []string{"report", "later"} {
+		if _, err := h.rpc(t, "t.diagnostics", method, nil); err == nil || err.Error() != "[redacted]" {
+			t.Fatalf("%s: expected a filtered error, got %v", method, err)
+		}
+	}
+	if !strings.Contains(logs.String(), "[redacted]") || strings.Contains(logs.String(), "suffix") || strings.Contains(logs.String(), "private-query") {
+		t.Fatal("unexpected diagnostic log output")
 	}
 }
 

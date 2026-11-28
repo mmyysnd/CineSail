@@ -12,7 +12,7 @@
 ### 1.1 认证
 
 - 登录后服务端下发 Cookie `cs_session`：`HttpOnly`、`SameSite=Lax`、`Path=/`；请求协议为 HTTPS（见 `01-architecture.md` 第 6 节）时带 `Secure`。"保持登录"时带过期时间，否则为会话 Cookie。
-- 所有会改变状态的请求（`POST` / `PUT` / `PATCH` / `DELETE`）必须带请求头 `X-Requested-With: CineSail`，且 `Origin`（若存在）必须与请求的主机一致，否则返回 `403 csrf`。
+- 所有会改变状态的请求（`POST` / `PUT` / `PATCH` / `DELETE`）必须带请求头 `X-Requested-With: CineSail`，且 `Origin`（若存在）必须与本站对外协议、主机和端口一致，否则返回 `403 csrf`。仅离开播放器时发往本次会话 `progress` / `stop` 的 `sendBeacon` 免自定义头，仍校验来源和归属。
 - 访问级别：
 
   | 级别 | 含义 |
@@ -351,7 +351,7 @@ interface Trending { items: string[] }   // 标题，最多 8 个，不重复
 
 - `POST /api/search/hit` 记一次"从搜索结果点进了这个条目"。只接受电影、剧集、普通视频（季与分集返回 `400 bad_request`）；条目不可见与不存在一样返回 `404 not_found`。访客也可以上报。
 - 同一个地址每分钟最多计入 30 次，超出的仍返回 `204` 但不计数——这块内容不该被一个人刷上去，也不必让页面知道。
-- `trending` 取最近 30 天内被点进去次数最多的条目的标题，次数相同的按最近一次点击；一个条目隔了 30 天以上再被点，次数从 1 重新算。只取访问者看得到的条目，所以不同的人看到的可能不一样。
+- `trending` 只加总滚动 30 × 24 小时内的点击（精确到秒），次数相同的按最近一次点击；即使条目一直有人点，过期的点击也立即不参与排名。只取访问者看得到的条目。旧数据库升级前自动备份；旧表只有累计次数和最后一次点击时间，迁移 0006 对窗口内的每个条目只带入能够确定的最后一次，不猜测其他点击发生在哪一天。这个调整不改变收藏或观看历史。
 - 不足 8 个时先用**近期热播**补足：最近 30 天里看过的人最多的电影、剧集与普通视频（看的是分集算在剧集上；人数相同的按最近一次观看），同样只取访问者看得到的。仍然不足再用最近添加的内容：先是可见分类里最近添加的电影与剧集，仍然不够（比如只看得到普通视频分类）再用最近添加的普通视频。片库是空的时返回空数组，前端不显示这一块。
 
 ## 7. 我的
@@ -394,17 +394,17 @@ interface Trending { items: string[] }   // 标题，最多 8 个，不重复
 
 - `w` 归并到固定档位：`160`、`320`、`480`、`780`、`1280`、`1920`（向上取最近档，不超过原图宽度）；缺省为原图。
 - 输出 JPEG（质量 82）；带透明通道的原图输出 PNG；无法解码的格式原样返回。
-- 响应头 `Cache-Control: public, max-age=31536000, immutable`（地址里的 `v` 随图片变化而变化）。访客关闭时为 `private`。
+- 图片可以保存，但复用前必须向本站确认权限：已登录请求返回 `Cache-Control: private, no-cache`，获准的匿名请求返回 `public, no-cache`，均带 `Vary: Cookie`。图片和权限都没变时只返回 `304`，不重传图片。带哈希的前端静态资源不受影响。
 - 条目不可见或无图返回 `404`，前端显示缺图占位。图片与条目走同一个可见性入口（见第 5 节），不另做判断。
 - 分集没有缩略图时回退到所属剧集的背景图。
 - 人物头像只在这个人出现在访问者可见的条目里时给出，否则 `404`。
 
-登录页的海报墙（主人决定一直显示，见 `00-overview.md` 调整记录 A-23）是**唯一**不登录也能读到片库图片的地方，所以口子收得很小：
+访客观看关闭时，登录页的海报墙（见 `00-overview.md` 调整记录 A-23、A-39）是**唯一**不登录也能读到片库图片的地方，所以口子收得很小：
 
 - 只取**所有人都看得到的分类**：访客设置（`guest.policy`，不论访客观看是否开启）和每一个普通账户的播放设置都包含的分类（`internal/library` 的 `PublicViewer`）。只对部分人开放的分类不会出现在这里。
 - 只取电影与剧集的海报，按加入时间从新到旧最多 24 张，同一张图只算一次；文件已经不在的条目不算。
 - 响应里只有图片地址。地址里的 `key` 是服务端用本次运行期间的随机密钥算出的不透明标识，不含、也推不出片名、条目 id 和文件路径；程序重启后全部换新。
-- 图片固定为 `320` 这一档，请求里的 `w` 不起作用。响应头 `Cache-Control: public, max-age=31536000, immutable`。
+- 图片固定为 `320` 这一档，请求里的 `w` 不起作用。无法安全生成缩略图时返回 `404`，不回送原文件。响应头 `Cache-Control: public, no-cache`；复用前先核对当前公开范围。
 - 每次请求都重新计算这面墙，不留缓存：`key` 不在当前这面墙上（写错、图片换了、所在分类不再对所有人开放、程序重启过）一律 `404`。
 - 登录与否、是不是管理员，拿到的都是同一面墙。初始化完成之前与其他接口一样是 `403`。
 
@@ -655,7 +655,7 @@ interface LibraryScanState { libraryId: number; state: Library['scanState']; las
 - `info`：`{ port, dataDir, cacheDir, backupDir, hardware, client }`，全部只读。`hardware` = `{ available, ready, detected, active, autoVideoLimit }`：`available` 为假表示没有找到 FFmpeg；`ready` 为假表示检测还在进行（刚启动，或刚改了硬件加速的设置）；`detected` 是检测到可用的硬件编码方式；`active` 是按当前设置实际使用的（`software` 或其中一种）；`autoVideoLimit` 是"同时转码上限"设为自动时的实际数值。`client` = `{ ip, proto, viaProxy }`，是这一次请求被识别成的客户端地址与协议；`viaProxy` 只在对端属于受信任的代理、**并且**这次请求确实带着转发头（`X-Forwarded-For` / `X-Real-IP` / `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host`）时为真——在服务器本机直接打开时，对端 `127.0.0.1` 虽然默认受信任，但没有经过谁转发，为假。
 - `PATCH /settings` 成功后返回与 `GET /settings` 相同的结构。不在上面 17 项里的键、取值不合法的键，一律 `400 validation`，`fields` 里以键名列出（`unknown` 或 `invalid`），**一项都不写入**。保存后立即生效，不需要重启。真的改了值才记一条 `settings.changed`，参数 `sections` 是改到的模块（`site` / `access` / `transcode` / `network` / `maintenance`），不记具体的值；访客开关变化另记 `guest.changed`。
 - `GET /about`：`{ version, pluginApi, ffmpeg: { found, version?, path?, outdated }, dataDir, cacheDir, platform, update }`。`outdated` 表示 FFmpeg 低于 6.1；`update` 是上一次检查更新的结果（没检查过为 `null`），其中的 `hasUpdate` 按现在运行的版本重新判断。
-- `POST /update-check`：`{ current, latest, hasUpdate, url?, checkedAt }`。**这是整个程序唯一会主动访问外部网络的接口**，只在管理员点击时调用。`latest` 为空表示仓库里还没有正式发行版；`url` 只在它确实是 `https://github.com/` 下的地址时给出。连接失败、超时（10 秒）或对方返回异常时为 `502 update_unreachable`，上一次的结果保留。
+- `POST /update-check`：`{ current, latest, hasUpdate, url?, checkedAt }`。只在管理员点击时向 GitHub 查版本，不在后台自动查询；与播放远端媒体、启用插件按授权联网是不同的操作。`latest` 为空表示仓库里还没有正式发行版；`url` 只在它确实是 `https://github.com/` 下的地址时给出。连接失败、超时（10 秒）或对方返回异常时为 `502 update_unreachable`，上一次的结果保留。
 - `GET /backups`：`{ items, total, dir }`，`items` 里每个文件 `{ name, kind, sizeBytes, createdAt }`，新的在前；`kind` 为 `auto`（每天自动）、`manual`（手动）、`pre-migrate`（升级前）。只有文件名，没有下载接口——恢复在服务器上用命令行做（`08-operations.md` 8.2）。
 - `POST /backups`：做一份手动备份，返回最新的列表并附 `created`（新文件名）。已有一份正在做时 `409 conflict`；数据目录所在磁盘剩余不足 200 MB 时 `507 disk_low`。手动备份不记活动；它不占自动备份的份数，自己最多保留最近 5 份。
 

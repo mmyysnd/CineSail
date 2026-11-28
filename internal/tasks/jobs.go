@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mmyysnd/CineSail/internal/library"
 	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
 
@@ -82,7 +83,7 @@ func (s *Scheduler) dataDiskLow() bool {
 	return err == nil && free < sysinfo.MinDataFree
 }
 
-// sessionCleanup 清理过期的登录会话、过期的观看历史、多出来的活动日志和过期的插件缓存数据。
+// sessionCleanup 清理过期的登录会话、观看历史、搜索计数、插件缓存和多出来的活动日志。
 func (s *Scheduler) sessionCleanup(ctx context.Context) (map[string]any, bool, error) {
 	now := s.opts.Now().UTC().Unix()
 	write := s.opts.Database.Write
@@ -123,7 +124,9 @@ func (s *Scheduler) sessionCleanup(ctx context.Context) (map[string]any, bool, e
 		return detail, false, err
 	}
 	detail["pluginData"] = pluginData
-	return detail, false, nil
+	searchHits, err := count("DELETE FROM search_hits WHERE hit_at<?", now-int64(library.SearchHitWindow/time.Second))
+	detail["searchHits"] = searchHits
+	return detail, false, err
 }
 
 // mediaCheck 清除消失超过 30 天的文件与条目、删掉已经没有对应条目的生成物，并检查各分类的文件夹是否还读得到。
