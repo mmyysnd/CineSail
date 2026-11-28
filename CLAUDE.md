@@ -57,7 +57,7 @@
 
 ```
 scripts/dev.sh        # 启动开发环境：后端 http://localhost:7245 + 前端热更新 http://localhost:5173（开发时打开后者）
-scripts/test.sh       # 运行全部测试：gofmt、go vet、staticcheck、go test → 前端类型检查、lint、格式检查、文案检查、单元测试
+scripts/test.sh       # 运行全部测试：Go 静态检查与测试 → 安装器和发布规则 → 前端类型、lint、格式、文案、单元测试
 scripts/build.sh      # 构建单文件程序（含内嵌前端）→ dist/cinesail（Windows 上是 dist/cinesail.exe）
 bash scripts/verify-stage2.sh # 构建后用全新数据目录启动阶段 2 验证，地址 http://localhost:7246
 bash scripts/verify-stage4.sh # 一条命令看前台：构建、备好演示片库与管理员账户（admin / cinesail-demo），地址 http://localhost:7246；加 --guest 看不登录时的样子，SKIP_BUILD=1 跳过构建
@@ -69,6 +69,9 @@ bash scripts/verify-stage9.sh # 看后台的“用户”与“设置”：内容
 bash scripts/gen-fixtures.sh # 生成完整测试媒体和演示片库；加 --quick 只生成演示所需素材；加 --showcase 只生成看界面用的演示片库（testdata/showcase）；加 --playdemo 只生成试播放器用的片库（testdata/playdemo）
 bash scripts/verify-stage10.sh # 用演示副本试掉盘与自动续播，终端会打印可以安全改名的测试文件夹；不需要拔真实硬盘
 bash scripts/verify-stage11.sh # 试插件：内容同 verify-stage6.sh，另备三部没有简介和海报的电影、一部 demo:// 地址的影片，并把三个示例插件打好包（终端会打印所在文件夹）；启动后会列出怎么试
+bash scripts/verify-stage12.sh # 用 Docker 在本机试部署：临时片库、空白站点、自动分配本机端口；向导目录填 /media。按回车清理，只查启动加 --check；正式部署见 README.md
+bash scripts/verify-install.sh dist/cinesail-linux-amd64 # 在隔离的 Debian 13 / Ubuntu 24.04 容器中演练安装、升级失败回滚及卸载；需要支持 Linux 特权容器的 Docker
+bash scripts/package-release.sh 0.0.0-local.1 # 构建并校验两个 Linux 架构的本地安装包 → dist/release，不发布
 go run ./tools/packplugin --out <输出的 .csplugin 文件> <插件文件夹> # 校验一个插件文件夹并压成插件包（verify-stage11.sh 会自动调用）
 bash scripts/gen-library.sh --movies 6000 --episodes 4000 # 生成一万文件的规模测试片库
 go run ./tools/scanreport --kind movie --path testdata/library/movies # 只读识别电影清单；剧集用 series，普通视频用 video

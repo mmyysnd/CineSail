@@ -1,0 +1,23 @@
+services:
+  cinesail:
+    image: ${CINESAIL_IMAGE:-ghcr.io/mmyysnd/cinesail:latest}
+    container_name: cinesail
+    restart: unless-stopped
+    ports:
+      - "${CINESAIL_BIND:-0.0.0.0}:${CINESAIL_PORT:-7245}:7245"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # CINESAIL_CACHE: /cache
+    volumes:
+      - ${CINESAIL_DATA_DIR:-./data}:/data
+      - type: bind
+        source: ${CINESAIL_MEDIA:?Set CINESAIL_MEDIA to an existing media directory}
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+      # - /path/to/cache:/cache
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # gpus: all
+    # user: "1000:1000"

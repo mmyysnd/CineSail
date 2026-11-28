@@ -24,6 +24,10 @@ go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" ./...
 echo "==> 后端：测试"
 go test ./...
 
+echo "==> 部署：安装参数、发布标签与更新记录"
+bash scripts/test-install.sh
+node --test scripts/tests/release.test.mjs
+
 cd web
 if [ ! -d node_modules ]; then
   echo "==> 前端：安装依赖"
