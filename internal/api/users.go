@@ -9,7 +9,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/library"
 )
 
-// 用户与访客的管理接口，见 docs/05-api.md 第 10.3 节。
+// 用户与访客的管理接口。
 func (s *Server) registerUsers(router *httpx.Router) {
 	router.Handle("GET /api/console/users", httpx.Admin, s.listUsers)
 	router.Handle("POST /api/console/users", httpx.Admin, s.createUser)

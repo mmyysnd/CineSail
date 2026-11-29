@@ -43,7 +43,7 @@ var editableSettings = map[string]string{
 	"history.retention_days": "maintenance", "scan.daily_time": "maintenance",
 }
 
-// 设置与维护的管理接口，见 docs/05-api.md 第 10.5 节。
+// 设置与维护的管理接口。
 func (s *Server) registerSettings(router *httpx.Router) {
 	router.Handle("GET /api/console/settings", httpx.Admin, s.getSettings)
 	router.Handle("PATCH /api/console/settings", httpx.Admin, s.patchSettings)

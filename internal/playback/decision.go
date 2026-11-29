@@ -10,7 +10,7 @@ import (
 // Mode 是播放方式，数值越大服务器做得越多。
 type Mode int
 
-// 四种播放方式，见 docs/07-playback.md 第 2 节。
+// 四种播放方式按所需处理从少到多排列。
 const (
 	Direct Mode = iota
 	Remux
@@ -40,7 +40,7 @@ type VideoCap struct {
 	DV          bool   `json:"dv"`
 }
 
-// Capabilities 是浏览器上报的播放能力，结构见 docs/05-api.md 第 9 节。
+// Capabilities 是浏览器上报的播放能力。
 type Capabilities struct {
 	Containers []string   `json:"containers"`
 	Video      []VideoCap `json:"video"`
@@ -197,7 +197,7 @@ func videoPlayable(src Source, caps Capabilities) bool {
 	return true
 }
 
-// required 按 docs/07-playback.md 4.1 的顺序判断所需的最低方式。
+// required 判断这次播放至少需要哪一种处理方式。
 func required(src Source, caps Capabilities, policy auth.Policy, choice Choice) Mode {
 	webm := src.Container == "webm"
 	needVideo := !videoPlayable(src, caps) || choice.GraphicSubtitle

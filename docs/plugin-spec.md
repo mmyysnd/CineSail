@@ -676,7 +676,7 @@ interface Disposable { dispose(): void }
 
 插件添加的界面必须与网站保持一致：
 
-- 颜色、圆角、间距、动效一律使用网站的 CSS 变量（`var(--accent)`、`var(--r-md)`、`var(--t-fast)` 等，完整列表见 `02-frontend-design.md` 第 3 节），不写死数值。
+- 颜色、圆角、间距、动效一律使用网站的 CSS 变量（`var(--accent)`、`var(--r-md)`、`var(--t-fast)` 等，见[主题变量表](../web/src/styles/tokens.css)），不写死数值。
 - 样式类名加上插件标识前缀，避免冲突；不修改网站已有元素的样式。
 - 所有可见文字通过 `ctx.t` 提供中英文。
 - 支持键盘操作与触屏；按钮的可点击区域不小于 40×40。

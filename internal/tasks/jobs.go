@@ -11,7 +11,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
 
-// 各任务用到的上限，见 docs/08-operations.md 第 5 节与 6.4。
+// 各维护任务用到的上限。
 const (
 	imageCacheLimit    = 2 << 30   // 图片缓存 2 GB
 	subtitleCacheLimit = 500 << 20 // 字幕缓存 500 MB

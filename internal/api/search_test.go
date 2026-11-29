@@ -464,7 +464,7 @@ func TestFavoritesListAndHistory(t *testing.T) {
 	}
 }
 
-// 一万个条目的片库里，搜索下拉预览的服务端耗时不超过 50 毫秒（docs/01-architecture.md 第 9 节）。
+// 一万个条目的片库里，搜索下拉预览的服务端耗时不超过 50 毫秒。
 func TestSearchStaysFastWithTenThousandItems(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping the 10,000 item timing check in short mode")

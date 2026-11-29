@@ -17,7 +17,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/tasks"
 )
 
-// 概览页一次取多少：最近活动 8 条、最近入库 12 个（见 docs/05-api.md 第 10.1 节）。
+// 概览页一次取最近活动 8 条、最近入库 12 个。
 const (
 	overviewActivity = 8
 	overviewRecent   = 12

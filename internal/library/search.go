@@ -10,7 +10,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/search"
 )
 
-// 搜索用到的数量上限，与 docs/05-api.md 第 6 节一致。
+// 搜索用到的数量上限。
 const (
 	suggestItems  = 5  // 下拉预览里的影片
 	suggestPeople = 3  // 下拉预览里的演员

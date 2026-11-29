@@ -56,11 +56,13 @@ try {
   compose('up', '-d', '--pull', 'never', '--wait')
   console.log('Compose', browse('setup', `http://${address(`${name}-compose`, 7245)}`))
 
-  const guide = await readFile(resolve(root, 'docs/09-deployment.md'), 'utf8')
-  const block = language => guide.split('```' + language)[1].split('```')[0].trim()
+  const nginxExample = await readFile(resolve(root, 'deploy/nginx.conf.example'), 'utf8')
+  const readme = await readFile(resolve(root, 'README.md'), 'utf8')
+  const caddyExample = readme.match(/^```caddyfile\r?\n([\s\S]+?)\r?\n```$/m)?.[1]
+  assert.ok(caddyExample, 'README.md 缺少 Caddyfile 示例')
   run(process.env.OPENSSL || 'openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', join(certificates, 'privkey.pem'), '-out', join(certificates, 'fullchain.pem'))
-  await writeFile(join(certificates, 'nginx.conf'), block('nginx').replaceAll('video.example.com', 'localhost').replaceAll('/path/to/', '/tls/'))
-  const caddy = block('caddy').replace('video.example.com {', 'https://localhost:8443 {\n    tls /tls/fullchain.pem /tls/privkey.pem\n    log')
+  await writeFile(join(certificates, 'nginx.conf'), nginxExample.replaceAll('video.example.com', 'localhost').replaceAll('/path/to/', '/tls/'))
+  const caddy = caddyExample.replace('video.example.com {', 'https://localhost:8443 {\n    tls /tls/fullchain.pem /tls/privkey.pem\n    log')
   await writeFile(join(certificates, 'Caddyfile'), `{\n    auto_https disable_redirects\n}\n${caddy}\n`)
   const tlsMount = ['--network', `container:${site}`, '--mount', `type=bind,source=${certificates},target=/tls,readonly`]
   const nginx = start('nginx', ...tlsMount, '--mount', `type=bind,source=${join(certificates, 'nginx.conf')},target=/etc/nginx/conf.d/default.conf,readonly`, 'nginx:stable-alpine')

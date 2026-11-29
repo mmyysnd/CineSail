@@ -29,7 +29,7 @@ const (
 	DBOptimize     = "db_optimize"
 )
 
-// 调度规则里的时间，见 docs/08-operations.md 第 5 节。
+// 任务调度的时间间隔与时限。
 const (
 	// catchUpDelay：启动时发现错过了计划时间，这么久之后补跑一次。
 	catchUpDelay = 5 * time.Minute

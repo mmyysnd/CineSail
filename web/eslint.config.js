@@ -29,7 +29,7 @@ export default tseslint.config(
           directives: ['v-text'],
         },
       ],
-      // 组件文件名按 docs/03-frontend-engineering.md 的清单命名（Logo、Home 等单个词）。
+      // 组件名允许使用 Logo、Home 这样的单个词。
       'vue/multi-word-component-names': 'off',
       // 可选属性的类型已经由 TypeScript 表达，不传就是 undefined，不需要再逐个写默认值。
       'vue/require-default-prop': 'off',

@@ -128,7 +128,7 @@ type QualityInfo struct {
 	Available bool   `json:"available"`
 }
 
-// Info 是建立或切换会话后的响应，结构见 docs/05-api.md 第 9 节。
+// Info 是建立或切换播放会话后的响应。
 type Info struct {
 	SessionID      string        `json:"sessionId"`
 	Mode           string        `json:"mode"`

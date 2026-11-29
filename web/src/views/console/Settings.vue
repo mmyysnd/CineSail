@@ -371,7 +371,7 @@ const updateTitle = computed(() => {
 })
 
 /**
- * 有新版本时列出的升级命令：两种安装方式各一条（docs/09-deployment.md 3.5 与 4.1）。
+ * 有新版本时列出的升级命令：两种安装方式各一条。
  * 命令本身不翻译；程序只是把它们写出来，不会代为执行。
  */
 const upgradeWays: readonly { label: MessageKey; command: string }[] = [

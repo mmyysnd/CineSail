@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// 归一化：小写、全角转半角、去空白与标点、去变音符号（docs/05-api.md 第 6 节）。
+// 归一化：小写、全角转半角、去空白与标点、去变音符号。
 func TestFold(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"Interstellar", "interstellar"},
@@ -36,7 +36,7 @@ func TestFold(t *testing.T) {
 	}
 }
 
-// 评分档位（docs/05-api.md 第 6 节）；都不符合时才看容错（20）。
+// 只有常规匹配都未命中时才用容错评分（20）。
 func TestScoreTiers(t *testing.T) {
 	for _, tc := range []struct {
 		text, query string

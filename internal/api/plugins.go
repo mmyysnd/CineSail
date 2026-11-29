@@ -15,7 +15,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/schedule"
 )
 
-// 插件管理只有管理员能用（docs/05-api.md 10.4）。浏览器端插件用到的三个接口是"浏览"级别：
+// 插件管理只有管理员能用。浏览器端插件用到的三个接口是"浏览"级别：
 // 调用自己的服务端方法、取公开配置与文案；在线搜索字幕另外要求已登录。
 const pluginUploadPath = "/api/console/plugins"
 

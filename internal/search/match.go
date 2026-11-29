@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// 评分档位，与 docs/05-api.md 第 6 节一致。分数只用来排先后，越高越靠前。
+// 匹配分数只用来排序，越高越靠前。
 const (
 	ScoreExact        = 100 // 与查询完全相同
 	ScorePrefix       = 90  // 以查询开头

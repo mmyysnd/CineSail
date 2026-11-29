@@ -400,7 +400,7 @@ func TestStartSelections(t *testing.T) {
 	}
 }
 
-// TestProgressRules 固定 docs/07-playback.md 8.2 的三档边界。
+// TestProgressRules 核对不记续播、保存位置和标为已看的三档边界。
 func TestProgressRules(t *testing.T) {
 	w := newWorld(t)
 	reader := w.reader()

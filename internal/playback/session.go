@@ -20,7 +20,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/transcode"
 )
 
-// 会话与进度的时间规则，见 docs/07-playback.md 第 8 节。
+// 会话与进度的时间规则。
 const (
 	heartbeatSeconds = 10
 	// activeWindow 内没有心跳也没有流请求的会话不再算"正在播放"，也不占同时播放数。
@@ -323,7 +323,7 @@ type pendingWrite struct {
 // progressOf 按进度规则算出这个会话此刻该写什么；第二个返回值为假表示什么都不该写。
 // 调用时必须持有锁。final 表示会话正在结束。
 //
-// 规则（docs/07-playback.md 8.2）：只对登录用户、非直播内容生效。播放到结尾或位置达到 90% 即算看完；
+// 只对登录用户、非直播内容生效。播放到结尾或位置达到 90% 即算看完；
 // 否则位置不足 60 秒时不保存续播位置，本次累计观看也不足 60 秒时连观看历史都不记；其余情况保存位置。
 func (s *Service) progressOf(sess *session, final bool) (pendingWrite, bool) {
 	if sess.owner.UserID == 0 || sess.live || !sess.dirty && !sess.remember {

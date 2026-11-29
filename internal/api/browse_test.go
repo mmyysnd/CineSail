@@ -540,7 +540,7 @@ func TestFavoritesAndPlayedBelongToOneUser(t *testing.T) {
 	}
 }
 
-// 一万个条目的片库里，首页与分类列表接口的服务端耗时不超过 100 毫秒（docs/01-architecture.md 第 9 节）。
+// 一万个条目的片库里，首页与分类列表接口的服务端耗时不超过 100 毫秒。
 func TestBrowseStaysFastWithTenThousandItems(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping the 10,000 item timing check in short mode")

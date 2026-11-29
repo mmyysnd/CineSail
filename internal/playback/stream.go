@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// 代理中继的时间与缓冲规则，见 docs/07-playback.md 5.5。
+// 代理中继的时间与缓冲规则。
 const (
 	upstreamDial     = 10 * time.Second
 	upstreamHeaders  = 20 * time.Second

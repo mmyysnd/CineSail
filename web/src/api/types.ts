@@ -1,4 +1,4 @@
-// 接口数据的类型，与 docs/05-api.md 保持一致。这里只收录界面已经用到的部分，随各阶段补全。
+// 接口数据的类型，与服务端保持一致。这里只收录界面已经用到的部分，随各阶段补全。
 
 export type Kind = 'movie' | 'series' | 'video'
 export type ItemType = 'movie' | 'series' | 'season' | 'episode' | 'video'

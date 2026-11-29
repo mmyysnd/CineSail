@@ -429,7 +429,7 @@ const messages = {
   'c.set.backup.kind.manual': 'Manual',
   'c.set.backup.kind.upgrade': 'Before upgrade',
   'c.set.backup.restore':
-    'To restore a backup, stop the service and run the cinesail restore command on the server. See the deployment guide.',
+    'To restore a backup, stop the service and run cinesail restore on the server. See “Backup and restore” in README.en.md for the full steps.',
   'c.set.about': 'About',
   'c.set.version': 'Version',
   'c.set.pluginApi': 'Plugin API',

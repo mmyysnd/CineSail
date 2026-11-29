@@ -110,6 +110,10 @@ docker build --build-arg VERSION=0.1.0 -t cinesail:local .
 2. 选择首个媒体分类，或先跳过。每个分类选择一种形态（电影、剧集、普通视频），可按下面的例子分别添加 `/media/Movies`、`/media/Series`、`/media/Videos`。安装脚本用户则填写服务器上的真实绝对路径。
 3. 决定是否允许访客观看，完成向导。扫描完成后，在首页点海报，再点播放。要再加分类，在地址栏输入 `/console` 并用管理员登录；前台没有后台入口。
 
+### 媒体文件命名
+
+电影推荐按「片名 (年份)」建文件夹。多个版本放在同一文件夹，用相同片名加版本标注，例如 `Harbour Lights (2025) - 4K.mkv`。剧集每部剧用一个文件夹，文件名中的 `S01E01` 表示第 1 季第 1 集。外挂字幕沿用视频文件名，可在扩展名前加 `.zh` 这样的语言标记：
+
 ```text
 Movies/Harbour Lights (2025)/Harbour Lights (2025).mp4
 Movies/Harbour Lights (2025)/Harbour Lights (2025).zh.srt
@@ -136,7 +140,7 @@ Videos/Family/First swim.mp4
 curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh --update
 ```
 
-若新版本需要改变数据库结构，启动前会自动生成名称含 `pre-migrate` 的备份。回退前先停服，恢复升级前数据库，再用旧版本启动；详见[备份与恢复](docs/08-operations.md#8-备份与恢复)。
+若新版本需要改变数据库结构，启动前会自动生成名称含 `pre-migrate` 的备份。回退前先停服，按[备份与恢复](#备份与恢复)中的步骤恢复升级前的数据库，再用旧版本启动。
 
 ## 备份与恢复
 
@@ -176,15 +180,17 @@ video.example.com {
 }
 ```
 
-Caddy 会申请证书并传递访问者的 IP 和协议。只支持域名根路径，不支持 `/cinesail/`。在后台「设置 → 网络」确认看到实际客户端 IP 和 `https`；如代理不在本机，只添加实际代理的地址为受信任代理。[Nginx 完整配置与代理说明](docs/09-deployment.md#6-反向代理)。
+Caddy 会申请证书并传递访问者的 IP 和协议。若使用 Nginx，请用 [Nginx 配置示例](deploy/nginx.conf.example)，将域名和证书路径换成自己的。示例假设代理直接接收用户请求，并关闭了视频流的缓冲。
+
+只支持域名根路径，不支持 `/cinesail/`。在后台「设置 → 网络」确认看到实际客户端 IP 和 `https`；如代理不在本机，只添加实际代理的地址为受信任代理。
 
 ## 常见问题
 
 - **忘记管理员密码？** Docker 用 `docker exec -it cinesail cinesail reset-password admin`，安装脚本用 `sudo -u cinesail cinesail reset-password admin --data /var/lib/cinesail`。把 `admin` 和数据目录换成你实际使用的值；按提示输入两遍新密码，旧登录会失效。
-- **怎样启用硬件转码？** Intel/AMD 映射 `/dev/dri`，非 root 用户还要加入宿主机的 `render` 组号；NVIDIA 需要宿主机驱动、NVIDIA Container Toolkit 和 `--gpus all`（Compose 2.30 及以上可启用文件里的 `gpus: all`）。后台「设置 → 转码」看检测结果；没有可用硬件时回退到软件。见[硬件加速](docs/09-deployment.md#34-硬件加速)。
+- **怎样启用硬件转码？** 用 Intel/AMD 核显时，将 `/dev/dri` 映射到容器；非 root 容器用户还要加入宿主机 `render` 组对应的组号。NVIDIA 需要宿主机驱动、NVIDIA Container Toolkit 和 `--gpus all`（Compose 2.30 及以上可用 `gpus: all`）。[Compose 示例](deploy/docker-compose.yml)中有这两种设备的配置。到后台「设置 → 转码」看检测结果；没有可用硬件时回退到软件。
 - **扫描后没有影片？** 确认所填的是正确目录和分类形态、进程有读权限、文件不为空。剧集用 `S01E01` 这样的集号；有 `.nomedia` 的目录会被跳过。到后台的媒体分类里立即扫描，查看提示。
 - **远端视频播放不了？** 确认 `.strm` 的地址没有过期，返回的确是视频。在浏览器直连时，来源须允许浏览器访问；HTTPS 页面不能依赖被浏览器拦截的 HTTP 片源。如需由服务器转发，到用户的播放设置检查「远端媒体代理转发」，并确认服务器本身能访问该片源。
-- **文件更新没有及时出现？** 对 NFS、SMB 或网盘挂载，在分类里打开每天定时扫描。Linux 明确提示文件监听数量不足时，用 `sysctl fs.inotify.max_user_watches` 查看当前上限；确认需要调高后，按[文件监听调优](docs/09-deployment.md#5-系统调优提示)操作，不要调低已有上限。
+- **文件更新没有及时出现？** 对 NFS、SMB 或网盘挂载，在分类里打开每天定时扫描。若 Linux 提示文件监听数量不足，在宿主机运行 `sysctl fs.inotify.max_user_watches` 查看上限。若当前值低于 `524288` 且确需调高，可在 `/etc/sysctl.d/99-cinesail.conf` 写入 `fs.inotify.max_user_watches=524288`，再运行 `sudo sysctl -p /etc/sysctl.d/99-cinesail.conf`；不要调低已有上限。
 - **端口被占或其他设备打不开？** 修改上面的宿主机端口（安装脚本见 `--port`），用新端口访问。确认只在可信网络或所需 IP 范围放行该端口；不要为排错关闭整个防火墙。
 
 ## 插件
@@ -193,6 +199,6 @@ Caddy 会申请证书并传递访问者的 IP 和协议。只支持域名根路�
 
 ## 文档与许可证
 
-[文档目录](docs/) · [媒体命名规则](docs/06-media-library.md) · [部署与运维](docs/09-deployment.md) · [更新记录](CHANGELOG.md)
+[快速部署](#快速部署) · [媒体文件命名](#媒体文件命名) · [备份与恢复](#备份与恢复) · [更新记录](CHANGELOG.md)
 
 CineSail 使用 [MIT 许可证](LICENSE)。随镜像提供的 FFmpeg 等第三方软件遵循各自的许可证。

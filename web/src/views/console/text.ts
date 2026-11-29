@@ -348,7 +348,7 @@ export const policySwitches: readonly {
 ]
 
 /**
- * 新建用户时抽屉里先摆出来的播放设置，与服务端的默认值一致（docs/04-data-model.md 2.2）：
+ * 新建用户时抽屉里先摆出来的播放设置，与服务端的默认值一致：
  * 只允许重新封装和音频转码。视频转码最耗性能、代理转发会用服务器的流量，都要管理员自己打开。
  */
 export const newUserPolicy: Readonly<PlaybackPolicy> = {
@@ -374,7 +374,7 @@ export function policyChips(
 }
 
 /**
- * 拨动一个播放开关后的结果。依赖关系与服务端一致（docs/07-playback.md 第 3 节）：
+ * 拨动一个播放开关后的结果。依赖关系与服务端一致：
  * 打开视频转码会连带打开音频转码与重新封装；关掉重新封装会连带关掉两种转码。
  * 关掉视频转码后码率上限不再生效，回到"不限制"。
  */

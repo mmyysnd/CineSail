@@ -405,7 +405,8 @@ const messages = {
   'c.set.backup.kind.auto': '自动',
   'c.set.backup.kind.manual': '手动',
   'c.set.backup.kind.upgrade': '升级前',
-  'c.set.backup.restore': '恢复备份需要先停止服务，再在服务器上执行 cinesail restore 命令，详见部署文档。',
+  'c.set.backup.restore':
+    '恢复备份前请先停止服务，再在服务器上执行 cinesail restore 命令。完整步骤见项目 README.md 的「备份与恢复」。',
   'c.set.about': '关于',
   'c.set.version': '版本',
   'c.set.pluginApi': '插件接口',

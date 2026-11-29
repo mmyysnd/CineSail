@@ -110,6 +110,10 @@ For Docker run, replace the image name with `cinesail:local`. For Compose, add `
 2. Add your first category or skip it for now. Choose one kind per category (movies, series or videos). For the example below, add `/media/Movies`, `/media/Series` and `/media/Videos` separately. A systemd installation uses the actual absolute paths on the host instead.
 3. Choose whether guests can watch, then finish the wizard. After the scan, pick a poster on the home page and press Play. To add more categories, enter `/console` in the address bar and sign in as administrator; there is no admin link on the public site.
 
+### Media filenames
+
+Give each film a `Title (Year)` folder. Keep alternate versions together and add a version label after the title, for example `Harbour Lights (2025) - 4K.mkv`. Give each series its own folder and include the season and episode in each filename: `S01E01` means season 1, episode 1. External subtitles use the video's base name, optionally followed by a language tag such as `.zh`:
+
 ```text
 Movies/Harbour Lights (2025)/Harbour Lights (2025).mp4
 Movies/Harbour Lights (2025)/Harbour Lights (2025).zh.srt
@@ -136,7 +140,7 @@ If you pinned an image version, change its tag to the version you want before pu
 curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh --update
 ```
 
-When a release changes the database schema, CineSail first creates a backup named `pre-migrate`. To roll back, stop the service, restore the pre-upgrade database, then start the old version. See [backup and recovery details](docs/08-operations.md#8-备份与恢复).
+When a release changes the database schema, CineSail first creates a backup with `pre-migrate` in its name. To roll back, stop the service, follow [Backup and restore](#backup-and-restore) to restore the pre-upgrade database, then start the old version.
 
 ## Backup and restore
 
@@ -176,15 +180,17 @@ video.example.com {
 }
 ```
 
-Caddy obtains a certificate and forwards the client IP and protocol. Serve from the root of a domain, not a subpath such as `/cinesail/`. Verify that **Settings → Network** shows the actual client IP and `https`. If the proxy runs elsewhere, trust only its actual address. See the [full Nginx configuration and proxy guide](docs/09-deployment.md#6-反向代理).
+Caddy obtains a certificate and forwards the client IP and protocol. For Nginx, use the [example configuration](deploy/nginx.conf.example) and replace the domain and certificate paths with your own. The example assumes Nginx receives requests directly from clients and disables buffering for video streams.
+
+Serve from the root of a domain, not a subpath such as `/cinesail/`. Verify that **Settings → Network** shows the actual client IP and `https`. If the proxy runs elsewhere, trust only its actual address.
 
 ## FAQ
 
 - **Forgot the administrator password?** Use `docker exec -it cinesail cinesail reset-password admin` or `sudo -u cinesail cinesail reset-password admin --data /var/lib/cinesail`. Substitute your actual username and data directory. Enter the new password twice; previous sessions are revoked.
-- **How do I enable hardware transcoding?** Map `/dev/dri` for Intel/AMD; a non-root container user also needs the host's numeric `render` group. NVIDIA requires the host driver, NVIDIA Container Toolkit and `--gpus all` (with Compose 2.30 or newer, enable `gpus: all` in the supplied file). Check detection in **Settings → Transcoding**. Software encoding is used if no hardware is available. See [hardware acceleration](docs/09-deployment.md#34-硬件加速).
+- **How do I enable hardware transcoding?** Map `/dev/dri` into the container for an Intel/AMD iGPU. A non-root container user also needs the host's numeric `render` group ID. NVIDIA requires the host driver, NVIDIA Container Toolkit and `--gpus all` (or `gpus: all` with Compose 2.30 or newer). The [Compose example](deploy/docker-compose.yml) includes both device configurations. Check detection in **Settings → Transcoding**. Software encoding is used if no hardware is available.
 - **Nothing appeared after scanning?** Check the category kind, directory, read permissions and that the files aren't empty. Use episode markers such as `S01E01`. Directories with `.nomedia` are skipped. Run a scan from the category in the console and read its messages.
 - **Remote video won't play?** Make sure the `.strm` URL still works and returns media. With a direct connection, the origin must allow the browser to access it; HTTPS pages cannot rely on an HTTP source that the browser blocks. For server-side forwarding, check the user's remote-media proxy permission and verify that the server can reach the source.
-- **New files not showing up?** For NFS, SMB or cloud mounts, enable the category's daily scan. If Linux specifically reports an exhausted file-watch limit, inspect it with `sysctl fs.inotify.max_user_watches`. Follow the [file-watch tuning guide](docs/09-deployment.md#5-系统调优提示) if an increase is needed; do not lower an existing higher limit.
+- **New files not showing up?** For NFS, SMB or cloud mounts, enable the category's daily scan. If Linux reports an exhausted file-watch limit, run `sysctl fs.inotify.max_user_watches` on the host. If the value is below `524288` and you need more watches, set `fs.inotify.max_user_watches=524288` in `/etc/sysctl.d/99-cinesail.conf`, then run `sudo sysctl -p /etc/sysctl.d/99-cinesail.conf`. Do not lower an existing higher limit.
 - **Port in use or inaccessible from another device?** Change the host port as shown above (installer: `--port`), then use that port in the browser. Allow connections only from the network or addresses that need access; do not disable the whole firewall to troubleshoot.
 
 ## Plugins
@@ -193,6 +199,6 @@ Trusted plugins can supply metadata, artwork, subtitles, source resolvers and pl
 
 ## Documentation and license
 
-[Documentation index](docs/) · [Media naming](docs/06-media-library.md) · [Deployment and operations](docs/09-deployment.md) · [Changelog](CHANGELOG.md)
+[Quick start](#quick-start) · [Media filenames](#media-filenames) · [Backup and restore](#backup-and-restore) · [Changelog](CHANGELOG.md)
 
 CineSail is licensed under the [MIT License](LICENSE). Third-party software in the image, including FFmpeg, is covered by its own licenses.

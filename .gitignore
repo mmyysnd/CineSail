@@ -4,7 +4,9 @@
 /cinesail
 /cinesail.exe
 *.test
+*.test.exe
 *.out
+*.csplugin
 
 # 前端构建产物（由 Go 内嵌；只保留占位文件）
 /internal/webui/dist/*
@@ -16,6 +18,7 @@ node_modules/
 # 运行数据与缓存
 /data/
 /cache/
+*.log
 
 # 测试生成的媒体文件与报告
 /testdata/media/
@@ -25,9 +28,22 @@ node_modules/
 /web/test-results/
 /web/playwright-report/
 /web/coverage/
+__pycache__/
+*.pyc
 
 # 设计原型只保留在本机，不随仓库公开
 /ui-reference/
+
+# AI 工作指引、设计规范、路线图和逐阶段验收记录只留在维护者本机。
+/AGENTS.md
+/CLAUDE.md
+/docs/*
+!/docs/plugin-spec.md
+!/docs/images/
+/docs/images/*
+!/docs/images/home.jpg
+!/docs/images/player.jpg
+!/docs/images/console.jpg
 
 # 本机工具与编辑器文件
 /.claude/

@@ -85,7 +85,7 @@ func (s *Service) externalSubtitle(src source, sub library.PlaySubtitle) ([]byte
 }
 
 // DecodeText 识别字幕文件的文字编码并转成 UTF-8。
-// 顺序：BOM → 合法的 UTF-8 → GB18030 → Big5 → Windows-1252（docs/07-playback.md 第 7 节）。
+// 顺序：BOM → 合法的 UTF-8 → GB18030 → Big5 → Windows-1252。
 func DecodeText(raw []byte) string {
 	switch {
 	case bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}):

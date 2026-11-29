@@ -235,7 +235,7 @@ describe('播放设置的开关联动', () => {
     expect(policyChips(none).map((chip) => chip.on)).toEqual([false, false, false, true])
   })
   it('新建用户默认只允许重新封装和音频转码', () => {
-    // 默认配置即安全：视频转码与代理转发要管理员自己打开（docs/08-operations.md 第 11 节第 14 条）。
+    // 默认配置即安全：视频转码与代理转发要管理员自己打开。
     expect(policyChips(newUserPolicy).map((chip) => chip.on)).toEqual([true, true, false, false])
     expect(newUserPolicy).toMatchObject({ maxBitrateKbps: 0, maxStreams: 0, libraries: 'all' })
   })

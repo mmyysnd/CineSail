@@ -15,7 +15,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/scanner"
 )
 
-// 前台浏览用到的数量上限，与 docs/05-api.md 第 5 节一致。
+// 前台浏览用到的数量上限。
 const (
 	rowSize     = 20 // 首页每行
 	topSize     = 10 // 片库高分

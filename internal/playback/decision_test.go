@@ -24,7 +24,7 @@ func policyOf(remux, audio, video bool) auth.Policy {
 	return p
 }
 
-// TestDecisionTable 把 docs/07-playback.md 4.5 与第 11 节的每一行固定下来。
+// TestDecisionTable 验证不同片源、浏览器能力和账户权限下的播放决策。
 func TestDecisionTable(t *testing.T) {
 	all, noVideo, directOnly := policyOf(true, true, true), policyOf(true, true, false), policyOf(false, false, false)
 	capped := all
@@ -62,7 +62,7 @@ func TestDecisionTable(t *testing.T) {
 		need    string // 非空表示应当返回 transcode_required，并指明这一项
 		dropped bool
 	}{
-		// 4.5 示例
+		// 常见片源的播放方式
 		{name: "MP4 H.264+AAC", src: file("mp4", "h264", 8, "", "aac"), caps: chrome, policy: all, want: Direct},
 		{name: "MP4 H.264+AAC 只允许直接播放", src: file("mp4", "h264", 8, "", "aac"), caps: safari, policy: directOnly, want: Direct},
 		{name: "MKV H.264+AAC", src: file("mkv", "h264", 8, "", "aac"), caps: chrome, policy: all, want: Remux},
@@ -76,7 +76,7 @@ func TestDecisionTable(t *testing.T) {
 		{name: "远端 MP4，代理关闭", src: remote, caps: chrome, policy: directOnly, want: Direct},
 		{name: "远端 MKV HEVC+AAC，Safari", src: remoteMKV, caps: safari, policy: all, want: Remux},
 
-		// 第 11 节验收矩阵
+		// 格式、浏览器能力与转码权限的组合
 		{name: "MP4 H.264+AAC，关闭视频转码", src: file("mp4", "h264", 8, "", "aac"), caps: chrome, policy: noVideo, want: Direct},
 		{name: "MKV H.264+AAC，关闭视频转码", src: file("mkv", "h264", 8, "", "aac"), caps: chrome, policy: noVideo, want: Remux},
 		{name: "MKV H.264+AC-3，支持 AC-3", src: file("mkv", "h264", 8, "", "ac3"), caps: safari, policy: noVideo, want: Remux},
@@ -92,7 +92,7 @@ func TestDecisionTable(t *testing.T) {
 		{name: "远端 HLS，原生支持", src: hls, caps: Capabilities{Containers: []string{"mp4", "hls-native"}}, policy: directOnly, want: Direct},
 		{name: "远端 HLS，都不支持", src: hls, caps: Capabilities{Containers: []string{"mp4"}}, policy: all, want: Remux},
 
-		// 4.1、4.2 的其余条件
+		// 编码、画质、网络与权限的边界情况
 		{name: "WebM VP9+Opus", src: file("webm", "vp9", 8, "", "opus"), caps: chrome, policy: directOnly, want: Direct},
 		{name: "WebM，不能直出时 VP9 不复制进 fMP4", src: file("webm", "vp9", 8, "", "opus"), caps: Capabilities{Containers: []string{"mp4"}, Video: []VideoCap{{Codec: "vp9", MaxBitDepth: 8}}, Audio: []string{"opus"}}, policy: all, want: Video},
 		{name: "MKV 里的 VP9 不能原样复制", src: file("mkv", "vp9", 8, "", "opus"), caps: chrome, policy: all, want: Video},
@@ -111,7 +111,7 @@ func TestDecisionTable(t *testing.T) {
 		{name: "只允许直接播放时的 MKV", src: file("mkv", "h264", 8, "", "aac"), caps: chrome, policy: directOnly, need: "remux"},
 		{name: "只允许重新封装时的 DTS", src: file("mkv", "h264", 8, "", "dts"), caps: chrome, policy: policyOf(true, false, false), need: "audio"},
 
-		// 4.4 自动降级
+		// 播放失败后的自动降级
 		{name: "直接播放失败后", src: file("mp4", "h264", 8, "", "aac"), caps: chrome, policy: all, choice: Choice{HasFailed: true, FailedMode: Direct}, want: Remux},
 		{name: "重新封装失败后", src: file("mkv", "h264", 8, "", "aac"), caps: chrome, policy: all, choice: Choice{HasFailed: true, FailedMode: Remux}, want: Audio},
 		{name: "音频转码失败后", src: file("mkv", "h264", 8, "", "dts"), caps: chrome, policy: all, choice: Choice{HasFailed: true, FailedMode: Audio}, want: Video},
