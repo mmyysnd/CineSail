@@ -24,6 +24,7 @@ function consolePage(
     | 'Overview'
     | 'Libraries'
     | 'Users'
+    | 'Playback'
     | 'Plugins'
     | 'Activity'
     | 'Settings',
@@ -89,6 +90,7 @@ export const routes: RouteRecordRaw[] = [
       { path: '', name: 'console-overview', component: consolePage('Overview') },
       { path: 'libraries', name: 'console-libraries', component: consolePage('Libraries') },
       { path: 'users', name: 'console-users', component: consolePage('Users') },
+      { path: 'playback', name: 'console-playback', component: consolePage('Playback') },
       { path: 'plugins', name: 'console-plugins', component: consolePage('Plugins') },
       { path: 'activity', name: 'console-activity', component: consolePage('Activity') },
       { path: 'settings', name: 'console-settings', component: consolePage('Settings') },

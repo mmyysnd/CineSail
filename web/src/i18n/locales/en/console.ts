@@ -1,10 +1,11 @@
-// Console copy: shell, console sign-in, overview, libraries, users, settings. Loaded only when /console is opened.
+// Console copy: shell, console sign-in, overview, libraries, users, playback, plugins, activity, settings. Loaded only when /console is opened.
 const messages = {
   'c.badge': 'Console',
   'c.navLabel': 'Console navigation',
   'c.nav.overview': 'Overview',
   'c.nav.libraries': 'Libraries',
   'c.nav.users': 'Users',
+  'c.nav.playback': 'Playback',
   'c.nav.settings': 'Settings',
   'c.backToSite': 'Back to site',
   'c.role.admin': 'Administrator',
@@ -356,6 +357,10 @@ const messages = {
   'c.user.created': 'User {name} created',
   'c.user.saved': 'Changes saved',
   'c.user.removed': 'User deleted',
+
+  'c.pb.title': 'Playback',
+  'c.pb.sub': 'Transcoding, hardware acceleration and cache. Changes apply as soon as they are saved.',
+  'c.pb.leaveD': 'Your changes are not saved yet. They will be lost if you leave.',
 
   'c.set.title': 'Settings',
   'c.set.sub': 'Changes apply as soon as they are saved. No restart needed.',

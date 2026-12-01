@@ -285,7 +285,7 @@ export async function languages({ page, check }) {
   await page.goto('/')
   const detailURL = await page.locator('a.card[href^="/item/"]').first().getAttribute('href')
   const libURL = await page.locator('.nav-tabs a').filter({ hasText: 'Films' }).getAttribute('href')
-  const routes = [[libURL, '.grid .card'], [detailURL, 'article.detail h1'], ['/search?q=Signal', '.grid .card'], ['/me/favorites', '.empty'], ['/me/history', '.empty'], ['/me/password', 'form input'], ['/unknown-stage13-page', '.empty'], ['/console', '.board .mod h2'], ['/console/libraries', '.libcard h2'], ['/console/users', 'button.ur'], ['/console/plugins', '.plug h2'], ['/console/settings', 'input[readonly]'], ['/console/activity', '.board .mod h2']]
+  const routes = [[libURL, '.grid .card'], [detailURL, 'article.detail h1'], ['/search?q=Signal', '.grid .card'], ['/me/favorites', '.empty'], ['/me/history', '.empty'], ['/me/password', 'form input'], ['/unknown-stage13-page', '.empty'], ['/console', '.board .mod h2'], ['/console/libraries', '.libcard h2'], ['/console/users', 'button.ur'], ['/console/playback', 'input[readonly]'], ['/console/plugins', '.plug h2'], ['/console/settings', 'input[readonly]'], ['/console/activity', '.board .mod h2']]
   for (const [lang, theme] of [['zh-CN', 'light'], ['en', 'dark']]) {
     await page.goto('/')
     await pickLanguage(page, lang)

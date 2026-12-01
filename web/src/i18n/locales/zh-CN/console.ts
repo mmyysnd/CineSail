@@ -1,10 +1,11 @@
-// 管理后台文案：外壳、控制台登录、概览、媒体分类、用户、设置。只在进入 /console 时加载。
+// 管理后台文案：外壳、控制台登录、概览、媒体分类、用户、播放设置、插件、活动、设置。只在进入 /console 时加载。
 const messages = {
   'c.badge': '控制台',
   'c.navLabel': '后台导航',
   'c.nav.overview': '概览',
   'c.nav.libraries': '媒体分类',
   'c.nav.users': '用户',
+  'c.nav.playback': '播放设置',
   'c.nav.settings': '设置',
   'c.backToSite': '返回前台',
   'c.role.admin': '管理员',
@@ -334,6 +335,10 @@ const messages = {
   'c.user.created': '已创建用户 {name}',
   'c.user.saved': '更改已保存',
   'c.user.removed': '用户已删除',
+
+  'c.pb.title': '播放设置',
+  'c.pb.sub': '转码、硬件加速与缓存设置。更改会在保存后立即生效，无需重启服务。',
+  'c.pb.leaveD': '有改动还没有保存，离开后这些改动会丢失。',
 
   'c.set.title': '设置',
   'c.set.sub': '更改会在保存后立即生效，无需重启服务。',

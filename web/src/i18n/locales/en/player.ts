@@ -64,13 +64,13 @@ const messages: Messages<typeof base> = {
     'To troubleshoot: make sure the file is still on the server, the media folder is mounted, or the remote address in the .strm file still works. Then rescan the library in the Console.',
   'pl.hint.policy': 'To troubleshoot: check this account’s playback settings under Users in the Console.',
   'pl.hint.busy':
-    'To troubleshoot: the Console overview shows what is playing now. Concurrent transcodes and the cache limit are under Transcoding in Settings.',
+    'To troubleshoot: the Console overview shows what is playing now. Concurrent transcodes and the cache limit are under Transcoding in Playback.',
   'pl.hint.streams':
     'To troubleshoot: adjust this account’s simultaneous streams under Users in the Console.',
   'pl.hint.ffmpeg':
     'To troubleshoot: FFmpeg was not found on the server. Install it and restart CineSail. The About section of Console Settings shows the detected version.',
   'pl.hint.transcode':
-    'To troubleshoot: the cause is recorded in the server log. Try switching to software-only encoding under Transcoding in Console Settings.',
+    'To troubleshoot: the cause is recorded in the server log. Try switching to software-only encoding under Transcoding in Console Playback.',
   'pl.hint.unsupported':
     'To troubleshoot: the media information of this file cannot be read. Run “Re-read everything” for its library in the Console.',
   'pl.subSearch': 'Search subtitles online',

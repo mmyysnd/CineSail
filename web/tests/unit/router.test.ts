@@ -8,6 +8,12 @@ describe('router', () => {
     expect(router.resolve('/').name).toBe('home')
   })
 
+  it('resolves console playback and settings routes', () => {
+    const router = createAppRouter(createMemoryHistory(), false)
+    expect(router.resolve('/console/playback').name).toBe('console-playback')
+    expect(router.resolve('/console/settings').name).toBe('console-settings')
+  })
+
   it('shows the not-found page for unknown addresses and keeps the address', async () => {
     const router = createAppRouter(createMemoryHistory(), false)
     await router.push('/no/such/page')

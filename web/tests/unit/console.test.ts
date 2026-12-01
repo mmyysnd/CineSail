@@ -176,6 +176,7 @@ describe('activity entries', () => {
     expect(activityText(entry('settings.changed', { sections: ['access', 'site'] }))).toBe(
       '设置已更新：访问、站点',
     )
+    expect(activityText(entry('settings.changed', { sections: ['transcode'] }))).toBe('设置已更新：转码')
     expect(activityText(entry('settings.changed', { sections: ['guest'] }))).toBe('设置已更新：访客播放设置')
     // 以后的版本多出来的模块名认不出时，只说"设置已更新"。
     expect(activityText(entry('settings.changed', { sections: ['future'] }))).toBe('设置已更新')

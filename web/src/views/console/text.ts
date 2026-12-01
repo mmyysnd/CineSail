@@ -391,7 +391,7 @@ export function togglePolicy(policy: PlaybackPolicy, key: PolicySwitch, on: bool
   return next
 }
 
-/** 设置页模块的名称（活动记录里写"改了哪一块"）。 */
+/** 设置与播放设置模块的名称（活动记录里写"改了哪一块"）。 */
 const sectionNames: Record<string, MessageKey> = {
   site: 'c.set.site',
   access: 'c.set.access',

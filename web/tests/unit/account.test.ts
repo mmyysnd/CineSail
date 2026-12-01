@@ -54,15 +54,20 @@ describe('console routes', () => {
       expect(routeRedirect(visitor, '/console/libraries', '/console/libraries?new=1')).toBe(
         '/console/login?next=%2Fconsole%2Flibraries%3Fnew%3D1',
       )
+      expect(routeRedirect(visitor, '/console/playback')).toBe('/console/login?next=%2Fconsole%2Fplayback')
       expect(routeRedirect(visitor, '/console/login')).toBeUndefined()
     }
   })
   it('lets an administrator in and skips the sign-in page', () => {
     expect(routeRedirect(admin, '/console')).toBeUndefined()
     expect(routeRedirect(admin, '/console/libraries')).toBeUndefined()
+    expect(routeRedirect(admin, '/console/playback')).toBeUndefined()
     expect(routeRedirect(admin, '/console/login')).toBe('/console')
     expect(routeRedirect(admin, '/console/login', '/console/login', '/console/libraries')).toBe(
       '/console/libraries',
+    )
+    expect(routeRedirect(admin, '/console/login', '/console/login', '/console/playback')).toBe(
+      '/console/playback',
     )
   })
   it('asks for a new password before the console when the password is temporary', () => {
@@ -71,6 +76,7 @@ describe('console routes', () => {
   })
   it('only returns to addresses inside the console after signing in', () => {
     expect(consoleNext('/console/libraries?new=1')).toBe('/console/libraries?new=1')
+    expect(consoleNext('/console/playback')).toBe('/console/playback')
     expect(consoleNext('/console')).toBe('/console')
     for (const raw of [
       undefined,
