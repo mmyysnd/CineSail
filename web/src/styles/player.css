@@ -414,6 +414,15 @@
   padding: 6px;
   right: 14px !important;
   bottom: 72px !important;
+  /* Artplayer 按“行数 × 35px”给面板写死一个高度，没算这里更高的行和上下留白，
+     内容装不下，只有两项时也会出滚动条。高度改为跟着内容走，只在超过上限时才滚动；
+     上限再按画面高度收一收（留出底部的 72px 和顶上一个边距），横着拿的手机也不会顶出画面。 */
+  height: auto !important;
+  max-height: min(var(--art-settings-max-height), calc(100% - 72px - var(--art-padding))) !important;
+}
+/* Artplayer 在手机上把面板上限压到 180px；这里播放器占满整个屏幕，和电脑上用同一个上限。 */
+.pl .art-video-player.art-mobile {
+  --art-settings-max-height: 360px;
 }
 .pl .art-setting-item {
   border-radius: 11px;
@@ -437,6 +446,19 @@
 .pl .art-setting-item.art-current,
 .pl .art-setting-item .art-icon-check {
   color: var(--accent);
+}
+/* 右键菜单：每一行和设置面板的行用同一套规格——圆角高亮缩在面板的留白里，行与行之间不画分隔线。 */
+.pl .art-contextmenus {
+  padding: 6px !important;
+}
+.pl .art-contextmenus .art-contextmenu {
+  border-bottom: 0 !important;
+  border-radius: 11px;
+  padding: 10px !important;
+  font-weight: 500;
+}
+.pl .art-contextmenus .art-contextmenu:hover {
+  background-color: var(--pl-fill-10) !important;
 }
 .pl .art-subtitle {
   font-weight: 600;

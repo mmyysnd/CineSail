@@ -251,6 +251,8 @@ onMounted(() => {
   const player = art
   topHost.value = top
   playerHost.value = player.template.$player
+  // 右键菜单里不放播放器库自带的版本信息一项。手机上没有右键菜单，这一项本来就不存在。
+  if (player.contextmenu.version) player.contextmenu.remove('version')
   // 整个页面就是播放器：不用先点一下，快捷键就能用。
   const focus = () => {
     ;(player as unknown as { isFocus: boolean }).isFocus = true
