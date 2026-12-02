@@ -195,7 +195,7 @@ Serve from the root of a domain, not a subpath such as `/cinesail/`. Verify that
 
 ## Plugins
 
-Trusted plugins can supply metadata, artwork, subtitles, source resolvers and player controls. Upload, configure and enable them in the console. See the [plugin specification](docs/plugin-spec.md).
+CineSail does not preinstall plugins. Trusted plugins can supply metadata, artwork, subtitles, source resolvers and player controls. Upload, configure and enable them in the console as needed. See the [plugin specification](docs/plugin-spec.md).
 
 ## Documentation and license
 
