@@ -472,6 +472,12 @@
 .pl .art-mask {
   display: none !important;
 }
+/* 播放器自带的缓冲转圈算画面的一部分：排在字幕之上、加载层（.pl-load）之下。
+   加载层盖着画面时只看得到它自己的那个转圈，淡出后缓冲转圈才随画面一起露出来；
+   全屏里看不到加载层，换集时仍由这个转圈提示。 */
+.pl .art-video-player .art-loading {
+  z-index: 25;
+}
 
 @media (max-width: 820px) {
   .pl-mode i {
