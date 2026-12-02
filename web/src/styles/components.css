@@ -1070,8 +1070,14 @@ a.card.ranked:focus-visible .rank {
   color: var(--text-3);
 }
 @media (max-width: 820px) {
+  /* 导航栏向下滚动时会滑走（NavBar.vue 的 .nav.away）：筛选条跟着贴到最上面，不在原处空出一条。
+     时长与曲线同导航栏的滑动一致，两者贴在一起移动。 */
   .fbar {
     gap: 8px;
+    transition: top 0.38s var(--ease);
+  }
+  .nav.away ~ .view .fbar {
+    top: 0;
   }
 }
 
