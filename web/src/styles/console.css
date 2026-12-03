@@ -613,6 +613,8 @@
   border-radius: 12px;
   box-shadow: var(--c-fan-shadow);
   transition: transform 0.5s var(--ease-out);
+  /* 海报叠在整卡按钮上方，自己不接收点击，点到海报等于点卡片。 */
+  pointer-events: none;
 }
 .console .fan img:nth-child(1) {
   left: calc(50% - 56px);
