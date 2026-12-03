@@ -90,6 +90,20 @@ func (m *Manager) storageDelete(ctx context.Context, id, key string) error {
 	return err
 }
 
+// ClearCache 清掉这些插件放在 cs.cache 里的全部内容，cs.storage 里的不动。
+// 管理员"重新读取全部信息"时使用：缓存着的查询结果不清掉，重新刮削拿到的还是旧答案。
+func (m *Manager) ClearCache(ctx context.Context, ids []string) error {
+	if m == nil {
+		return nil
+	}
+	for _, id := range ids {
+		if _, err := m.opts.Database.Write.ExecContext(ctx, "DELETE FROM plugin_storage WHERE plugin_id=? AND substr(key,1,2)='c:'", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (m *Manager) storageKeys(ctx context.Context, id, prefix string) ([]string, error) {
 	rows, err := m.opts.Database.Read.QueryContext(ctx, "SELECT key FROM plugin_storage WHERE plugin_id=? AND substr(key,1,?)=? AND expires_at IS NULL ORDER BY key", id, len([]rune(prefix)), prefix)
 	if err != nil {

@@ -6,12 +6,14 @@ import Btn from '@/components/base/Btn.vue'
 import Confirm from '@/components/base/Confirm.vue'
 import Field from '@/components/base/Field.vue'
 import Icon from '@/components/base/Icon.vue'
+import NumberInput from '@/components/base/NumberInput.vue'
 import SelectInput from '@/components/base/SelectInput.vue'
 import Switch from '@/components/base/Switch.vue'
 import ErrorState from '@/components/media/ErrorState.vue'
 import { t } from '@/i18n'
 import ConsolePage from './ConsolePage.vue'
-import { useSettingsForm, type SettingKey } from './settings'
+import PresetNumber from './PresetNumber.vue'
+import { numberRange, useSettingsForm, type SettingKey } from './settings'
 
 type Section = 'transcode'
 
@@ -33,6 +35,8 @@ const hardwareNames: Record<HardwareKind, string> = {
 /** 改了硬件加速之后服务器要重新检测一遍：每隔这么久看一次结果，最多看这么多次。 */
 const DETECT_POLL_MS = 2000
 const DETECT_POLLS = 30
+/** 缓存上限的单位，各语言写法相同。 */
+const GIGABYTES = 'GB'
 
 const loaded = ref(false)
 const loading = ref(false)
@@ -40,23 +44,11 @@ const error = shallowRef<unknown>(null)
 const controller = new AbortController()
 let detectTimer: ReturnType<typeof setTimeout> | undefined
 
-const {
-  saved,
-  draft,
-  info,
-  saving,
-  applyState,
-  isDirty,
-  revert,
-  save,
-  leaveOpen,
-  leave,
-  numberOptions,
-  numberModel,
-} = useSettingsForm<Section>({
-  sections,
-  onSaved: () => watchDetection(),
-})
+const { saved, draft, info, saving, fieldErrors, applyState, isDirty, revert, save, leaveOpen, leave } =
+  useSettingsForm<Section>({
+    sections,
+    onSaved: () => watchDetection(),
+  })
 
 async function load() {
   loading.value = true
@@ -96,15 +88,12 @@ const hwOptions = computed(() => {
     { value: 'none' as const, label: t('c.set.hw.none') },
   ]
 })
-const maxVideo = numberModel('transcode.max_video')
-const maxVideoOptions = computed(() =>
-  numberOptions('transcode.max_video', [0, 1, 2, 3, 4, 6], (n) =>
-    n ? String(n) : t('c.set.autoN', { n: info.value?.hardware.autoVideoLimit ?? 1 }),
-  ),
-)
-const cacheLimit = numberModel('transcode.cache_limit_gb')
-const cacheOptions = computed(() =>
-  numberOptions('transcode.cache_limit_gb', [10, 20, 50, 100], (n) => `${n} GB`),
+// "自动"后面写出按这台服务器的硬件算出来的数；另有一项"自定义"可以直接填数字。
+const maxVideoPresets = computed(() =>
+  [0, 1, 2, 3, 4, 6].map((n) => ({
+    value: n,
+    label: n ? String(n) : t('c.set.autoN', { n: info.value?.hardware.autoVideoLimit ?? 1 }),
+  })),
 )
 
 // ── 硬件加速的检测结果
@@ -151,8 +140,14 @@ const hardwareNote = computed<{ text: string; warn: boolean }>(() => {
           <Field v-slot="attrs" :label="t('c.set.hw')">
             <SelectInput v-model="draft['transcode.hwaccel']" v-bind="attrs" :options="hwOptions" />
           </Field>
-          <Field v-slot="attrs" :label="t('c.set.maxVideo')">
-            <SelectInput v-model="maxVideo" v-bind="attrs" :options="maxVideoOptions" />
+          <Field v-slot="attrs" :label="t('c.set.maxVideo')" :error="fieldErrors['transcode.max_video']">
+            <PresetNumber
+              v-model="draft['transcode.max_video']"
+              v-bind="{ ...attrs, ...numberRange('transcode.max_video') }"
+              :presets="maxVideoPresets"
+              :label="t('c.set.maxVideo')"
+              @update:model-value="delete fieldErrors['transcode.max_video']"
+            />
           </Field>
         </div>
         <p class="mod-hint" :class="{ warn: hardwareNote.warn }" aria-live="polite">
@@ -162,8 +157,17 @@ const hardwareNote = computed<{ text: string; warn: boolean }>(() => {
           <Field v-slot="attrs" :label="t('c.set.cacheDir')" :hint="t('c.set.deployOnly')">
             <input class="input mono" v-bind="attrs" :value="info.cacheDir" readonly />
           </Field>
-          <Field v-slot="attrs" :label="t('c.set.cacheLimit')">
-            <SelectInput v-model="cacheLimit" v-bind="attrs" :options="cacheOptions" />
+          <Field
+            v-slot="attrs"
+            :label="t('c.set.cacheLimit')"
+            :error="fieldErrors['transcode.cache_limit_gb']"
+          >
+            <NumberInput
+              v-model="draft['transcode.cache_limit_gb']"
+              v-bind="{ ...attrs, ...numberRange('transcode.cache_limit_gb') }"
+              :unit="GIGABYTES"
+              @update:model-value="delete fieldErrors['transcode.cache_limit_gb']"
+            />
           </Field>
         </div>
         <div class="set-row">

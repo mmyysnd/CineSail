@@ -132,8 +132,11 @@ async function refresh() {
   }
 }
 
+// 两个来源分开写：只有"开没开""是哪个插件"真的变了才重新载入。
+// 合成一个返回数组的函数时，列表每次刷新（换了一批对象）都会被当成变化，
+// 把正在填的表单清掉重来，展开着的下拉也跟着收起。
 watch(
-  () => [open.value, props.plugin?.id] as const,
+  [open, () => props.plugin?.id] as const,
   ([isOpen, id]) => {
     clearInterval(timer)
     if (!isOpen || !id) return

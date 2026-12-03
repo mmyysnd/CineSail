@@ -147,7 +147,9 @@ func TestPluginsFillGapsWithoutTouchingMediaFolders(t *testing.T) {
 		}
 		return strings.Join(names, ",")
 	}
-	check := func(stage string) {
+	// knownTagline 是 Known 这一部期望的短评：平时已有简介的条目不再询问元数据插件，所以为空；
+	// 重新读取全部信息之后，全部条目都重新询问，本地没写的短评由排在前面的插件补上。
+	check := func(stage, knownTagline string) {
 		t.Helper()
 		bare := read("Bare.Film.2001.mkv")
 		data := filepath.Join(d.DataDir, "metadata")
@@ -166,7 +168,7 @@ func TestPluginsFillGapsWithoutTouchingMediaFolders(t *testing.T) {
 		}
 		// NFO 与本地图片永远优先：已有简介的条目不再询问元数据插件，缺的背景图由海报插件补上。
 		known := read("Known (1999)")
-		if known.title != "Known Local" || known.overview != "Local plot" || known.tagline != "" || known.source != "nfo" || !strings.HasSuffix(known.poster, "poster.jpg") || !inside(data, known.backdrop) {
+		if known.title != "Known Local" || known.overview != "Local plot" || known.tagline != knownTagline || known.source != "nfo" || !strings.HasSuffix(known.poster, "poster.jpg") || !inside(data, known.backdrop) || !exists(known.backdrop) {
 			t.Fatalf("%s: local metadata was overridden: %+v", stage, known)
 		}
 		if g := genres("Known Local"); g != "Drama" {
@@ -178,7 +180,7 @@ func TestPluginsFillGapsWithoutTouchingMediaFolders(t *testing.T) {
 			t.Fatalf("%s: a failing plugin blocked the others: %+v", stage, broken)
 		}
 	}
-	check("first pass")
+	check("first pass", "")
 	if asked["/poster.png"] == 0 || asked["/unused.png"] != 1 {
 		t.Fatalf("artwork must only fetch what is missing, first usable candidate per kind: %v", asked)
 	}
@@ -191,17 +193,46 @@ func TestPluginsFillGapsWithoutTouchingMediaFolders(t *testing.T) {
 	if len(asked)+asked["/poster.png"] != requests {
 		t.Fatalf("items were asked again: %v", asked)
 	}
-	// 完全重新扫描会重写条目：插件补过的资料要原样留着。
-	if _, err := e.Scan(ctx, id, true); err != nil {
-		t.Fatal(err)
-	}
-	check("after full rescan")
-	// 文件改动引起的普通重扫同样如此。
+	// 文件改动引起的普通重扫会重写条目：插件补过的资料要原样留着。
 	put(t, filepath.Join(root, "Known (1999)", "movie.nfo"), `<movie><title>Known Local</title><plot>Local plot</plot><genre>Drama</genre><year>1999</year></movie>`)
 	if _, err := e.Scan(ctx, id, false); err != nil {
 		t.Fatal(err)
 	}
-	check("after incremental rescan")
+	check("after incremental rescan", "")
+
+	// 重新读取全部信息：插件此前刮到的资料、下载的图片和询问记录先清掉，条目回到只有本地内容的样子……
+	scraped, backdrop := read("Bare.Film.2001.mkv"), read("Known (1999)").backdrop
+	before = snapshot(t, root)
+	if _, err := e.Scan(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if bare := read("Bare.Film.2001.mkv"); bare.title != "Bare Film" || bare.year != 2001 || bare.source != "filename" || bare.overview != "" || bare.tagline != "" || bare.poster != "" || bare.backdrop != "" || bare.rating != 0 || strings.Contains(bare.ids, "tmdb") {
+		t.Fatalf("a full rescan kept what plugins had scraped: %+v", bare)
+	}
+	if known := read("Known (1999)"); known.title != "Known Local" || known.overview != "Local plot" || known.source != "nfo" || !strings.HasSuffix(known.poster, "poster.jpg") || known.backdrop != "" {
+		t.Fatalf("a full rescan must leave exactly the local metadata: %+v", known)
+	}
+	for _, path := range []string{scraped.poster, scraped.backdrop, backdrop} {
+		if exists(path) {
+			t.Fatalf("a full rescan left a downloaded plugin image behind: %s", path)
+		}
+	}
+	var stored, lookups, credits int
+	if err := d.Read.QueryRow("SELECT (SELECT count(*) FROM items WHERE plugin_meta IS NOT NULL),(SELECT count(*) FROM plugin_lookups),(SELECT count(*) FROM credits)").Scan(&stored, &lookups, &credits); err != nil || stored != 0 || lookups != 0 || credits != 0 {
+		t.Fatalf("a full rescan left plugin records behind: meta=%d lookups=%d credits=%d %v", stored, lookups, credits, err)
+	}
+	// ……再对全部条目重新询问、重新下载，覆盖旧结果。媒体文件夹始终不动。
+	posters, backdrops, portraits := asked["/poster.png"], asked["/back.png"], asked["/ann.png"]
+	if err := e.Enrich(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	check("after full rescan", "First tagline")
+	if asked["/poster.png"] <= posters || asked["/back.png"] <= backdrops || asked["/ann.png"] <= portraits {
+		t.Fatalf("images were not fetched again after a full rescan: %v", asked)
+	}
+	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatal("a full rescan with plugins changed the media folder")
+	}
 }
 
 func TestAnalyzerPluginOverridesFilenameGuessButNotNFO(t *testing.T) {

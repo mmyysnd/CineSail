@@ -11,18 +11,32 @@ import Drawer from '@/components/base/Drawer.vue'
 import Field from '@/components/base/Field.vue'
 import Icon from '@/components/base/Icon.vue'
 import Seg from '@/components/base/Seg.vue'
-import SelectInput from '@/components/base/SelectInput.vue'
 import Switch from '@/components/base/Switch.vue'
 import TextInput from '@/components/base/TextInput.vue'
 import { toast } from '@/components/base/toast'
 import { t } from '@/i18n'
+import { validNumber } from '@/utils/number'
+import PresetNumber from './PresetNumber.vue'
 import SecretDialog from './SecretDialog.vue'
-import { kindIcons, newUserPolicy, policySwitches, togglePolicy, type PolicySwitch } from './text'
+import {
+  kindIcons,
+  newUserPolicy,
+  policyForRole,
+  policySwitches,
+  togglePolicy,
+  type PolicySwitch,
+} from './text'
 
-/** 码率上限的可选值（kbps）；0 是不限制。 */
-const BITRATES = [0, 40_000, 20_000, 8_000, 4_000]
-/** 同时播放设备数的可选值；0 是不限制。 */
+/** 码率上限在界面上按 Mbps 填，存的是 kbps。 */
+const KBPS = 1000
+const MBPS = 'Mbps'
+/** 码率上限的常用值（Mbps）；0 是不限制。 */
+const BITRATES = [0, 40, 20, 8, 4]
+/** 同时播放设备数的常用值；0 是不限制。 */
 const STREAMS = [1, 2, 3, 0]
+/** 选"自定义"时能填的范围，与服务端的校验一致。码率可以带一位小数。 */
+const BITRATE_RANGE = { min: 0.1, max: 1_048_576 }
+const STREAM_RANGE = { min: 1, max: 1024 }
 
 const props = defineProps<{
   /** new 新建用户，edit 编辑用户，guest 访客的播放设置。 */
@@ -68,8 +82,17 @@ const form = reactive<Form>({
 /** 这次打开时的模式与账户：编辑过程中页面的定时刷新不会改写表单。 */
 const shown = ref<'new' | 'edit' | 'guest'>('new')
 const target = ref<Account>()
+/** 第几次打开：每次打开都重新摆出两项数值设置，不带着上一次选的"自定义"。 */
+const visit = ref(0)
 let initial = ''
-const errors = reactive({ displayName: '', username: '', password: '', libraries: '' })
+const errors = reactive({
+  displayName: '',
+  username: '',
+  password: '',
+  libraries: '',
+  bitrate: '',
+  streams: '',
+})
 const failure = ref('')
 const busy = ref(false)
 const discardOpen = ref(false)
@@ -82,7 +105,7 @@ const secret = ref('')
 const body = ref<HTMLElement | null>(null)
 
 const isSelf = computed(() => shown.value === 'edit' && target.value?.id === props.selfId)
-/** 管理员不受播放设置与可见分类的限制，这两组对管理员没有意义。 */
+/** 管理员始终可见全部分类，"可见分类"这一组对管理员没有意义；播放设置对谁都生效。 */
 const limited = computed(() => shown.value === 'guest' || form.role === 'user')
 
 function snapshot(): string {
@@ -102,6 +125,7 @@ const dirty = computed(() => snapshot() !== initial)
 watch(open, (now) => {
   if (!now) return
   shown.value = props.mode
+  visit.value++
   const account = props.mode === 'edit' ? props.account : undefined
   target.value = account
   const policy = props.mode === 'guest' ? props.guest?.policy : account?.policy
@@ -116,7 +140,7 @@ watch(open, (now) => {
   form.scope = visible === 'all' ? 'all' : 'some'
   // 已经移除的分类不再出现在选择里。
   form.libraries = visible === 'all' ? [] : visible.filter((id) => known.has(id))
-  errors.displayName = errors.username = errors.password = errors.libraries = ''
+  clearErrors()
   failure.value = ''
   initial = snapshot()
   void nextTick(() => body.value?.parentElement?.scrollTo({ top: 0 }))
@@ -148,29 +172,35 @@ const scopes = computed(() => [
 
 function setSwitch(key: PolicySwitch, on: boolean) {
   form.policy = togglePolicy(form.policy, key, on)
+  // 关掉视频转码时码率上限回到"不限制"，原来的提示也就不成立了。
+  if (!form.policy.videoTranscode) errors.bitrate = ''
 }
 
-function numberOptions(values: number[], current: number, label: (n: number) => string) {
-  // 用别的办法（恢复的备份、以后的版本）存进来的数值也要能显示出来，不被悄悄改掉。
-  const all = values.includes(current) ? values : [...values, current]
-  return all.map((value) => ({ value: String(value), label: label(value) }))
+/** 亲手换了角色：播放设置还是原角色的默认值时，跟着换成新角色的默认值。 */
+function onRole(role: 'admin' | 'user') {
+  form.policy = policyForRole(form.policy, role === 'admin' ? 'user' : 'admin', role)
 }
 
-const bitrateOptions = computed(() =>
-  numberOptions(BITRATES, form.policy.maxBitrateKbps, (n) =>
-    n ? t('c.user.mbps', { n: Number((n / 1000).toFixed(1)) }) : t('c.user.noLimit'),
-  ),
+// 两项上限：下拉里是常用值，另有一项"自定义"可以直接填数字；存着的数值不在常用值里时显示为"自定义"。
+const bitratePresets = computed(() =>
+  BITRATES.map((n) => ({ value: n, label: n ? t('c.user.mbps', { n }) : t('c.user.noLimit') })),
 )
-const streamOptions = computed(() =>
-  numberOptions(STREAMS, form.policy.maxStreams, (n) => (n ? String(n) : t('c.user.noLimit'))),
+const streamPresets = computed(() =>
+  STREAMS.map((n) => ({ value: n, label: n ? String(n) : t('c.user.noLimit') })),
 )
 const bitrate = computed({
-  get: () => String(form.policy.maxBitrateKbps),
-  set: (value: string) => (form.policy.maxBitrateKbps = Number(value)),
+  get: () => form.policy.maxBitrateKbps / KBPS,
+  set: (value: number) => {
+    form.policy.maxBitrateKbps = Math.round(value * KBPS)
+    errors.bitrate = ''
+  },
 })
 const streams = computed({
-  get: () => String(form.policy.maxStreams),
-  set: (value: string) => (form.policy.maxStreams = Number(value)),
+  get: () => form.policy.maxStreams,
+  set: (value: number) => {
+    form.policy.maxStreams = value
+    errors.streams = ''
+  },
 })
 
 function toggleLibrary(id: number) {
@@ -213,7 +243,7 @@ async function focusInvalid() {
 }
 
 function validate(): boolean {
-  errors.displayName = errors.username = errors.password = errors.libraries = ''
+  clearErrors()
   if (shown.value !== 'guest') {
     const display = [...form.displayName.trim()].length
     // 新建时显示名称可以留空，留空就用用户名。
@@ -224,7 +254,19 @@ function validate(): boolean {
   }
   if (limited.value && form.scope === 'some' && !form.libraries.length)
     errors.libraries = t('c.user.libsNone')
-  return !errors.displayName && !errors.username && !errors.password && !errors.libraries
+  const { maxBitrateKbps, maxStreams } = form.policy
+  if (
+    !validNumber(maxBitrateKbps, { min: BITRATE_RANGE.min * KBPS, max: BITRATE_RANGE.max * KBPS, special: 0 })
+  )
+    errors.bitrate = t('c.num.err.dec', BITRATE_RANGE)
+  if (!validNumber(maxStreams, { ...STREAM_RANGE, special: 0 }))
+    errors.streams = t('c.num.err.int', STREAM_RANGE)
+  return !Object.values(errors).some(Boolean)
+}
+
+function clearErrors() {
+  errors.displayName = errors.username = errors.password = errors.libraries = ''
+  errors.bitrate = errors.streams = ''
 }
 
 function applyServerErrors(reason: unknown): boolean {
@@ -265,8 +307,8 @@ async function save() {
         patch.role = form.role
         patch.disabled = form.disabled
       }
-      // 管理员的播放设置不生效，保持原样：以后改回普通用户时还是原来的设置。
-      if (form.role === 'user') patch.policy = policyToSave()
+      // 管理员的播放设置同样生效；其中的可见分类对管理员不起作用，原样带回去，改回普通用户时沿用。
+      patch.policy = policyToSave()
       await updateUser(target.value.id, patch)
       toast(t('c.user.saved'))
       emit('saved')
@@ -371,68 +413,84 @@ async function remove() {
         </Field>
         <div class="field" role="group" :aria-label="t('c.user.role')">
           <span>{{ t('c.user.role') }}</span>
-          <Seg v-model="form.role" :options="roles" :label="t('c.user.role')" :disabled="busy || isSelf" />
+          <Seg
+            v-model="form.role"
+            :options="roles"
+            :label="t('c.user.role')"
+            :disabled="busy || isSelf"
+            @pick="onRole"
+          />
           <em v-if="isSelf">{{ t('c.user.selfRole') }}</em>
           <em v-else-if="form.role === 'admin'">{{ t('c.user.adminNote') }}</em>
         </div>
       </section>
 
-      <template v-if="limited">
-        <section class="dr-g">
-          <h3>{{ t('c.user.playback') }}</h3>
-          <div v-for="item in policySwitches" :key="item.key" class="set-row">
-            <span class="set-ic"><Icon :name="item.icon" :size="18" /></span>
-            <div>
-              <b>{{ t(item.label) }}</b><span>{{ t(item.desc) }}</span>
-            </div>
-            <Switch
-              :model-value="form.policy[item.key]"
-              :label="t(item.label)"
-              :disabled="busy"
-              @update:model-value="setSwitch(item.key, $event)"
-            />
+      <section class="dr-g">
+        <h3>{{ t('c.user.playback') }}</h3>
+        <div v-for="item in policySwitches" :key="item.key" class="set-row">
+          <span class="set-ic"><Icon :name="item.icon" :size="18" /></span>
+          <div>
+            <b>{{ t(item.label) }}</b><span>{{ t(item.desc) }}</span>
           </div>
-          <div class="two">
-            <Field
-              v-slot="attrs"
+          <Switch
+            :model-value="form.policy[item.key]"
+            :label="t(item.label)"
+            :disabled="busy"
+            @update:model-value="setSwitch(item.key, $event)"
+          />
+        </div>
+        <div class="two">
+          <Field
+            v-slot="attrs"
+            :label="t('c.user.bitrate')"
+            :hint="form.policy.videoTranscode ? undefined : t('c.user.bitrateOff')"
+            :error="errors.bitrate"
+          >
+            <PresetNumber
+              :key="visit"
+              v-model="bitrate"
+              v-bind="{ ...attrs, ...BITRATE_RANGE }"
+              :presets="bitratePresets"
               :label="t('c.user.bitrate')"
-              :hint="form.policy.videoTranscode ? undefined : t('c.user.bitrateOff')"
-            >
-              <SelectInput
-                v-model="bitrate"
-                v-bind="attrs"
-                :options="bitrateOptions"
-                :disabled="busy || !form.policy.videoTranscode"
-              />
-            </Field>
-            <Field v-slot="attrs" :label="t('c.user.streams')">
-              <SelectInput v-model="streams" v-bind="attrs" :options="streamOptions" :disabled="busy" />
-            </Field>
-          </div>
-        </section>
+              :decimals="1"
+              :unit="MBPS"
+              :disabled="busy || !form.policy.videoTranscode"
+            />
+          </Field>
+          <Field v-slot="attrs" :label="t('c.user.streams')" :error="errors.streams">
+            <PresetNumber
+              :key="visit"
+              v-model="streams"
+              v-bind="{ ...attrs, ...STREAM_RANGE }"
+              :presets="streamPresets"
+              :label="t('c.user.streams')"
+              :disabled="busy"
+            />
+          </Field>
+        </div>
+      </section>
 
-        <section class="dr-g">
-          <h3>{{ t('c.user.libraries') }}</h3>
-          <Seg v-model="form.scope" :options="scopes" :label="t('c.user.libraries')" :disabled="busy" />
-          <template v-if="form.scope === 'some'">
-            <div v-if="libraries.length" class="chips wrap" role="group" :aria-label="t('c.user.libraries')">
-              <Chip
-                v-for="library in libraries"
-                :key="library.id"
-                :on="form.libraries.includes(library.id)"
-                :icon="kindIcons[library.kind]"
-                :disabled="busy"
-                @click="toggleLibrary(library.id)"
-              >
-                {{ library.name }}
-              </Chip>
-            </div>
-            <p v-if="errors.libraries" class="hint err" role="alert">{{ errors.libraries }}</p>
-            <p v-else-if="!libraries.length" class="hint">{{ t('c.user.libsEmpty') }}</p>
-            <p v-else class="hint">{{ t('c.user.libsHint') }}</p>
-          </template>
-        </section>
-      </template>
+      <section v-if="limited" class="dr-g">
+        <h3>{{ t('c.user.libraries') }}</h3>
+        <Seg v-model="form.scope" :options="scopes" :label="t('c.user.libraries')" :disabled="busy" />
+        <template v-if="form.scope === 'some'">
+          <div v-if="libraries.length" class="chips wrap" role="group" :aria-label="t('c.user.libraries')">
+            <Chip
+              v-for="library in libraries"
+              :key="library.id"
+              :on="form.libraries.includes(library.id)"
+              :icon="kindIcons[library.kind]"
+              :disabled="busy"
+              @click="toggleLibrary(library.id)"
+            >
+              {{ library.name }}
+            </Chip>
+          </div>
+          <p v-if="errors.libraries" class="hint err" role="alert">{{ errors.libraries }}</p>
+          <p v-else-if="!libraries.length" class="hint">{{ t('c.user.libsEmpty') }}</p>
+          <p v-else class="hint">{{ t('c.user.libsHint') }}</p>
+        </template>
+      </section>
 
       <section v-if="shown === 'edit' && !isSelf" class="dr-g">
         <h3>{{ t('c.user.account') }}</h3>

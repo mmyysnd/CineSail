@@ -33,6 +33,9 @@ type Options struct {
 	Changed     func(int64)
 	// Plugins 是插件宿主；为 nil 时扫描与没有插件时完全一样。
 	Plugins *plugin.Manager
+	// InvalidateImages 清掉由这些图片文件派生出的缩略图缓存；为 nil 时跳过。
+	// 完全重新读取删掉插件此前下载的图片后调用。
+	InvalidateImages func(context.Context, []string) error
 }
 
 // Report is persisted after each completed scan; warnings never expose targets.
@@ -44,12 +47,24 @@ type Report struct {
 	Warnings   []Warning `json:"warnings"`
 }
 
+// ScrapeProgress 是扫描结束后在后台进行的刮削（向元数据与海报插件要资料）的进度。
+// 只存在于内存里；发布之后不再修改，每次变化都换一个新的。
+type ScrapeProgress struct {
+	// State 取 queued（已经排队，还没轮到）或 running。
+	State     string `json:"state"`
+	Completed int    `json:"completed"`
+	Total     int    `json:"total"`
+}
+
 // Progress exists only in memory and is safe to poll while scanning.
 type Progress struct {
 	Phase            string `json:"phase"`
 	Completed        int    `json:"completed"`
 	Total            int    `json:"total"`
 	WatchUnavailable bool   `json:"watchUnavailable,omitempty"`
+	// Scrape 不为空表示这个分类的刮削在排队或正在进行。它与扫描阶段无关：
+	// 扫描已经结束、状态回到空闲之后，刮削往往还要进行一阵。
+	Scrape *ScrapeProgress `json:"scrape,omitempty"`
 }
 type runningScan struct {
 	cancel context.CancelFunc
@@ -83,9 +98,12 @@ type Engine struct {
 	wg         sync.WaitGroup
 
 	analysisMu sync.Mutex
-	analysis   map[string]analysis
+	analysis   map[analysisKey]analysis
 	enrichMu   sync.Mutex
 	enrichJobs []enrichJob
+	// enrichRuns 是正在执行的分类补资料任务；rescraping 记着正在完全重新读取的分类。
+	enrichRuns []*enrichRun
+	rescraping map[int64]bool
 	enrichWake chan struct{}
 }
 
@@ -97,7 +115,7 @@ func NewEngine(database *db.DB, store *settings.Store, options Options) *Engine 
 	if options.StartupDelay <= 0 {
 		options.StartupDelay = 60 * time.Second
 	}
-	return &Engine{database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg), pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{}, active: map[int64]runningScan{}, progress: map[int64]Progress{}, wake: make(chan struct{}, 1), enrichWake: make(chan struct{}, 1), watched: map[string]map[int64]bool{}, free: sysinfo.DiskFree, spaceRetry: 30 * time.Second}
+	return &Engine{database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg), pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{}, active: map[int64]runningScan{}, progress: map[int64]Progress{}, wake: make(chan struct{}, 1), enrichWake: make(chan struct{}, 1), rescraping: map[int64]bool{}, watched: map[string]map[int64]bool{}, free: sysinfo.DiskFree, spaceRetry: 30 * time.Second}
 }
 
 // Start restores interrupted scans and watches before accepting file changes.
@@ -249,6 +267,7 @@ func (e *Engine) QueueAll(ctx context.Context) error {
 }
 
 // Cancel waits for an active scan and detaches watches before category deletion.
+// 这个分类排着队或正在进行的刮削也一并停下：文件夹或读取方式变了，接下来的扫描会重新安排。
 func (e *Engine) Cancel(ctx context.Context, id int64) error {
 	e.triggerMu.Lock()
 	defer e.triggerMu.Unlock()
@@ -267,6 +286,9 @@ func (e *Engine) Cancel(ctx context.Context, id int64) error {
 			return ctx.Err()
 		}
 	}
+	if err := e.stopEnrich(ctx, id); err != nil {
+		return err
+	}
 	_, err := e.database.Write.ExecContext(ctx, "UPDATE libraries SET scan_state='idle' WHERE id=?", id)
 	return err
 }
@@ -275,9 +297,10 @@ func (e *Engine) Cancel(ctx context.Context, id int64) error {
 func (e *Engine) Status(id int64) any { e.mu.Lock(); defer e.mu.Unlock(); return e.progress[id] }
 func (e *Engine) Forget(id int64) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	delete(e.suspended, id)
 	delete(e.progress, id)
+	e.mu.Unlock()
+	e.forgetAnalysis(id)
 }
 func (e *Engine) phase(id int64, phase string, completed, total int) {
 	e.mu.Lock()

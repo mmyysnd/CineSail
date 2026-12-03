@@ -15,6 +15,7 @@ import IconBtn from '@/components/base/IconBtn.vue'
 import { fillIcons, strokeIcons, type IconName } from '@/components/base/icons'
 import Logo from '@/components/base/Logo.vue'
 import MenuItem from '@/components/base/MenuItem.vue'
+import NumberInput from '@/components/base/NumberInput.vue'
 import Popover from '@/components/base/Popover.vue'
 import Seg from '@/components/base/Seg.vue'
 import SelectInput from '@/components/base/SelectInput.vue'
@@ -110,6 +111,9 @@ const kinds = computed(() => [
 ])
 const kind = ref<'movie' | 'series' | 'video'>('movie')
 const kind2 = ref<'movie' | 'series' | 'video'>('series')
+const copies = ref(7)
+const cacheSize = ref(20)
+const rate = ref(NaN)
 const swOff = ref(false)
 const swOn = ref(true)
 const chipOn = ref(true)
@@ -341,6 +345,26 @@ const backdrop = `url("${mockArt(212, 'wide')}")`
         </Field>
         <Field :label="g('form.kindOff')">
           <SelectInput v-model="kind" :options="kinds" disabled />
+        </Field>
+        <Field :label="g('form.number')">
+          <NumberInput v-model="copies" :min="1" :max="365" />
+        </Field>
+        <Field :label="g('form.numberUnit')">
+          <NumberInput v-model="cacheSize" :min="1" :max="1048576" :unit="g('form.unitGb')" />
+        </Field>
+        <Field v-slot="f" :label="g('form.numberDec')" :error="g('form.numberErr')">
+          <NumberInput
+            v-model="rate"
+            :min="0.1"
+            :max="1000"
+            :decimals="1"
+            :unit="g('form.unitMbps')"
+            :invalid="f.invalid"
+            :describedby="f.describedby"
+          />
+        </Field>
+        <Field :label="g('form.numberOff')">
+          <NumberInput :model-value="20" :min="1" :max="1048576" :unit="g('form.unitGb')" disabled />
         </Field>
       </div>
 

@@ -300,6 +300,15 @@ export interface ScanProgress {
   watchUnavailable?: boolean
   completed: number
   total: number
+  /** 扫描之后在后台进行的插件刮削；没有在排队或进行时不带这一项。与扫描阶段无关。 */
+  scrape?: ScrapeProgress
+}
+
+/** 插件刮削的进度：queued 是已经排队还没轮到，running 时 completed / total 是已处理与全部条目数。 */
+export interface ScrapeProgress {
+  state: 'queued' | 'running'
+  completed: number
+  total: number
 }
 
 export interface Library extends LibraryRef {
@@ -308,6 +317,11 @@ export interface Library extends LibraryRef {
   watch: boolean
   dailyScan: boolean
   localMeta: boolean
+  /**
+   * 这个分类选用的刮削插件，按优先顺序。没有这一项表示从未单独设置过：使用全部刮削插件。
+   * 里面可能有已经停用或卸载的插件：它们不起作用，重新启用后照旧生效。
+   */
+  scrapers?: string[]
   scanState: 'idle' | 'queued' | 'scanning'
   lastScanAt?: number
   lastScan?: ScanReport
@@ -326,6 +340,8 @@ export interface LibraryInput {
   watch?: boolean
   dailyScan?: boolean
   localMeta?: boolean
+  /** 选用的刮削插件，按优先顺序；不带表示不改。 */
+  scrapers?: string[]
 }
 
 export interface LibraryScanState {
@@ -449,6 +465,18 @@ export interface LibraryList {
   total: number
   /** 每天定时扫描的时间（HH:MM，服务器时区）。 */
   dailyScanTime: string
+  /** 分类可以选用的刮削插件：已启用、并且提供文件识别、元数据或海报，按「插件」页的顺序。 */
+  scraperPlugins: ScraperPlugin[]
+}
+
+/** 分类抽屉「刮削插件」里的一行。 */
+export interface ScraperPlugin {
+  id: string
+  name: PluginText
+  /** 只列与刮削有关的能力：analyzer（文件识别）、metadata（元数据）、artwork（海报）。 */
+  provides: string[]
+  /** 不是 running 的插件可以选用，但暂时不起作用。 */
+  status: PluginStatus
 }
 
 export type TaskName = 'cache_cleanup' | 'db_backup' | 'session_cleanup' | 'media_check' | 'db_optimize'
@@ -638,20 +666,22 @@ export interface SettingValues {
   'site.theme': 'auto' | 'dark' | 'light'
   'access.guest': boolean
   'access.registration': boolean
-  /** 登录有效期（天）；0 表示关闭浏览器即失效。 */
+  /** 登录有效期（天），1–365；0 表示关闭浏览器即失效。 */
   'access.session_days': number
   'transcode.hwaccel': 'auto' | 'none' | HardwareKind
-  /** 同时转码上限；0 表示自动。 */
+  /** 同时转码上限，1–128；0 表示自动。 */
   'transcode.max_video': number
+  /** 转码缓存上限（GB），1–1048576。 */
   'transcode.cache_limit_gb': number
   'transcode.idle_release': boolean
-  /** 远端代理并发；0 表示自动。 */
+  /** 远端代理并发，1–1024。 */
   'network.proxy_concurrency': number
   'network.trusted_proxies': string[]
   'backup.enabled': boolean
   'backup.time': string
+  /** 自动备份保留份数，1–365。 */
   'backup.keep': number
-  /** 观看历史保留天数；0 表示永久。 */
+  /** 观看历史保留天数，1–3650；0 表示永久。 */
   'history.retention_days': number
   'scan.daily_time': string
 }

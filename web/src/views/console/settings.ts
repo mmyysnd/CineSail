@@ -5,6 +5,7 @@ import { saveSettings } from '@/api/console'
 import type { SettingsInfo, SettingsState, SettingValues } from '@/api/types'
 import { toast } from '@/components/base/toast'
 import { t, type MessageKey } from '@/i18n'
+import { validNumber, type NumberRange, type NumberRule } from '@/utils/number'
 
 export type SettingKey = keyof SettingValues
 
@@ -12,8 +13,33 @@ export function cloneSettings(values: SettingValues): SettingValues {
   return JSON.parse(JSON.stringify(values)) as SettingValues
 }
 
-function asText(value: number): string {
-  return String(value)
+/**
+ * 数值设置能存什么，与服务端的校验一致（internal/settings/settings.go）。
+ * special 是"自动""永久"这类特殊值：界面上是下拉里的一项预设，不在自定义能填的范围里。
+ */
+export const numberRules = {
+  'access.session_days': { min: 1, max: 365, special: 0 },
+  'transcode.max_video': { min: 1, max: 128, special: 0 },
+  'transcode.cache_limit_gb': { min: 1, max: 1_048_576 },
+  'network.proxy_concurrency': { min: 1, max: 1024 },
+  'backup.keep': { min: 1, max: 365 },
+  'history.retention_days': { min: 1, max: 3650, special: 0 },
+} as const satisfies Partial<Record<SettingKey, NumberRule>>
+
+/** 一项数值设置在输入框里能填的范围。 */
+export function numberRange(key: keyof typeof numberRules): NumberRange {
+  const { min, max } = numberRules[key]
+  return { min, max }
+}
+
+function numberRule(key: SettingKey): NumberRule | undefined {
+  return (numberRules as Partial<Record<SettingKey, NumberRule>>)[key]
+}
+
+/** 数值设置没填或超出范围时写在它下面的提示；不是数值设置时是空字符串。 */
+function rangeMessage(key: SettingKey): string {
+  const rule = numberRule(key)
+  return rule ? t('c.num.err.int', { min: rule.min, max: rule.max }) : ''
 }
 
 export interface SettingsFormOptions<S extends string> {
@@ -74,6 +100,13 @@ export function useSettingsForm<S extends string>(options: SettingsFormOptions<S
     const values = draft.value
     if (!values || saving.value) return
     clearErrors(section)
+    // 数值项没填或超出范围：就地提示，不提交。
+    for (const key of options.sections[section]) {
+      const rule = numberRule(key)
+      const value = values[key]
+      if (rule && !(typeof value === 'number' && validNumber(value, rule)))
+        fieldErrors[key] = rangeMessage(key)
+    }
     options.validate?.(section, values, fieldErrors)
     if (options.sections[section].some((key) => fieldErrors[key])) return
     options.prepare?.(section, values)
@@ -92,7 +125,8 @@ export function useSettingsForm<S extends string>(options: SettingsFormOptions<S
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === 'validation' && Object.keys(reason.fields).length) {
         for (const key of options.sections[section])
-          if (reason.fields[key]) fieldErrors[key] = t(options.errorKey?.(key) ?? 'c.set.err.value')
+          if (reason.fields[key])
+            fieldErrors[key] = rangeMessage(key) || t(options.errorKey?.(key) ?? 'c.set.err.value')
       } else toast(errorText(reason), 'warn')
     } finally {
       saving.value = undefined
@@ -117,22 +151,6 @@ export function useSettingsForm<S extends string>(options: SettingsFormOptions<S
     if (leavingTo) void router.push(leavingTo.fullPath)
   }
 
-  /** 数字设置的下拉选项。已经存着的值不在常用选项里时也列出来，不悄悄改掉它。 */
-  function numberOptions(key: SettingKey, values: number[], label: (n: number) => string) {
-    const stored = Number(saved.value?.[key] ?? values[0])
-    const all = values.includes(stored) ? values : [...values, stored].sort((a, b) => a - b)
-    return all.map((value) => ({ value: asText(value), label: label(value) }))
-  }
-
-  function numberModel(key: SettingKey) {
-    return computed({
-      get: () => asText(Number(draft.value?.[key] ?? 0)),
-      set: (value: string) => {
-        if (draft.value) Object.assign(draft.value, { [key]: Number(value) })
-      },
-    })
-  }
-
   return {
     saved,
     draft,
@@ -145,7 +163,5 @@ export function useSettingsForm<S extends string>(options: SettingsFormOptions<S
     save,
     leaveOpen,
     leave,
-    numberOptions,
-    numberModel,
   }
 }

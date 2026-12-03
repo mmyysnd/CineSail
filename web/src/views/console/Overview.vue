@@ -81,11 +81,19 @@ async function reloadOverview() {
   }
 }
 
-/** 有扫描结束、有任务执行完、或者分类有增减：统计、活动与最近入库都可能变了。 */
+/** 有扫描或插件刮削结束、有任务执行完、或者分类有增减：统计、活动与最近入库都可能变了。 */
 function settled(before: ConsoleLive, after: ConsoleLive): boolean {
   if (before.scans.length !== after.scans.length) return true
-  const scans = new Map(after.scans.map((scan) => [scan.libraryId, scan.state]))
-  if (before.scans.some((scan) => scan.state !== 'idle' && scans.get(scan.libraryId) !== scan.state))
+  const scans = new Map(after.scans.map((scan) => [scan.libraryId, scan]))
+  if (
+    before.scans.some((scan) => {
+      const current = scans.get(scan.libraryId)
+      return (
+        (scan.state !== 'idle' && current?.state !== scan.state) ||
+        (!!scan.progress?.scrape && !current?.progress?.scrape)
+      )
+    })
+  )
     return true
   const running = new Map(after.tasks.map((task) => [task.name, task.running]))
   return before.tasks.some((task) => task.running && !running.get(task.name))
@@ -493,7 +501,9 @@ async function run(task: TaskState) {
             <IconBtn
               icon="refresh"
               :icon-size="16"
-              :class="{ busy: row.scan.state === 'scanning' }"
+              :class="{
+                busy: row.scan.state === 'scanning' || row.scan.progress?.scrape?.state === 'running',
+              }"
               :label="t('c.scan.run', { name: row.library.name })"
               :disabled="row.scan.state !== 'idle'"
               @click="startScan(row)"

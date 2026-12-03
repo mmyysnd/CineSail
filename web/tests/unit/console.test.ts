@@ -5,9 +5,11 @@ import {
   activityIcon,
   activityText,
   futureLabel,
+  newAdminPolicy,
   newUserPolicy,
   pastLabel,
   policyChips,
+  policyForRole,
   scanPercent,
   scanText,
   scheduleLabel,
@@ -239,5 +241,21 @@ describe('播放设置的开关联动', () => {
     // 默认配置即安全：视频转码与代理转发要管理员自己打开。
     expect(policyChips(newUserPolicy).map((chip) => chip.on)).toEqual([true, true, false, false])
     expect(newUserPolicy).toMatchObject({ maxBitrateKbps: 0, maxStreams: 0, libraries: 'all' })
+  })
+  it('管理员默认四项全开；换角色时还没调过的设置跟着换成新角色的默认值', () => {
+    expect(policyChips(newAdminPolicy).map((chip) => chip.on)).toEqual([true, true, true, true])
+    expect(newAdminPolicy).toMatchObject({ maxBitrateKbps: 0, maxStreams: 0, libraries: 'all' })
+    // 可见分类不跟着角色变：改回普通用户时还要用。
+    expect(policyForRole({ ...newUserPolicy, libraries: [2] }, 'user', 'admin')).toEqual({
+      ...newAdminPolicy,
+      libraries: [2],
+    })
+    expect(policyForRole({ ...newAdminPolicy }, 'admin', 'user')).toEqual({ ...newUserPolicy })
+  })
+  it('已经单独调过的播放设置，换角色时保持原样', () => {
+    const tuned: PlaybackPolicy = { ...newUserPolicy, maxStreams: 2 }
+    expect(policyForRole(tuned, 'user', 'admin')).toBe(tuned)
+    const capped: PlaybackPolicy = { ...newAdminPolicy, proxy: false }
+    expect(policyForRole(capped, 'admin', 'user')).toBe(capped)
   })
 })

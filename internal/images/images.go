@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -125,6 +124,21 @@ func sourcePrefix(source string) string {
 
 // Invalidate removes derived images for one database-known source.
 func (s *Service) Invalidate(ctx context.Context, source string) error {
+	return s.InvalidateMany(ctx, []string{source})
+}
+
+// InvalidateMany removes derived images for several database-known sources
+// while listing the cache directory only once.
+func (s *Service) InvalidateMany(ctx context.Context, sources []string) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	prefixes := make(map[string]bool, len(sources))
+	width := 0
+	for _, source := range sources {
+		prefix := sourcePrefix(source)
+		prefixes[prefix], width = true, len(prefix)
+	}
 	s.access.Lock()
 	defer s.access.Unlock()
 	cache, err := s.cacheRoot(false)
@@ -143,8 +157,9 @@ func (s *Service) Invalidate(ctx context.Context, source string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !entry.IsDir() && strings.HasPrefix(entry.Name(), sourcePrefix(source)) && (filepath.Ext(entry.Name()) == ".jpg" || filepath.Ext(entry.Name()) == ".png") {
-			if err := cache.Remove(entry.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		name := entry.Name()
+		if !entry.IsDir() && len(name) > width && prefixes[name[:width]] && (filepath.Ext(name) == ".jpg" || filepath.Ext(name) == ".png") {
+			if err := cache.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove derived image: %w", err)
 			}
 		}

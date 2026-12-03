@@ -78,15 +78,18 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	if err := json.Unmarshal([]byte(policy), &user.Policy); err != nil {
 		return nil, fmt.Errorf("decode user policy: %w", err)
 	}
+	p, err := NormalizePolicy(user.Policy)
 	if user.Role == "admin" {
-		user.Policy = AdminPolicy()
-	} else {
-		p, err := NormalizePolicy(user.Policy)
+		// 管理员的播放设置与普通用户一样生效，只有可见分类始终是全部。
+		// 设置读不懂时按管理员的默认值处理，不把管理员挡在后台外面。
 		if err != nil {
-			return nil, err
+			p = AdminPolicy()
 		}
-		user.Policy = p
+		p.Libraries = AdminPolicy().Libraries
+	} else if err != nil {
+		return nil, err
 	}
+	user.Policy = p
 	return user, nil
 }
 

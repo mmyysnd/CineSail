@@ -102,6 +102,23 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	if err = e.waitForSpace(ctx, id); err != nil {
 		return report, err
 	}
+	chosen, err := e.scrapers(ctx, id)
+	if err != nil {
+		return report, err
+	}
+	if full {
+		// 完全重新读取：这个分类排着队或正在进行的刮削先停下，记住的识别结果和选用插件缓存着的
+		// 查询结果一并作废。读完本地文件后清掉插件此前提供的资料，再按选用的插件从头刮削。
+		defer e.endRescrape(id)
+		if err = e.beginRescrape(ctx, id); err != nil {
+			return report, err
+		}
+		e.forgetAnalysis(id)
+		if err = e.options.Plugins.ClearCache(ctx, chosen.all()); err != nil {
+			return report, err
+		}
+	}
+	override := e.analyzer(ctx, id, chosen.analyzers)
 	oldFiles, oldItems, err := e.oldRecords(ctx, id)
 	if err != nil {
 		return report, err
@@ -158,7 +175,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		for path, entry := range inv.Entries {
 			allEntries[path] = entry
 		}
-		recognized := RecognizeWith(root, kind, inv.Files, localMeta, e.analyzer(ctx))
+		recognized := RecognizeWith(root, kind, inv.Files, localMeta, override)
 		items = append(items, recognized.Items...)
 		report.Warnings = append(report.Warnings, recognized.Warnings...)
 	}
@@ -414,6 +431,12 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 			return report, writeErr
 		}
 	}
+	if full && kind != "video" {
+		// 读到的条目已经按本地文件重写：清掉插件此前为它们提供的资料、图片和询问记录。
+		if err = e.resetPluginData(ctx, id, seenIDs); err != nil {
+			return report, err
+		}
+	}
 	// Files absent from accessible roots disappear immediately. Retain records
 	// for the later weekly maintenance task and restoration within thirty days.
 	for _, old := range oldFiles {
@@ -488,6 +511,10 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	if err = e.refreshCounts(ctx, id); err != nil {
 		return report, err
 	}
+	// 刮削在扫描状态回到空闲之前排好队：后台看到"扫描结束"时，已经能看到"等待刮削资料"。
+	// 完全重新读取时，读到的条目此前的插件资料与询问记录已经清空（resetPluginData），
+	// 这里排入的是"对全部条目重新询问"。
+	e.queueEnrich(ctx, enrichJob{library: id, all: full})
 	report.DurationMs = time.Since(start).Milliseconds()
 	raw := jsonText(report)
 	if _, err = e.database.Write.ExecContext(ctx, "UPDATE libraries SET last_scan_at=?,last_scan=?,scan_state='idle' WHERE id=?", now, raw, id); err != nil {
@@ -513,7 +540,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	if e.options.Changed != nil {
 		e.options.Changed(id)
 	}
-	e.announce(ctx, id, full, now, report, addedIDs)
+	e.announce(ctx, id, now, report, addedIDs)
 	return report, nil
 }
 func nullableID(value int64) any {

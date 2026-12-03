@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ApiError, errorText } from '@/api/client'
 import { checkFolder, createLibrary, removeLibrary, scanLibrary, updateLibrary } from '@/api/console'
-import type { Kind, Library } from '@/api/types'
+import type { Kind, Library, LibraryInput, ScraperPlugin } from '@/api/types'
 import FolderBrowser from '@/components/auth/FolderBrowser.vue'
 import Banner from '@/components/base/Banner.vue'
 import Btn from '@/components/base/Btn.vue'
@@ -15,7 +15,9 @@ import Switch from '@/components/base/Switch.vue'
 import TextInput from '@/components/base/TextInput.vue'
 import { toast } from '@/components/base/toast'
 import { t, tn, type MessageKey } from '@/i18n'
-import { kindIcons, pastLabel, scanPercent, scanText, tookLabel } from './text'
+import ScraperList from './ScraperList.vue'
+import { canRefill, chosenScrapers, sameScrapers, scrapersToSave } from './scrapers'
+import { kindIcons, pastLabel, scanBusy, scanPercent, scanText, tookLabel } from './text'
 
 /** 提醒最多列出多少条；再多的只说还有几条。 */
 const WARNINGS_SHOWN = 50
@@ -48,6 +50,8 @@ const props = defineProps<{
   dailyScanTime: string
   /** 页面当前的时刻，用来写"几分钟前"。 */
   now: number
+  /** 分类可以选用的刮削插件：已启用，提供文件识别、元数据或海报，按「插件」页的顺序。 */
+  scraperPlugins: ScraperPlugin[]
 }>()
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{
@@ -64,6 +68,8 @@ interface Form {
   watch: boolean
   dailyScan: boolean
   localMeta: boolean
+  /** 选用的刮削插件，按优先顺序。普通视频分类不使用。 */
+  scrapers: string[]
 }
 
 const form = reactive<Form>({
@@ -73,10 +79,16 @@ const form = reactive<Form>({
   watch: true,
   dailyScan: true,
   localMeta: true,
+  scrapers: [],
 })
 /** 打开时的内容：用来判断有没有改动。 */
 let initial = ''
 const editing = ref<Library>()
+/** 打开时可以选用的刮削插件，以及当时的选择：编辑过程中页面的定时刷新不会改写它们。 */
+const offered = ref<ScraperPlugin[]>([])
+const initialScrapers = ref<string[]>([])
+/** 每打开一次换一个值：刮削插件的列表从这一次的选择重新排起。 */
+const session = ref(0)
 const pending = ref('')
 const errors = reactive({ name: '', folders: '' })
 const failure = ref('')
@@ -87,6 +99,7 @@ const discardOpen = ref(false)
 const removeOpen = ref(false)
 const removing = ref(false)
 const starting = ref(false)
+const rescanOpen = ref(false)
 const body = ref<HTMLElement | null>(null)
 
 function snapshot(): string {
@@ -97,9 +110,16 @@ function snapshot(): string {
     form.watch,
     form.dailyScan,
     form.localMeta,
+    form.scrapers,
   ])
 }
 const dirty = computed(() => snapshot() !== initial || pending.value.trim() !== '')
+/** 刮削插件的选择或顺序动过、还没保存。 */
+const scrapersDirty = computed(
+  () => form.kind !== 'video' && !sameScrapers(form.scrapers, initialScrapers.value),
+)
+/** 从没单独设置过、这一次也没动：这个分类跟着全部刮削插件走。 */
+const scrapersUnset = computed(() => !editing.value?.scrapers && !scrapersDirty.value)
 
 // 每次打开都从分类当前的设置开始；编辑过程中页面的定时刷新不会改写表单。
 watch(open, (now) => {
@@ -112,6 +132,10 @@ watch(open, (now) => {
   form.watch = source?.watch ?? true
   form.dailyScan = source?.dailyScan ?? true
   form.localMeta = source?.localMeta ?? true
+  offered.value = props.scraperPlugins
+  form.scrapers = chosenScrapers(source?.scrapers, offered.value)
+  initialScrapers.value = [...form.scrapers]
+  session.value += 1
   pending.value = ''
   errors.name = ''
   errors.folders = ''
@@ -126,6 +150,10 @@ const current = computed(() =>
 )
 const percent = computed(() => (current.value ? scanPercent(current.value) : undefined))
 const warnings = computed(() => current.value?.lastScan?.warnings ?? [])
+/** 电影与剧集分类才使用刮削插件。 */
+const scrapes = computed(() => !!current.value && current.value.kind !== 'video')
+/** 按已经保存的选择，重新读取之后有没有插件能把资料刮回来。 */
+const refillable = computed(() => canRefill(current.value?.scrapers, props.scraperPlugins))
 
 function warningText(code: string): string {
   return t((knownWarnings.has(code) ? `c.lib.warn.${code}` : 'c.lib.warn.other') as MessageKey)
@@ -228,14 +256,16 @@ async function save() {
   }
   busy.value = true
   try {
-    const input = {
+    const target = editing.value
+    const input: LibraryInput = {
       name: form.name.trim(),
       folders: [...form.folders],
       watch: form.watch,
       dailyScan: form.dailyScan,
       localMeta: form.localMeta,
     }
-    const target = editing.value
+    // 刮削插件只在动过之后才提交：没动过的分类继续使用全部刮削插件，以后新启用的也自动用于它。
+    if (scrapersDirty.value) input.scrapers = scrapersToSave(form.scrapers, target?.scrapers, offered.value)
     const saved = target
       ? await updateLibrary(target.id, input)
       : await createLibrary({ ...input, kind: form.kind })
@@ -268,6 +298,20 @@ async function scan(full: boolean) {
   } finally {
     starting.value = false
   }
+}
+
+/**
+ * 重新读取全部信息会清掉插件此前刮削的资料：电影与剧集分类先确认。
+ * 普通视频分类不使用刮削插件，没有会丢的东西，直接开始。
+ */
+function requestRescan() {
+  if (scrapes.value) rescanOpen.value = true
+  else void scan(true)
+}
+
+function rescan() {
+  rescanOpen.value = false
+  void scan(true)
 }
 
 // ── 移除
@@ -399,6 +443,17 @@ async function remove() {
         </div>
       </section>
 
+      <section v-if="form.kind !== 'video'" class="dr-g">
+        <h3>{{ t('c.lib.scrapersT') }}</h3>
+        <template v-if="offered.length">
+          <ScraperList :key="session" v-model="form.scrapers" :plugins="offered" :disabled="busy" />
+          <p class="hint">{{ t(offered.length > 1 ? 'c.lib.scrapersHint' : 'c.lib.scrapersHintOne') }}</p>
+          <p class="hint">{{ t(scrapersUnset ? 'c.lib.scrapersDefault' : 'c.lib.scrapersCustom') }}</p>
+          <p v-if="editing && scrapersDirty" class="hint">{{ t('c.lib.scrapersApply') }}</p>
+        </template>
+        <p v-else class="hint">{{ t('c.lib.scrapersEmpty') }}</p>
+      </section>
+
       <section v-if="current" class="dr-g">
         <h3>{{ t('c.lib.lastT') }}</h3>
         <div class="set-row">
@@ -411,14 +466,20 @@ async function remove() {
         </div>
         <div class="set-row">
           <div>
-            <b>{{ t('c.lib.rescan') }}</b><span>{{ t('c.lib.rescanD') }}</span>
+            <b>{{ t('c.lib.rescan') }}</b>
+            <span>{{ t(scrapes ? 'c.lib.rescanDScrape' : 'c.lib.rescanD') }}</span>
+            <span v-if="scrapersDirty" class="must">{{ t('c.lib.rescanSave') }}</span>
           </div>
-          <Btn size="sm" :disabled="current.scanState !== 'idle' || starting" @click="scan(true)">
+          <Btn
+            size="sm"
+            :disabled="current.scanState !== 'idle' || starting || scrapersDirty"
+            @click="requestRescan"
+          >
             {{ t('c.lib.rescanBtn') }}
           </Btn>
         </div>
         <div class="scan-note" aria-live="polite">
-          <template v-if="current.scanState !== 'idle'">
+          <template v-if="scanBusy(current)">
             <span>{{ scanText(current, now) }}</span>
             <div class="bar" :class="{ unknown: percent === null }">
               <i :style="percent === null || percent === undefined ? undefined : { width: percent + '%' }" />
@@ -490,5 +551,13 @@ async function remove() {
     danger
     :busy="removing"
     @confirm="remove"
+  />
+  <Confirm
+    v-model:open="rescanOpen"
+    :title="editing ? t('c.lib.rescanQ', { name: editing.name }) : ''"
+    :message="t(refillable ? 'c.lib.rescanQD' : 'c.lib.rescanQDNone')"
+    :confirm-label="t('c.lib.rescanBtn')"
+    :danger="!refillable"
+    @confirm="rescan"
   />
 </template>

@@ -529,7 +529,7 @@ func TestSettingsReadAndPatch(t *testing.T) {
 	}
 	// 逐项校验，有一项不对就一项都不写。
 	for body, field := range map[string]string{
-		`{"site.name":"Other","backup.keep":8}`:                              "backup.keep",
+		`{"site.name":"Other","backup.keep":0}`:                              "backup.keep",
 		`{"site.name":"Other","backup.time":"25:00"}`:                        "backup.time",
 		`{"site.name":"Other","site.theme":"pink"}`:                          "site.theme",
 		`{"site.name":"Other","setup.completed_at":1}`:                       "setup.completed_at",
@@ -587,6 +587,13 @@ func TestSessionLifetimeSettingAppliesToNewLogins(t *testing.T) {
 	}
 	if cookie := remember(); cookie.MaxAge != 0 {
 		t.Errorf("lifetime with remember-me turned off = %d", cookie.MaxAge)
+	}
+	// 天数可以自由填写，不限于常用的几档。
+	if rec := request(w.h, "PATCH", "/api/console/settings", `{"access.session_days":45}`, w.admin); rec.Code != 200 {
+		t.Fatalf("custom lifetime patch = %d %s", rec.Code, rec.Body.String())
+	}
+	if cookie := remember(); cookie.MaxAge < 44*86400 || cookie.MaxAge > 45*86400 {
+		t.Errorf("custom lifetime = %d", cookie.MaxAge)
 	}
 }
 
@@ -710,5 +717,60 @@ func TestVersionComparison(t *testing.T) {
 		if got := newerVersion(c.latest, c.current); got != c.newer {
 			t.Errorf("newerVersion(%q, %q) = %v", c.latest, c.current, got)
 		}
+	}
+}
+
+// 管理员的播放设置同样可以在后台修改并照样生效；可见分类对管理员不起作用。
+func TestAdminPlaybackPolicyApplies(t *testing.T) {
+	w := playFixture(t)
+	list := fetch[usersBody](t, w.h, "/api/console/users", w.admin)
+	owner := list.Items[0]
+	// 初始化时建的管理员：四项全开、不限制。
+	if p := owner.Policy; owner.Role != "admin" || !p.Remux || !p.AudioTranscode || !p.VideoTranscode || !p.Proxy || p.MaxBitrateKbps != 0 || p.MaxStreams != 0 {
+		t.Fatalf("first admin = %+v", owner)
+	}
+	// 1001 是 mkv（HEVC）：浏览器支持这些编码时需要重新封装。
+	needsRemux := `{"itemId":101,"versionId":1001,"caps":{"containers":["mp4","mse"],"video":[{"codec":"h264","maxBitDepth":8},{"codec":"hevc","maxBitDepth":10,"hdr":true}],"audio":["aac","eac3"]}}`
+	mkv := filepath.Join(w.dir, "alpha.mkv")
+	if err := os.WriteFile(mkv, []byte("bytes-of-alpha.mkv"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.Database.Write.Exec(`UPDATE media_files SET path=? WHERE id=1001`, mkv); err != nil {
+		t.Fatal(err)
+	}
+	// 管理员改自己的播放设置：收回重新封装，只许一台设备，可见分类写成只有一个。
+	self := fmt.Sprintf("/api/console/users/%d", owner.ID)
+	rec := request(w.h, "PUT", self, `{"policy":{"remux":false,"audioTranscode":false,"videoTranscode":false,"proxy":false,"maxBitrateKbps":0,"maxStreams":1,"libraries":[1]}}`, w.admin)
+	if saved := decodeBody[auth.Account](t, rec); rec.Code != 200 || saved.Policy.Remux || saved.Policy.Proxy || saved.Policy.MaxStreams != 1 || string(saved.Policy.Libraries) != "[1]" {
+		t.Fatalf("save an admin policy = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(w.h, "POST", "/api/playback/start", needsRemux, w.admin)
+	if rec.Code != 403 || errorCode(rec) != "transcode_required" || !strings.Contains(rec.Body.String(), `"need":"remux"`) {
+		t.Errorf("admin start without the permission = %d %s", rec.Code, rec.Body.String())
+	}
+	// 可见分类对管理员不起作用：别的分类照样看得到，后台也照样进得去。
+	if rec = request(w.h, "GET", "/api/items/301", "", w.admin); rec.Code != 200 {
+		t.Errorf("an admin lost a library = %d", rec.Code)
+	}
+	if rec = request(w.h, "GET", "/api/console/users", "", w.admin); rec.Code != 200 {
+		t.Errorf("an admin lost the console = %d", rec.Code)
+	}
+	// 同时播放设备数：第一台能放，第二台被拦下。
+	w.start(t, `{"itemId":101,"versionId":1002,`+playCaps+`}`, w.admin)
+	if rec = request(w.h, "POST", "/api/playback/start", `{"itemId":301,`+playCaps+`}`, w.admin); rec.Code != 429 || errorCode(rec) != "stream_limit" {
+		t.Errorf("admin second stream = %d %s", rec.Code, rec.Body.String())
+	}
+	// 新建管理员：没带播放设置时四项全开；带了就按带的保存。
+	rec = request(w.h, "POST", "/api/console/users", `{"username":"second","password":"second-password","role":"admin"}`, w.admin)
+	if second := decodeBody[auth.Account](t, rec); rec.Code != 200 || !second.Policy.VideoTranscode || !second.Policy.Proxy || second.Policy.MaxStreams != 0 {
+		t.Errorf("new admin default = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(w.h, "POST", "/api/console/users", `{"username":"third","password":"third-password","role":"admin",
+		"policy":{"remux":true,"audioTranscode":true,"videoTranscode":false,"proxy":false,"maxBitrateKbps":0,"maxStreams":2,"libraries":"all"}}`, w.admin)
+	if third := decodeBody[auth.Account](t, rec); rec.Code != 200 || third.Policy.VideoTranscode || third.Policy.Proxy || third.Policy.MaxStreams != 2 {
+		t.Errorf("new admin with a policy = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = request(w.h, "POST", "/api/console/users", `{"username":"fourth","password":"fourth-password"}`, w.admin); rec.Code != 200 || decodeBody[auth.Account](t, rec).Policy.VideoTranscode {
+		t.Errorf("new user default = %d %s", rec.Code, rec.Body.String())
 	}
 }

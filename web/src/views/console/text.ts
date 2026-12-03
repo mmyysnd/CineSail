@@ -171,7 +171,15 @@ function stateOf(scan: Scanning): Library['scanState'] {
   return 'state' in scan ? scan.state : scan.scanState
 }
 
-/** 一个分类此刻的扫描情况：进行到哪一步，或者上次是什么时候扫描的。 */
+/**
+ * 这个分类是不是还在忙：在扫描（或排队等扫描），或者扫描之后的插件刮削还在排队、进行。
+ * 扫描状态回到空闲不等于事情做完了——刮削往往还要在后台进行一阵。
+ */
+export function scanBusy(scan: Scanning): boolean {
+  return stateOf(scan) !== 'idle' || !!scan.progress?.scrape
+}
+
+/** 一个分类此刻的扫描情况：扫描进行到哪一步、插件刮削到第几个，或者上次是什么时候扫描的。 */
 export function scanText(scan: Scanning, nowMs: number): string {
   const state = stateOf(scan)
   if (scan.progress?.phase === 'disk_low') return t('c.scan.phase.disk_low')
@@ -184,13 +192,28 @@ export function scanText(scan: Scanning, nowMs: number): string {
       return t(`c.scan.phase.${progress.phase}`, { done: progress.completed, total: progress.total })
     return t('c.scan.running')
   }
+  const scrape = scan.progress?.scrape
+  if (scrape?.state === 'queued') return t('c.scan.scrape.queued')
+  if (scrape)
+    return scrape.total > 0
+      ? t('c.scan.scrape.running', { done: scrape.completed, total: scrape.total })
+      : t('c.scan.scrape.busy')
   return scan.lastScanAt ? pastLabel(scan.lastScanAt, nowMs) : t('c.scan.never')
 }
 
-/** 扫描进度的百分比；不在扫描时为 undefined，还不知道总量的阶段为 null。 */
+/**
+ * 扫描或刮削进度的百分比；两样都不在进行时为 undefined，还不知道总量的阶段（以及排队中）为 null。
+ * 扫描优先：扫描在进行时显示扫描的进度，扫描空闲、刮削还在进行时显示刮削的进度。
+ */
 export function scanPercent(scan: Scanning): number | null | undefined {
   const state = stateOf(scan)
-  if (state === 'idle' || scan.progress?.phase === 'disk_low') return undefined
+  if (scan.progress?.phase === 'disk_low') return undefined
+  if (state === 'idle') {
+    const scrape = scan.progress?.scrape
+    if (!scrape) return undefined
+    if (scrape.state !== 'running' || scrape.total <= 0) return null
+    return Math.min(100, Math.round((scrape.completed / scrape.total) * 100))
+  }
   const progress = scan.progress
   if (
     state !== 'scanning' ||
@@ -359,6 +382,43 @@ export const newUserPolicy: Readonly<PlaybackPolicy> = {
   maxBitrateKbps: 0,
   maxStreams: 0,
   libraries: 'all',
+}
+
+/**
+ * 管理员默认的播放设置，与服务端的默认值一致：四项全开、不设上限。
+ * 管理员的播放设置同样可以修改并照样生效，只有可见分类始终是全部。
+ */
+export const newAdminPolicy: Readonly<PlaybackPolicy> = {
+  remux: true,
+  audioTranscode: true,
+  videoTranscode: true,
+  proxy: true,
+  maxBitrateKbps: 0,
+  maxStreams: 0,
+  libraries: 'all',
+}
+
+const roleDefaults = { user: newUserPolicy, admin: newAdminPolicy } as const
+const playbackKeys = [
+  'remux',
+  'audioTranscode',
+  'videoTranscode',
+  'proxy',
+  'maxBitrateKbps',
+  'maxStreams',
+] as const
+
+/**
+ * 在抽屉里换了角色之后的播放设置：还停在原角色默认值上的，跟着换成新角色的默认值；
+ * 已经单独调过的保持原样。可见分类不跟着变。
+ */
+export function policyForRole(
+  policy: PlaybackPolicy,
+  from: 'admin' | 'user',
+  to: 'admin' | 'user',
+): PlaybackPolicy {
+  if (from === to || playbackKeys.some((key) => policy[key] !== roleDefaults[from][key])) return policy
+  return { ...roleDefaults[to], libraries: policy.libraries }
 }
 
 /** 列表里的一排权限筹码：哪几项开着。 */

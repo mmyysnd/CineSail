@@ -902,6 +902,96 @@
 .dr-g .hint.err {
   color: var(--bad);
 }
+/* 一组里只有一句说明时紧跟在组标题下面；连着的几句说明靠近一些。 */
+.dr-g h3 + .hint {
+  margin-top: 0;
+}
+.dr-g .hint + .hint {
+  margin-top: 6px;
+}
+/* 做这件事之前还差一步（比如先保存更改）。 */
+.dr-g .set-row .must {
+  color: var(--warn);
+}
+/* 刮削插件：一行一个，开着的按从上到下的先后排优先级。 */
+.dr-g .scrapers {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.dr-g .scraper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--r-s);
+  background: var(--well);
+  transition:
+    transform var(--t-mid) var(--ease-out),
+    box-shadow var(--t-mid);
+}
+/* 把手的写法与分类卡片上的一致；抽屉不在 .console 之内，所以这里单独写。 */
+.dr-g .scraper .grip {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin: 0 -4px 0 -8px;
+  border-radius: var(--r-xs);
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+}
+.dr-g .scraper .grip:hover {
+  color: var(--text);
+}
+.dr-g .scraper .grip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.dr-g .scraper-b {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.dr-g .scraper-b b {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  transition: color var(--t-fast);
+}
+.dr-g .scraper.off .scraper-b b {
+  color: var(--text-3);
+}
+.dr-g .scraper-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* 拖动中：被拖的那一行跟着手指走，其余各行让位。 */
+.dr-g .scraper.dragging {
+  z-index: 3;
+  /* 平时的底色是半透明的；浮起来盖在别的行上面时换成不透明的表面色。 */
+  background: var(--surface-2);
+  transition: box-shadow var(--t-mid);
+  box-shadow:
+    0 0 0 0.5px var(--hairline-strong),
+    var(--shadow-pop);
+}
+.dr-g .scraper.dragging .grip {
+  cursor: grabbing;
+}
+.dr-g .scrapers.sorting {
+  user-select: none;
+}
+/* 松手的那一刻不要过渡：各行先原地换好位置。 */
+.dr-g .scrapers.settling .scraper {
+  transition: none;
+}
 /* 上次扫描的结果与提醒 */
 .dr-g .scan-note {
   margin-top: 12px;

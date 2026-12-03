@@ -101,7 +101,6 @@
   --c-mod-shadow: 0 12px 30px -24px rgba(0, 0, 0, 0.4);
   --c-lift-shadow: 0 22px 40px -24px rgba(0, 0, 0, 0.6);
   --c-fan-shadow: 0 14px 30px -8px rgba(0, 0, 0, 0.6);
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
 }
 
 @media (max-width: 820px) {

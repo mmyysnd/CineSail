@@ -31,7 +31,7 @@ var definitions = map[string]definition{
 	"site.theme":                {"dark", enum("auto", "dark", "light")},
 	"access.guest":              {false, boolean},
 	"access.registration":       {false, boolean},
-	"access.session_days":       {30, integerOptions(0, 7, 30)},
+	"access.session_days":       {30, integer(0, 365)},
 	"guest.policy":              {json.RawMessage(`{"remux":true,"audioTranscode":true,"videoTranscode":false,"proxy":false,"maxBitrateKbps":0,"maxStreams":0,"libraries":"all"}`), policy},
 	"transcode.hwaccel":         {"auto", enum("auto", "vaapi", "nvenc", "qsv", "videotoolbox", "none")},
 	"transcode.max_video":       {0, integer(0, 128)},
@@ -42,8 +42,8 @@ var definitions = map[string]definition{
 	"scan.daily_time":           {"03:00", clockTime},
 	"backup.enabled":            {true, boolean},
 	"backup.time":               {"04:00", clockTime},
-	"backup.keep":               {7, integerOptions(7, 14, 30)},
-	"history.retention_days":    {0, integerOptions(0, 90, 180, 365)},
+	"backup.keep":               {7, integer(1, 365)},
+	"history.retention_days":    {0, integer(0, 3650)},
 	"update.last_check":         {nil, object},
 }
 
@@ -327,20 +327,6 @@ func integer(min, max int64) func(json.RawMessage) (json.RawMessage, error) {
 			return nil, errors.New("value out of range")
 		}
 		return json.Marshal(v)
-	}
-}
-func integerOptions(options ...int64) func(json.RawMessage) (json.RawMessage, error) {
-	return func(raw json.RawMessage) (json.RawMessage, error) {
-		var v int64
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return nil, err
-		}
-		for _, allowed := range options {
-			if v == allowed {
-				return json.Marshal(v)
-			}
-		}
-		return nil, errors.New("unsupported value")
 	}
 }
 func text(min, max int) func(json.RawMessage) (json.RawMessage, error) {

@@ -76,8 +76,24 @@ type AnalyzeRequest struct {
 
 // Analyze 按顺序询问媒体识别插件，采用第一个非空的结果；没有结果或全部出错时返回 nil。
 func (m *Manager) Analyze(ctx context.Context, req AnalyzeRequest) *Guess {
+	return m.analyze(ctx, m.providers(Analyzer), req)
+}
+
+// AnalyzeWith 与 Analyze 相同，但只按给出的先后询问这几个插件（分类单独选用刮削插件时）。
+// 不在运行中、或不提供媒体识别的标识直接跳过。
+func (m *Manager) AnalyzeWith(ctx context.Context, ids []string, req AnalyzeRequest) *Guess {
+	units := make([]*unit, 0, len(ids))
+	for _, id := range ids {
+		if u := m.running(id); u != nil && u.manifest.Has(Analyzer) {
+			units = append(units, u)
+		}
+	}
+	return m.analyze(ctx, units, req)
+}
+
+func (m *Manager) analyze(ctx context.Context, units []*unit, req AnalyzeRequest) *Guess {
 	req.Guess.ExternalIDs = nil
-	for _, u := range m.providers(Analyzer) {
+	for _, u := range units {
 		raw, err := m.call(ctx, u, Analyzer, []string{"analyzer", "identify"}, req)
 		if err != nil || raw == nil {
 			continue

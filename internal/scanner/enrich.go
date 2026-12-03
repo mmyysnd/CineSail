@@ -20,50 +20,72 @@ import (
 )
 
 // 插件接入扫描的三处：
-//   - 媒体识别：识别时逐个文件询问，结果按"路径 + 大小 + 修改时间"记在内存里；
+//   - 媒体识别：识别时逐个文件询问，结果按"分类 + 路径 + 大小 + 修改时间"记在内存里；
 //   - 元数据与海报：扫描结束后在后台进行，只填补空缺，取回的图片只写数据目录；
 //   - 事件：扫描结束后通知订阅了事件的插件。
 // 插件出错只影响它自己那一步，扫描照常完成。
+// 每个电影 / 剧集分类可以单独选用其中的刮削插件并排先后（见 scrapers.go）。
 
 const (
 	maxPluginImage  = 15 << 20
 	lookupRetention = 7 * 24 * time.Hour
 )
 
-type analysis struct {
-	size, mtime int64
-	guess       *plugin.Guess
+type analysisKey struct {
+	library int64
+	path    string
 }
 
-// analyzer 返回识别时使用的插件改写函数；没有运行中的媒体识别插件时返回 nil。
-func (e *Engine) analyzer(ctx context.Context) Override {
+type analysis struct {
+	size, mtime int64
+	// via 是当时询问的插件及其先后：分类换了选用的识别插件，记住的结果就不再作数。
+	via   string
+	guess *plugin.Guess
+}
+
+// analyzer 返回识别时使用的插件改写函数。ids 是这个分类选用的、运行中的媒体识别插件，
+// 按优先顺序；一个都没有时返回 nil。
+func (e *Engine) analyzer(ctx context.Context, libraryID int64, ids []string) Override {
 	plugins := e.options.Plugins
-	if plugins == nil || !plugins.Has(plugin.Analyzer) {
+	if plugins == nil || len(ids) == 0 {
 		return nil
 	}
+	via := strings.Join(ids, "\n")
 	return func(kind string, file File, guess plugin.Guess) *plugin.Guess {
+		key := analysisKey{libraryID, file.Path}
 		e.analysisMu.Lock()
-		cached, ok := e.analysis[file.Path]
+		cached, ok := e.analysis[key]
 		e.analysisMu.Unlock()
-		if ok && cached.size == file.Size && cached.mtime == file.Mtime {
+		if ok && cached.size == file.Size && cached.mtime == file.Mtime && cached.via == via {
 			return cached.guess
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
 		dir := filepath.Dir(file.Path)
-		result := plugins.Analyze(ctx, plugin.AnalyzeRequest{LibraryKind: kind, FileName: filepath.Base(file.Path), FolderName: filepath.Base(dir), ParentFolderName: filepath.Base(filepath.Dir(dir)), Guess: guess})
+		result := plugins.AnalyzeWith(ctx, ids, plugin.AnalyzeRequest{LibraryKind: kind, FileName: filepath.Base(file.Path), FolderName: filepath.Base(dir), ParentFolderName: filepath.Base(filepath.Dir(dir)), Guess: guess})
 		if ctx.Err() != nil {
 			return nil
 		}
 		e.analysisMu.Lock()
 		if e.analysis == nil {
-			e.analysis = map[string]analysis{}
+			e.analysis = map[analysisKey]analysis{}
 		}
-		e.analysis[file.Path] = analysis{file.Size, file.Mtime, result}
+		e.analysis[key] = analysis{file.Size, file.Mtime, via, result}
 		e.analysisMu.Unlock()
 		return result
 	}
+}
+
+// forgetAnalysis 忘掉一个分类记住的媒体识别结果，下次扫描时逐个文件重新询问。
+func (e *Engine) forgetAnalysis(libraryID int64) {
+	e.analysisMu.Lock()
+	for key := range e.analysis {
+		if key.library == libraryID {
+			delete(e.analysis, key)
+		}
+	}
+	e.analysisMu.Unlock()
 }
 
 // SetPlugins 在启动扫描之前接上插件宿主。
@@ -94,39 +116,75 @@ func (e *Engine) PluginsChanged(ctx context.Context, points []string) {
 		return
 	}
 	for _, id := range ids {
-		e.queueEnrich(enrichJob{library: id})
+		e.queueEnrich(ctx, enrichJob{library: id})
 	}
 }
 
 // RefreshItem 对一个条目重新执行"元数据 + 海报"流程（cs.library.refresh）。排队执行。
-func (e *Engine) RefreshItem(itemID int64) { e.queueEnrich(enrichJob{item: itemID, all: true}) }
+func (e *Engine) RefreshItem(itemID int64) {
+	e.queueEnrich(context.Background(), enrichJob{item: itemID, all: true})
+}
 
+// enrichJob 是一次补资料：library 不为 0 时是整个分类，item 不为 0 时是单个条目。
 type enrichJob struct {
 	library, item int64
 	all           bool
 }
 
-func (e *Engine) queueEnrich(job enrichJob) {
+// queueEnrich 把一次补资料排进后台队列。分类此刻没有可用的元数据或海报插件、正在被修改或删除、
+// 或者正在完全重新读取（读完会统一重新询问）时，不排队也不显示"等待刮削"。
+func (e *Engine) queueEnrich(ctx context.Context, job enrichJob) {
 	if e.options.Plugins == nil {
 		return
 	}
-	e.enrichMu.Lock()
-	for _, pending := range e.enrichJobs {
-		if pending == job {
-			e.enrichMu.Unlock()
+	if job.library != 0 {
+		if chosen, err := e.scrapers(ctx, job.library); err != nil || !chosen.fills() {
 			return
 		}
 	}
-	if len(e.enrichJobs) < 2000 {
-		e.enrichJobs = append(e.enrichJobs, job)
+	e.enrichMu.Lock()
+	defer e.enrichMu.Unlock()
+	if job.library != 0 {
+		e.mu.Lock()
+		suspended := e.suspended[job.library]
+		e.mu.Unlock()
+		if suspended || e.rescraping[job.library] && !job.all {
+			return
+		}
 	}
-	e.enrichMu.Unlock()
+	// 同一个分类只排一个任务。
+	slot := -1
+	for i, pending := range e.enrichJobs {
+		if pending == job {
+			return
+		}
+		if job.library != 0 && pending.library == job.library {
+			slot = i
+		}
+	}
+	switch {
+	case slot >= 0 && e.enrichJobs[slot].all:
+		// 已经有"全部重新询问"在排队，它比普通的补资料更完整。
+		return
+	case slot >= 0:
+		// 普通的补资料换成"全部重新询问"，排队的位置不变。
+		e.enrichJobs[slot] = job
+	case len(e.enrichJobs) < 2000:
+		e.enrichJobs = append(e.enrichJobs, job)
+	default:
+		return
+	}
+	if job.library != 0 {
+		e.settleScrapeLocked(job.library)
+	}
 	select {
 	case e.enrichWake <- struct{}{}:
 	default:
 	}
 }
 
+// enricher 逐个执行排队的补资料任务。取出任务与登记"正在执行"在同一把锁里完成，
+// 所以 stopEnrich 不会漏掉一个刚被取走、还没开始的分类任务。
 func (e *Engine) enricher(ctx context.Context) {
 	for {
 		select {
@@ -142,8 +200,13 @@ func (e *Engine) enricher(ctx context.Context) {
 			}
 			job := e.enrichJobs[0]
 			e.enrichJobs = e.enrichJobs[1:]
+			runCtx, run := e.startEnrichLocked(ctx, job)
 			e.enrichMu.Unlock()
-			if err := e.enrich(ctx, job); err != nil && ctx.Err() == nil {
+			err := func() error {
+				defer e.endEnrich(run)
+				return e.enrich(runCtx, job)
+			}()
+			if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 				slog.Warn("plugin metadata step failed", "library", job.library, "item", job.item, "err", err)
 			}
 		}
@@ -152,11 +215,16 @@ func (e *Engine) enricher(ctx context.Context) {
 
 // Enrich 同步执行一个分类的"元数据 + 海报"流程。all 为真时对全部条目重新询问。
 func (e *Engine) Enrich(ctx context.Context, libraryID int64, all bool) error {
-	return e.enrich(ctx, enrichJob{library: libraryID, all: all})
+	job := enrichJob{library: libraryID, all: all}
+	e.enrichMu.Lock()
+	runCtx, run := e.startEnrichLocked(ctx, job)
+	e.enrichMu.Unlock()
+	defer e.endEnrich(run)
+	return e.enrich(runCtx, job)
 }
 
-// announce 在一次扫描成功结束后通知插件，并安排后台的补资料。
-func (e *Engine) announce(ctx context.Context, id int64, full bool, now int64, report Report, added []int64) {
+// announce 在一次扫描成功结束后通知插件。后台的补资料已经在扫描收尾时排好队（见 scan）。
+func (e *Engine) announce(ctx context.Context, id int64, now int64, report Report, added []int64) {
 	plugins := e.options.Plugins
 	if plugins == nil {
 		return
@@ -198,11 +266,6 @@ func (e *Engine) announce(ctx context.Context, id int64, full bool, now int64, r
 		_ = rows.Close()
 	}
 	plugins.Emit("scan.completed", map[string]any{"libraryId": id, "added": report.Added, "updated": report.Updated, "removed": report.Removed, "durationMs": report.DurationMs})
-	if full {
-		// 完全重新扫描：忘掉此前的询问记录，对全部条目重新询问。
-		_, _ = e.database.Write.ExecContext(ctx, "DELETE FROM plugin_lookups WHERE item_id IN (SELECT id FROM items WHERE library_id=?)", id)
-	}
-	e.queueEnrich(enrichJob{library: id, all: full})
 }
 
 // pluginFill 是保存在 items.plugin_meta 里的内容：插件为这个条目提供的资料。
@@ -335,8 +398,20 @@ func (e *Engine) shouldAsk(ctx context.Context, itemID int64, pluginID, kind str
 	return !found && time.Since(time.Unix(asked, 0)) > lookupRetention
 }
 
-func (e *Engine) recordLookup(ctx context.Context, itemID int64, pluginID, kind string, found bool) {
-	_, _ = e.database.Write.ExecContext(ctx, "INSERT INTO plugin_lookups(item_id,plugin_id,kind,asked_at,found) VALUES(?,?,?,?,?) ON CONFLICT(item_id,plugin_id,kind) DO UPDATE SET asked_at=excluded.asked_at,found=excluded.found", itemID, pluginID, kind, time.Now().Unix(), found)
+// lookupResult 是一次询问的结论：问了哪个插件的哪一步、有没有结果。
+type lookupResult struct {
+	plugin, kind string
+	found        bool
+}
+
+func recordLookups(ctx context.Context, tx scanTx, itemID int64, asked []lookupResult) error {
+	now := time.Now().Unix()
+	for _, result := range asked {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO plugin_lookups(item_id,plugin_id,kind,asked_at,found) VALUES(?,?,?,?,?) ON CONFLICT(item_id,plugin_id,kind) DO UPDATE SET asked_at=excluded.asked_at,found=excluded.found", itemID, result.plugin, result.kind, now, result.found); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var imageExtensionsByType = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
@@ -388,12 +463,18 @@ func (e *Engine) enrich(ctx context.Context, job enrichJob) error {
 	if plugins == nil {
 		return nil
 	}
-	metaProviders, artProviders := plugins.Providers(plugin.MetadataX), plugins.Providers(plugin.Artwork)
-	if len(metaProviders)+len(artProviders) == 0 {
-		return nil
+	// 分类没有可用的元数据或海报插件（一个都没选，或选中的都没在运行）时什么都不用做。
+	usable := func(libraryID int64) (bool, error) {
+		chosen, err := e.scrapers(ctx, libraryID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return chosen.fills(), err
 	}
-	if job.item != 0 {
-		_, _ = e.database.Write.ExecContext(ctx, "DELETE FROM plugin_lookups WHERE item_id=?", job.item)
+	if job.library != 0 {
+		if ok, err := usable(job.library); err != nil || !ok {
+			return err
+		}
 	}
 	// 先剧集，再季，再分集：询问分集时所属剧集的外部编号已经可用。
 	rows, err := e.database.Read.QueryContext(ctx, `SELECT i.id,i.library_id FROM items i JOIN libraries l ON l.id=i.library_id
@@ -415,6 +496,16 @@ func (e *Engine) enrich(ctx context.Context, job enrichJob) error {
 	if err != nil {
 		return err
 	}
+	if job.item != 0 {
+		if len(targets) == 0 {
+			return nil
+		}
+		if ok, err := usable(targets[0].library); err != nil || !ok {
+			return err
+		}
+		// 单个条目的刷新：忘掉对它的询问记录，全部重新询问。
+		_, _ = e.database.Write.ExecContext(ctx, "DELETE FROM plugin_lookups WHERE item_id=?", job.item)
+	}
 	language := "en"
 	if e.settings != nil {
 		if value := e.settings.GetString("site.language"); value != "" {
@@ -429,7 +520,19 @@ func (e *Engine) enrich(ctx context.Context, job enrichJob) error {
 			}
 		}
 	}()
-	for _, t := range targets {
+	// 分类任务把进度记进扫描状态，管理后台据此显示"正在刮削资料 n / m"。
+	report := func(completed int) {
+		if job.library != 0 {
+			e.scrapeState(job.library, &ScrapeProgress{State: "running", Completed: completed, Total: len(targets)})
+		}
+	}
+	if len(targets) > 0 {
+		report(0)
+	}
+	var chosen scrapers
+	var chosenFor int64
+	var chosenAt time.Time
+	for n, t := range targets {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -441,16 +544,29 @@ func (e *Engine) enrich(ctx context.Context, job enrichJob) error {
 			case <-time.After(time.Second):
 			}
 		}
-		did, err := e.enrichOne(ctx, t.id, job.all, language, metaProviders, artProviders)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			if ctx.Err() != nil {
-				return ctx.Err()
+		// 管理员可能在刮削途中改了这个分类选用的插件：隔一会儿重新读一次。
+		if t.library != chosenFor || time.Since(chosenAt) > time.Second {
+			if chosen, err = e.scrapers(ctx, t.library); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				return err
 			}
-			slog.Warn("plugin metadata for item failed", "item", t.id, "err", err)
+			chosenFor, chosenAt = t.library, time.Now()
 		}
-		if did {
-			changed[t.library] = true
+		if chosen.fills() {
+			did, err := e.enrichOne(ctx, t.id, job.all, language, chosen.metadata, chosen.artwork)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				slog.Warn("plugin metadata for item failed", "item", t.id, "err", err)
+			}
+			if did {
+				changed[t.library] = true
+			}
 		}
+		report(n + 1)
 	}
 	return nil
 }
@@ -465,9 +581,29 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 	if item.stored != "" {
 		_ = json.Unmarshal([]byte(item.stored), &previous)
 	}
+	if all {
+		// "全部重新询问"只对还没有问到过结果的条目从头来过。完全重新读取时，读到的条目此前的
+		// 资料与询问记录已经清空；没被读到的条目（文件夹暂时不可用）留着原来的资料，只补空缺。
+		var found int
+		if err = e.database.Read.QueryRowContext(ctx, "SELECT count(*) FROM plugin_lookups WHERE item_id=? AND found=1", id).Scan(&found); err != nil {
+			return false, err
+		}
+		all = found == 0
+	}
 	fill := previous
 	if all {
 		fill = pluginFill{}
+	}
+	// 问了谁、有没有结果，等到最后与取回的资料一起入库：中途被叫停时不留下"问到过"的记录，
+	// 下一轮照样会问。fetched 是这一次下载到条目目录里的图片。
+	asked := []lookupResult{}
+	fetched := []string{}
+	image := func(pluginID, address, name string) string {
+		path := e.fetchImage(ctx, pluginID, address, e.itemDir(id), name)
+		if path != "" {
+			fetched = append(fetched, path)
+		}
+		return path
 	}
 	touched := false
 	if all || item.overview == "" {
@@ -483,7 +619,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 			if err != nil {
 				continue
 			}
-			e.recordLookup(ctx, id, pluginID, "metadata", meta != nil)
+			asked = append(asked, lookupResult{pluginID, "metadata", meta != nil})
 			if meta == nil {
 				continue
 			}
@@ -491,17 +627,17 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 			images := &meta.Images
 			images.Logo = ""
 			if item.poster == "" && fill.Meta.Images.Poster == "" {
-				images.Poster = e.fetchImage(ctx, pluginID, images.Poster, e.itemDir(id), "plugin-poster")
+				images.Poster = image(pluginID, images.Poster, "plugin-poster")
 			} else {
 				images.Poster = ""
 			}
 			if item.backdrop == "" && fill.Meta.Images.Backdrop == "" {
-				images.Backdrop = e.fetchImage(ctx, pluginID, images.Backdrop, e.itemDir(id), "plugin-backdrop")
+				images.Backdrop = image(pluginID, images.Backdrop, "plugin-backdrop")
 			} else {
 				images.Backdrop = ""
 			}
 			if (item.thumb == "" || e.autoThumb(item.thumb)) && fill.Meta.Images.Thumb == "" && item.kind == "episode" {
-				images.Thumb = e.fetchImage(ctx, pluginID, images.Thumb, e.itemDir(id), "plugin-thumb")
+				images.Thumb = image(pluginID, images.Thumb, "plugin-thumb")
 			} else {
 				images.Thumb = ""
 			}
@@ -587,7 +723,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 						if n >= 5 {
 							break
 						}
-						if path := e.fetchImage(ctx, pluginID, candidate.URL, e.itemDir(id), "plugin-"+kind); path != "" {
+						if path := image(pluginID, candidate.URL, "plugin-"+kind); path != "" {
 							*target = path
 							break
 						}
@@ -600,7 +736,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 				}
 				need = left
 			}
-			e.recordLookup(ctx, id, pluginID, "artwork", got)
+			asked = append(asked, lookupResult{pluginID, "artwork", got})
 			if got {
 				if fill.By == "" {
 					fill.By = pluginID
@@ -609,21 +745,48 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 			}
 		}
 	}
-	if !touched || fill.empty() {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if len(asked) == 0 {
 		return false, nil
 	}
+	filled := touched && !fill.empty()
 	tx, err := e.database.Write.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "UPDATE items SET plugin_meta=? WHERE id=?", jsonText(fill), id); err != nil {
+	// 询问期间，完全重新读取可能已经把这个条目的插件资料清空、把刚下载的图片删掉：
+	// 这次的结果建立在旧内容之上，整个作废，什么都不记，由随后的重新刮削从头来过。
+	// 清空同样在写事务里进行（resetPluginData），两边不会交错。
+	var current string
+	if err = tx.QueryRowContext(ctx, "SELECT coalesce(plugin_meta,'') FROM items WHERE id=?", id).Scan(&current); err != nil {
 		return false, err
 	}
-	if err = e.applyFill(ctx, tx, id, fill); err != nil {
+	if current != item.stored {
+		return false, nil
+	}
+	for _, path := range fetched {
+		if !exists(path) {
+			return false, nil
+		}
+	}
+	if err = recordLookups(ctx, tx, id, asked); err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	if filled {
+		if _, err = tx.ExecContext(ctx, "UPDATE items SET plugin_meta=? WHERE id=?", jsonText(fill), id); err != nil {
+			return false, err
+		}
+		if err = e.applyFill(ctx, tx, id, fill); err != nil {
+			return false, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return filled, nil
 }
 
 // reapplyPluginMeta 在扫描重写了条目之后，把插件此前提供的资料填回空缺。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -37,14 +38,31 @@ func TestDefaultsValidationAndNormalization(t *testing.T) {
 		key   string
 		value any
 	}{
-		{"unknown", true}, {"access.guest", "true"}, {"access.guest", nil}, {"site.language", "fr"}, {"site.theme", "sepia"}, {"site.name", " "}, {"access.session_days", 1}, {"access.session_days", 7.5}, {"backup.keep", 1}, {"history.retention_days", 1}, {"scan.daily_time", "24:00"}, {"network.trusted_proxies", []string{"not an address"}}, {"guest.policy", json.RawMessage(`{"libraries":"hidden"}`)}, {"guest.policy", json.RawMessage(`{"libraries":[-1]}`)},
+		{"unknown", true}, {"access.guest", "true"}, {"access.guest", nil}, {"site.language", "fr"}, {"site.theme", "sepia"}, {"site.name", " "}, {"access.session_days", -1}, {"access.session_days", 366}, {"access.session_days", 7.5}, {"backup.keep", 0}, {"backup.keep", 366}, {"history.retention_days", -1}, {"history.retention_days", 3651}, {"transcode.max_video", 129}, {"transcode.cache_limit_gb", 0}, {"network.proxy_concurrency", 0}, {"network.proxy_concurrency", 1025}, {"scan.daily_time", "24:00"}, {"network.trusted_proxies", []string{"not an address"}}, {"guest.policy", json.RawMessage(`{"libraries":"hidden"}`)}, {"guest.policy", json.RawMessage(`{"libraries":[-1]}`)}, {"guest.policy", json.RawMessage(`{"maxStreams":1025,"libraries":"all"}`)},
 	}
 	for _, tt := range tests {
-		t.Run(tt.key, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s=%v", tt.key, tt.value), func(t *testing.T) {
 			if err := s.Set(context.Background(), tt.key, tt.value); err == nil {
 				t.Fatalf("accepted %#v", tt.value)
 			}
 		})
+	}
+	// 数值设置可以自由填写：范围两端的值都能保存，"自动""永久"这类特殊值（0）照旧。
+	for key, values := range map[string][]int{
+		"access.session_days":       {0, 1, 45, 365},
+		"backup.keep":               {1, 3, 365},
+		"history.retention_days":    {0, 1, 400, 3650},
+		"transcode.max_video":       {0, 1, 5, 128},
+		"transcode.cache_limit_gb":  {1, 37, 1048576},
+		"network.proxy_concurrency": {1, 12, 1024},
+	} {
+		for _, value := range values {
+			if err := s.Set(context.Background(), key, value); err != nil {
+				t.Errorf("%s=%d rejected: %v", key, value, err)
+			} else if s.GetInt(key) != value {
+				t.Errorf("%s = %d, want %d", key, s.GetInt(key), value)
+			}
+		}
 	}
 	if err := s.Set(context.Background(), "site.name", "  影帆  "); err != nil {
 		t.Fatal(err)

@@ -64,7 +64,10 @@ export function orderLibraries(ids: number[]): Promise<void> {
   return request<void>('/api/console/libraries/order', { method: 'PUT', body: JSON.stringify({ ids }) })
 }
 
-/** 触发一个分类的扫描；full 为真时忽略缓存，重新读取全部信息。重复触发会合并，不报错。 */
+/**
+ * 触发一个分类的扫描。full 为真时是"重新读取全部信息"：忽略缓存重读每个文件，
+ * 并清掉插件此前刮削的资料、海报与缓存，再按这个分类选用的插件重新刮削。重复触发会合并，不报错。
+ */
 export function scanLibrary(id: number, full = false): Promise<LibraryScanState> {
   return post<LibraryScanState>(`/api/console/libraries/${id}/scan`, { full })
 }

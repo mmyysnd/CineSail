@@ -419,17 +419,6 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
-select.input {
-  appearance: none;
-  padding-right: 38px;
-  background-image: var(--select-arrow);
-  background-repeat: no-repeat;
-  background-position: right 15px center;
-}
-select.input option {
-  background: var(--surface);
-  color: var(--text);
-}
 
 .switch {
   position: relative;

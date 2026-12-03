@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/plaindir"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 	"github.com/mmyysnd/CineSail/internal/setup"
 )
 
@@ -49,16 +51,22 @@ type Input struct {
 	Watch     *bool    `json:"watch,omitempty"`
 	DailyScan *bool    `json:"dailyScan,omitempty"`
 	LocalMeta *bool    `json:"localMeta,omitempty"`
+	// Scrapers 是这个分类选用的刮削插件（提供文件识别、元数据或海报的插件）的标识，按优先顺序。
+	// 不给表示不改；新建时不给表示没有单独设置：使用全部刮削插件。普通视频分类不使用刮削插件。
+	Scrapers *[]string `json:"scrapers,omitempty"`
 }
 
 // Library includes administrator-only paths and scan settings.
 type Library struct {
 	Ref
-	Position     int             `json:"position"`
-	Folders      []string        `json:"folders"`
-	Watch        bool            `json:"watch"`
-	DailyScan    bool            `json:"dailyScan"`
-	LocalMeta    bool            `json:"localMeta"`
+	Position  int      `json:"position"`
+	Folders   []string `json:"folders"`
+	Watch     bool     `json:"watch"`
+	DailyScan bool     `json:"dailyScan"`
+	LocalMeta bool     `json:"localMeta"`
+	// Scrapers 为空指针表示没有单独设置过：使用全部刮削插件，以后新启用的也自动使用。
+	// 设置过之后是按优先顺序的插件标识；空列表表示这个分类不使用刮削插件。
+	Scrapers     *[]string       `json:"scrapers,omitempty"`
 	ScanState    string          `json:"scanState"`
 	LastScanAt   *int64          `json:"lastScanAt,omitempty"`
 	LastScan     json.RawMessage `json:"lastScan,omitempty"`
@@ -102,6 +110,14 @@ func (s *Service) validate(ctx context.Context, in *Input, existing *Library) er
 	if in.Kind != "movie" && in.Kind != "series" && in.Kind != "video" {
 		fields["kind"] = "invalid"
 	}
+	if in.Scrapers != nil {
+		if in.Kind == "video" {
+			// 普通视频分类从不询问刮削插件，传来的选择不保存。
+			in.Scrapers = nil
+		} else if !validScrapers(*in.Scrapers) {
+			fields["scrapers"] = "invalid"
+		}
+	}
 	if len(in.Folders) < 1 || len(in.Folders) > 32 {
 		fields["folders"] = "invalid"
 	}
@@ -141,6 +157,49 @@ func (s *Service) validate(ctx context.Context, in *Input, existing *Library) er
 		return validation(fields)
 	}
 	return nil
+}
+
+// maxScrapers 是一个分类最多能选用的刮削插件数。
+const maxScrapers = 64
+
+// validScrapers 只检查写法：每个都像插件标识、不重复、数量有限。
+// 不要求插件此刻已安装或正在运行：停用、卸载的插件留在列表里不起作用，重新启用后照旧生效。
+func validScrapers(ids []string) bool {
+	if len(ids) > maxScrapers {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !plugin.ValidID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+// encodeScrapers 把选用的刮削插件写成 libraries.scrapers 的内容；空指针写成 NULL（没有单独设置过）。
+func encodeScrapers(ids *[]string) any {
+	if ids == nil {
+		return nil
+	}
+	list := *ids
+	if list == nil {
+		list = []string{}
+	}
+	raw, _ := json.Marshal(list)
+	return string(raw)
+}
+
+func decodeScrapers(raw sql.NullString) *[]string {
+	if !raw.Valid {
+		return nil
+	}
+	var ids []string
+	if json.Unmarshal([]byte(raw.String), &ids) != nil || ids == nil {
+		return nil
+	}
+	return &ids
 }
 
 func overlaps(a, b string) bool {
@@ -188,7 +247,7 @@ func (s *Service) Create(ctx context.Context, in Input) (Library, error) {
 		return Library{}, fmt.Errorf("begin create library: %w", err)
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO libraries(name,kind,position,watch,daily_scan,local_meta,created_at,scan_state) VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM libraries),?,?,?,?,'queued')`, in.Name, in.Kind, watch, daily, local, time.Now().UTC().Unix())
+	res, err := tx.ExecContext(ctx, `INSERT INTO libraries(name,kind,position,watch,daily_scan,local_meta,scrapers,created_at,scan_state) VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM libraries),?,?,?,?,?,'queued')`, in.Name, in.Kind, watch, daily, local, encodeScrapers(in.Scrapers), time.Now().UTC().Unix())
 	if err != nil {
 		return Library{}, fmt.Errorf("create library: %w", err)
 	}
@@ -238,6 +297,10 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 	if in.LocalMeta != nil {
 		local = *in.LocalMeta
 	}
+	scrapers, scrapersChanged := l.Scrapers, false
+	if in.Scrapers != nil && (l.Scrapers == nil || !slices.Equal(*l.Scrapers, *in.Scrapers)) {
+		scrapers, scrapersChanged = in.Scrapers, true
+	}
 	changed := strings.Join(l.Folders, "\x00") != strings.Join(in.Folders, "\x00") || local != l.LocalMeta
 	committed := false
 	if changed && s.Scanner != nil {
@@ -251,7 +314,7 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 		return Library{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE libraries SET name=?,watch=?,daily_scan=?,local_meta=?,scan_state=CASE WHEN ? THEN 'queued' ELSE scan_state END WHERE id=?", in.Name, watch, daily, local, changed, id)
+	res, err := tx.ExecContext(ctx, "UPDATE libraries SET name=?,watch=?,daily_scan=?,local_meta=?,scrapers=?,scan_state=CASE WHEN ? THEN 'queued' ELSE scan_state END WHERE id=?", in.Name, watch, daily, local, encodeScrapers(scrapers), changed, id)
 	if err != nil {
 		return Library{}, err
 	}
@@ -293,6 +356,13 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 			return Library{}, err
 		}
 	}
+	if scrapersChanged && !changed {
+		// 选用的刮削插件或顺序变了：照常扫描一遍。媒体识别按新的选择重新询问，
+		// 扫描结束后再让新选上的插件补它能给的资料；已经刮到的内容留到"重新读取全部信息"时才重刮。
+		if err = s.queue(ctx, id, false); err != nil {
+			return Library{}, err
+		}
+	}
 	return s.Get(ctx, id)
 }
 
@@ -317,21 +387,22 @@ func (s *Service) restoreScanOnFailure(ctx context.Context, id int64, committed 
 	}
 }
 
-const librarySelect = `SELECT id,name,kind,position,watch,daily_scan,local_meta,scan_state,last_scan_at,last_scan,created_at FROM libraries`
+const librarySelect = `SELECT id,name,kind,position,watch,daily_scan,local_meta,scrapers,scan_state,last_scan_at,last_scan,created_at FROM libraries`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanLibrary(row rowScanner) (Library, error) {
 	var l Library
 	var last sql.NullInt64
-	var summary sql.NullString
-	err := row.Scan(&l.ID, &l.Name, &l.Kind, &l.Position, &l.Watch, &l.DailyScan, &l.LocalMeta, &l.ScanState, &last, &summary, &l.CreatedAt)
+	var summary, scrapers sql.NullString
+	err := row.Scan(&l.ID, &l.Name, &l.Kind, &l.Position, &l.Watch, &l.DailyScan, &l.LocalMeta, &scrapers, &l.ScanState, &last, &summary, &l.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return l, notFoundError()
 	}
 	if err != nil {
 		return l, fmt.Errorf("read library: %w", err)
 	}
+	l.Scrapers = decodeScrapers(scrapers)
 	if last.Valid {
 		l.LastScanAt = &last.Int64
 	}

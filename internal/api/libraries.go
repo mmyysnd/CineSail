@@ -6,6 +6,7 @@ import (
 
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/plugin"
 )
 
 func (s *Server) registerLibraries(router *httpx.Router) {
@@ -34,6 +35,39 @@ func libraryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
+// scraperPlugin 是分类抽屉「刮削插件」里的一行。
+type scraperPlugin struct {
+	ID   string      `json:"id"`
+	Name plugin.Text `json:"name"`
+	// Provides 只列刮削相关的三种能力：analyzer / metadata / artwork。
+	Provides []string `json:"provides"`
+	Status   string   `json:"status"`
+}
+
+// scraperPlugins 列出已启用、且提供文件识别、元数据或海报的插件，按「插件」页的顺序。
+// 分类只能从这里面选用；状态不是 running 的照样列出，界面上标明它暂时不起作用。
+func (s *Server) scraperPlugins() []scraperPlugin {
+	list := []scraperPlugin{}
+	if s.Plugins == nil {
+		return list
+	}
+	for _, info := range s.Plugins.List() {
+		if !info.Enabled {
+			continue
+		}
+		provides := []string{}
+		for _, point := range info.Provides {
+			if point == plugin.Analyzer || point == plugin.MetadataX || point == plugin.Artwork {
+				provides = append(provides, point)
+			}
+		}
+		if len(provides) > 0 {
+			list = append(list, scraperPlugin{ID: info.ID, Name: info.Name, Provides: provides, Status: info.Status})
+		}
+	}
+	return list
+}
+
 func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Libraries.List(r.Context())
 	if err != nil {
@@ -41,7 +75,8 @@ func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// dailyScanTime 让界面能写出"每天几点定时扫描"；时间本身在系统设置里改。
-	httpx.WriteJSON(w, 200, map[string]any{"items": list, "total": len(list), "dailyScanTime": s.Settings.GetString("scan.daily_time")})
+	// scraperPlugins 是每个电影 / 剧集分类可以选用的刮削插件。
+	httpx.WriteJSON(w, 200, map[string]any{"items": list, "total": len(list), "dailyScanTime": s.Settings.GetString("scan.daily_time"), "scraperPlugins": s.scraperPlugins()})
 }
 
 func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) {

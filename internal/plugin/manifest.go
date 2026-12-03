@@ -47,6 +47,11 @@ var (
 	weeklyPattern = regexp.MustCompile(`^(sun|mon|tue|wed|thu|fri|sat) (([01]\d|2[0-3]):([0-5]\d))$`)
 )
 
+// ValidID 判断一个字符串是否符合插件标识的写法（plugin-spec 第 4 节）；不代表这个插件已安装。
+func ValidID(id string) bool {
+	return len(id) >= 3 && len(id) <= 64 && idPattern.MatchString(id)
+}
+
 // Text 是面向用户的文字：一个字符串，或按语言给出（必须含 en）。
 type Text map[string]string
 
@@ -260,7 +265,7 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 		}
 		return nil, invalid("plugin.json is not valid: %s", err.Error())
 	}
-	if len(m.ID) < 3 || len(m.ID) > 64 || !idPattern.MatchString(m.ID) {
+	if !ValidID(m.ID) {
 		return nil, invalid(`plugin.json: "id" must look like "yourname.plugin" (lowercase letters, digits, dots and hyphens, 3-64 characters)`)
 	}
 	if len(m.Name) == 0 || strings.TrimSpace(m.Name.In("en")) == "" {

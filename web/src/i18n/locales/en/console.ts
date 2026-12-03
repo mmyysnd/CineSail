@@ -20,6 +20,13 @@ const messages = {
   'c.unsaved.discard': 'Discard',
   'c.unsaved.keep': 'Keep editing',
 
+  'c.num.custom': 'Custom',
+  'c.num.customOf': '{name}, custom value',
+  'c.num.customUnit': '{name}, custom value ({unit})',
+  'c.num.days': 'days',
+  'c.num.err.int': 'Enter a whole number from {min} to {max}.',
+  'c.num.err.dec': 'Enter a number from {min} to {max}.',
+
   'c.time.now': 'Just now',
   'c.time.min': '{n} min ago',
   'c.time.hour': '{n} h ago',
@@ -95,6 +102,9 @@ const messages = {
   'c.scan.phase.persist': 'Organizing items',
   'c.scan.phase.probe': 'Reading media info　{done} / {total}',
   'c.scan.phase.thumbnail': 'Creating thumbnails　{done} / {total}',
+  'c.scan.scrape.queued': 'Waiting to fetch metadata',
+  'c.scan.scrape.running': 'Fetching metadata　{done} / {total}',
+  'c.scan.scrape.busy': 'Fetching metadata',
   'c.scan.run': 'Scan {name}',
   'c.scan.started': 'Scanning {name}',
   'c.scan.empty': 'No libraries yet.',
@@ -207,13 +217,37 @@ const messages = {
   'c.lib.dailyD': 'Every day at {time}. Recommended for network mounts',
   'c.lib.localMeta': 'Read local artwork and NFO',
   'c.lib.localMetaD': 'poster.jpg, fanart.jpg, movie.nfo and similar',
+  'c.lib.scrapersT': 'Metadata plugins',
+  'c.lib.scrapersHint':
+    'Plugins that are switched on are used from top to bottom: earlier ones take priority and later ones only fill in what is still missing. Drag the handle or use the arrow keys to reorder.',
+  'c.lib.scrapersHintOne':
+    'When switched on, this library uses it to recognize files or to add metadata and artwork.',
+  'c.lib.scrapersDefault':
+    'Until you change something here, this library uses every metadata plugin, including ones you enable later.',
+  'c.lib.scrapersCustom':
+    'This library has its own selection: plugins you enable later are not used for it until you switch them on here.',
+  'c.lib.scrapersApply':
+    'Saving starts a scan: files are recognized with the new selection, and newly selected plugins only fill in what is still missing. Anything already fetched stays as it is. To fetch everything again with the new selection, save and then use “Re-read everything”.',
+  'c.lib.scrapersEmpty':
+    'No enabled plugin provides file recognition, metadata or artwork yet. Install and enable one on the Plugins page.',
+  'c.lib.scraperUse': 'Use “{name}” for this library',
+  'c.lib.scraperGrip': 'Change the priority of “{name}”: drag, or use the arrow keys',
+  'c.lib.scraperMoved': '“{name}” is now number {n} of {total}',
   'c.lib.scanNow': 'Scan now',
   'c.lib.scanNowD': 'Look for new, changed and deleted files.',
   'c.lib.scanBtn': 'Scan',
   'c.lib.rescan': 'Re-read everything',
   'c.lib.rescanD':
     'Ignore the cache and re-read media info, NFO and artwork for every file. This takes longer.',
+  'c.lib.rescanDScrape':
+    'Re-read media info, NFO and artwork for every file, clear the metadata, artwork and caches that plugins fetched earlier, then fetch them again with the plugins selected for this library. This takes longer.',
+  'c.lib.rescanSave': 'Save your changes to the metadata plugins first.',
   'c.lib.rescanBtn': 'Re-read',
+  'c.lib.rescanQ': 'Re-read everything in {name}?',
+  'c.lib.rescanQD':
+    'Metadata, artwork and caches that plugins fetched for this library will be cleared, then fetched again with the plugins selected now. They will be missing until that finishes. Files on disk, local NFO and artwork, watch progress and favorites are not affected.',
+  'c.lib.rescanQDNone':
+    'Metadata, artwork and caches that plugins fetched for this library will be cleared. No running metadata or artwork plugin is selected for this library, so nothing will be fetched again. Files on disk, local NFO and artwork, watch progress and favorites are not affected.',
   'c.lib.lastT': 'Last scan',
   'c.lib.result': '{added} added, {updated} updated, {removed} removed, took {time}',
   'c.lib.took.s': '{n} s',
@@ -320,8 +354,7 @@ const messages = {
   'c.user.password': 'Initial password',
   'c.user.passwordHint': 'At least 8 characters. Users can change it after signing in.',
   'c.user.selfRole': 'You cannot change your own role.',
-  'c.user.adminNote':
-    'Administrators can open the Console and are not limited by playback settings or visible libraries.',
+  'c.user.adminNote': 'Administrators can open the Console and can always see every library.',
   'c.user.playback': 'Playback',
   'c.user.bitrate': 'Bitrate limit',
   'c.user.bitrateOff': 'Allow video transcoding first',

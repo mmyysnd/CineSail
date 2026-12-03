@@ -66,12 +66,16 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	policy := auth.DefaultPolicy()
-	if req.Policy != nil {
-		policy = *req.Policy
-	}
 	if req.Role == "" {
 		req.Role = "user"
+	}
+	// 没带播放设置时按角色取默认值：管理员全部开启，普通用户只开重新封装与音频转码。
+	policy := auth.DefaultPolicy()
+	if req.Role == "admin" {
+		policy = auth.AdminPolicy()
+	}
+	if req.Policy != nil {
+		policy = *req.Policy
 	}
 	account, err := s.Auth.CreateAccount(r.Context(), req.Username, req.DisplayName, req.Password, req.Role, policy)
 	if err != nil {

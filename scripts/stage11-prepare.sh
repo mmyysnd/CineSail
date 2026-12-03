@@ -1,5 +1,5 @@
 # 阶段 11 验证的素材准备。由 verify-stage6.sh 在 CINESAIL_VERIFY_STAGE=11 时载入（source），不单独运行。
-# 用到它的变量：here、data_dir、play_root、showcase_root、remote；产出 remote_dir、extra_movies、plugin_packages。
+# 用到它的变量：here、data_dir、play_root、showcase_root、remote；产出 remote_dir、extra_movies、plugin_packages、order_package。
 # 所有素材都写在 data/ 下的一个临时文件夹里，不碰仓库里的演示片库。
 
 stage11_root="$(mktemp -d "$here/data/stage11-media-XXXXXX")"
@@ -36,3 +36,65 @@ for name in metadata-sidecar resolver-demo player-skip; do
   go run ./tools/packplugin --out "$stage11_root/plugins/$name.csplugin" "plugins/examples/$name"
 done
 plugin_packages="$stage11_root/plugins"
+
+# 第二个刮削插件，只用来试"每个分类单独选用刮削插件并排先后"：给上面三部电影各一段注明出处的简介，
+# 别的资料一概不给，所以一眼看得出采用的是谁的简介。它是演示素材，不是给人照着改的示例，
+# 就地生成，不放进 plugins/examples；也不和三个示例插件包放在一起，到"怎么试"的那一步再单独上传。
+mkdir -p "$stage11_root/second-source" "$stage11_root/order"
+cat >"$stage11_root/second-source/plugin.json" <<'JSON'
+{
+  "id": "demo.second-source",
+  "name": { "zh-CN": "演示资料乙", "en": "Demo Source B" },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": {
+    "zh-CN": "演示素材：给三部演示影片各一段注明出处的简介，用来试刮削插件的先后顺序。不访问任何网站。",
+    "en": "Demo material: gives three demo titles an overview that names its source, for trying out the order of metadata plugins. It contacts no site."
+  },
+  "author": "CineSail",
+  "license": "MIT",
+  "provides": ["metadata"],
+  "main": "main.js"
+}
+JSON
+cat >"$stage11_root/second-source/main.js" <<'JS'
+// 演示素材：第二个资料来源。给三部演示影片各一段注明出处的简介，其余资料一概不给。
+// 排在别的资料插件前面时，这段简介被采用；排在后面时用不上。
+const OVERVIEWS = [
+  {
+    titles: ['北纬的回声', 'Echoes of the North'],
+    zh: '【演示资料乙】她带着一支话筒回到北方，想赶在灯塔拆掉之前，把小城的声音都留下来。',
+    en: '[Demo Source B] She comes home to the north with a microphone, hoping to keep the sounds of the town before the lighthouse comes down.',
+  },
+  {
+    titles: ['纸船与海', 'Paper Boats'],
+    zh: '【演示资料乙】一百只纸船，两个孩子，还有一个快要结束的夏天。',
+    en: '[Demo Source B] A hundred paper boats, two children, and a summer that is almost over.',
+  },
+  {
+    titles: ['夜航灯塔', 'Night Beacon'],
+    zh: '【演示资料乙】风暴夜里，守塔人收到了一段没有署名的呼叫。',
+    en: '[Demo Source B] On a stormy night the lighthouse keeper picks up a call that nobody signed.',
+  },
+]
+
+function normalize(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s·:：,，.。!！?？'"“”‘’\-_]/g, '')
+}
+
+module.exports = {
+  metadata: {
+    lookup(req) {
+      if (req.type !== 'movie') return null
+      const wanted = [normalize(req.title), normalize(req.originalTitle)].filter(Boolean)
+      const entry = OVERVIEWS.find((item) => item.titles.some((title) => wanted.includes(normalize(title))))
+      if (!entry) return null
+      return { overview: String(req.language).toLowerCase().indexOf('zh') === 0 ? entry.zh : entry.en }
+    },
+  },
+}
+JS
+go run ./tools/packplugin --out "$stage11_root/order/second-source.csplugin" "$stage11_root/second-source"
+order_package="$stage11_root/order/second-source.csplugin"

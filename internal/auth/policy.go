@@ -21,7 +21,8 @@ func DefaultPolicy() Policy {
 	return Policy{Remux: true, AudioTranscode: true, Libraries: json.RawMessage(`"all"`)}
 }
 
-// AdminPolicy 始终允许所有处理方式和分类。
+// AdminPolicy 是管理员的默认播放设置：四种处理方式全部允许、不设上限、可见全部分类。
+// 管理员保存着的播放设置可以在后台修改并照样生效；可见分类不随它变，始终是全部。
 func AdminPolicy() Policy { p := DefaultPolicy(); p.VideoTranscode = true; p.Proxy = true; return p }
 
 // NormalizePolicy 强制满足转码依赖，保留分类限制并拒绝非法设置。

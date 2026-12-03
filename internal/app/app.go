@@ -64,9 +64,10 @@ func newCatalog(database *db.DB, cfg config.Config) catalog {
 	return catalog{images: imageService, libraries: &library.Service{Database: database, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}, CacheDir: cfg.CacheDir, InvalidateImage: imageService.Invalidate}}
 }
 
-// scanOptions 是扫描器的配置：分类的内容一有变化就通知片库服务，搜索随之更新。
+// scanOptions 是扫描器的配置：分类的内容一有变化就通知片库服务，搜索随之更新；
+// 完全重新读取删掉插件下载的图片时，顺带清掉由它们生成的缩略图缓存。
 func scanOptions(cfg config.Config, c catalog) scanner.Options {
-	return scanner.Options{FFmpeg: cfg.FFmpeg, ProtectedDirs: []string{cfg.CacheDir}, Changed: c.libraries.RefreshSearch}
+	return scanner.Options{FFmpeg: cfg.FFmpeg, ProtectedDirs: []string{cfg.CacheDir}, Changed: c.libraries.RefreshSearch, InvalidateImages: c.images.InvalidateMany}
 }
 
 func handler(database *db.DB, store *settings.Store, cfg config.Config, c catalog, engine *scanner.Engine) http.Handler {

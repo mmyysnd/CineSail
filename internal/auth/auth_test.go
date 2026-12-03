@@ -330,3 +330,34 @@ func TestCookiesExpiryAndRegistration(t *testing.T) {
 		t.Fatal("no registration cap")
 	}
 }
+
+// 管理员的播放设置与普通用户一样生效；保存着的可见分类对管理员不起作用，但原样留着。
+func TestAdminPlaybackPolicyApplies(t *testing.T) {
+	s, database, _ := serviceFixture(t)
+	ctx := context.Background()
+	id := addUser(t, database, "Admin", "admin")
+	if err := s.SetPolicy(ctx, id, Policy{Remux: true, Proxy: true, MaxStreams: 2, Libraries: json.RawMessage(`[3]`)}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := s.User(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := user.Policy; !p.Remux || p.AudioTranscode || p.VideoTranscode || !p.Proxy || p.MaxStreams != 2 {
+		t.Fatalf("admin policy is not the saved one: %+v", p)
+	}
+	if !user.Policy.CanSeeLibrary(1) || !user.Policy.CanSeeLibrary(3) {
+		t.Fatal("an admin lost sight of a library")
+	}
+	account, err := s.Account(ctx, id)
+	if err != nil || string(account.Policy.Libraries) != "[3]" {
+		t.Fatalf("saved libraries were not kept: %+v %v", account.Policy, err)
+	}
+	// 设置读不懂时按管理员的默认值，不把管理员挡在外面。
+	if _, err = database.Write.Exec(`UPDATE users SET policy='{"maxStreams":-1,"libraries":"all"}' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if user, err = s.User(ctx, id); err != nil || !user.Policy.VideoTranscode || !user.Policy.Proxy || user.Policy.MaxStreams != 0 {
+		t.Fatalf("unreadable admin policy: %+v %v", user, err)
+	}
+}

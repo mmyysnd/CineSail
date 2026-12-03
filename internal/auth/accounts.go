@@ -21,7 +21,8 @@ type Account struct {
 	Role               string `json:"role"`
 	Disabled           bool   `json:"disabled"`
 	MustChangePassword bool   `json:"mustChangePassword"`
-	// Policy 是保存着的播放设置。管理员不受它限制（始终拥有全部权限、可见全部分类），降为普通用户后才起作用。
+	// Policy 是保存着的播放设置。管理员的各项播放权限与上限同样按它生效；
+	// 其中的可见分类对管理员不起作用（始终可见全部分类），降为普通用户后才起作用。
 	Policy    Policy `json:"policy"`
 	CreatedAt int64  `json:"createdAt"`
 	// LastActiveAt 是最近一次使用网站的时间；从没登录过的账户没有。

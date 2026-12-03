@@ -9,6 +9,7 @@ import Drawer from '@/components/base/Drawer.vue'
 import Field from '@/components/base/Field.vue'
 import Icon from '@/components/base/Icon.vue'
 import Logo from '@/components/base/Logo.vue'
+import NumberInput from '@/components/base/NumberInput.vue'
 import SelectInput from '@/components/base/SelectInput.vue'
 import Switch from '@/components/base/Switch.vue'
 import Tag from '@/components/base/Tag.vue'
@@ -18,7 +19,8 @@ import ErrorState from '@/components/media/ErrorState.vue'
 import { t, type MessageKey } from '@/i18n'
 import { useSiteStore } from '@/stores/site'
 import ConsolePage from './ConsolePage.vue'
-import { useSettingsForm, type SettingKey } from './settings'
+import PresetNumber from './PresetNumber.vue'
+import { numberRange, useSettingsForm, type SettingKey } from './settings'
 import { pastLabel, sizeLabel } from './text'
 
 type Section = 'site' | 'access' | 'network' | 'maintenance'
@@ -51,45 +53,33 @@ function proxyList(text: string): string[] {
     .filter(Boolean)
 }
 
-const {
-  draft,
-  info,
-  saving,
-  fieldErrors,
-  applyState,
-  isDirty,
-  revert,
-  save,
-  leaveOpen,
-  leave,
-  numberOptions,
-  numberModel,
-} = useSettingsForm<Section>({
-  sections,
-  current: (key, values) => (key === 'network.trusted_proxies' ? proxyList(proxyText.value) : values[key]),
-  validate: (section, values, errors) => {
-    if (section === 'site') {
-      const length = [...values['site.name'].trim()].length
-      if (length < 1 || length > 40) errors['site.name'] = t('c.set.err.siteName')
-    }
-    if (section === 'maintenance') {
-      for (const key of ['backup.time', 'scan.daily_time'] as const)
-        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(values[key])) errors[key] = t('c.set.err.time')
-    }
-  },
-  prepare: (section, values) => {
-    if (section === 'site') values['site.name'] = values['site.name'].trim()
-  },
-  onRevert: (section, base) => {
-    if (section === 'network') proxyText.value = base['network.trusted_proxies'].join(', ')
-  },
-  onSaved: (section, state) => {
-    if (section === 'network') proxyText.value = state.values['network.trusted_proxies'].join(', ')
-    // 站点名称、默认语言与外观、访客与注册都在前台的启动数据里。
-    if (section === 'site' || section === 'access') void site.load(true)
-  },
-  errorKey: (key) => (key === 'network.trusted_proxies' ? 'c.set.err.proxies' : 'c.set.err.value'),
-})
+const { draft, info, saving, fieldErrors, applyState, isDirty, revert, save, leaveOpen, leave } =
+  useSettingsForm<Section>({
+    sections,
+    current: (key, values) => (key === 'network.trusted_proxies' ? proxyList(proxyText.value) : values[key]),
+    validate: (section, values, errors) => {
+      if (section === 'site') {
+        const length = [...values['site.name'].trim()].length
+        if (length < 1 || length > 40) errors['site.name'] = t('c.set.err.siteName')
+      }
+      if (section === 'maintenance') {
+        for (const key of ['backup.time', 'scan.daily_time'] as const)
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(values[key])) errors[key] = t('c.set.err.time')
+      }
+    },
+    prepare: (section, values) => {
+      if (section === 'site') values['site.name'] = values['site.name'].trim()
+    },
+    onRevert: (section, base) => {
+      if (section === 'network') proxyText.value = base['network.trusted_proxies'].join(', ')
+    },
+    onSaved: (section, state) => {
+      if (section === 'network') proxyText.value = state.values['network.trusted_proxies'].join(', ')
+      // 站点名称、默认语言与外观、访客与注册都在前台的启动数据里。
+      if (section === 'site' || section === 'access') void site.load(true)
+    },
+    errorKey: (key) => (key === 'network.trusted_proxies' ? 'c.set.err.proxies' : 'c.set.err.value'),
+  })
 
 async function load() {
   loading.value = true
@@ -133,21 +123,15 @@ const themes = computed(() => [
   { value: 'dark' as const, label: t('c.set.theme.dark') },
   { value: 'light' as const, label: t('c.set.theme.light') },
 ])
-const sessionDays = numberModel('access.session_days')
-const sessionOptions = computed(() =>
-  numberOptions('access.session_days', [30, 7, 0], (n) =>
-    n ? t('c.set.days', { n }) : t('c.set.sessionBrowser'),
-  ),
+// 带特殊项的数值设置：下拉里是这几项常用值，另有一项"自定义"可以直接填数字。
+const sessionPresets = computed(() =>
+  [30, 7, 0].map((n) => ({ value: n, label: n ? t('c.set.days', { n }) : t('c.set.sessionBrowser') })),
 )
-const proxyConcurrency = numberModel('network.proxy_concurrency')
-const proxyOptions = computed(() => numberOptions('network.proxy_concurrency', [4, 8, 16, 32], String))
-const backupKeep = numberModel('backup.keep')
-const keepOptions = computed(() => numberOptions('backup.keep', [7, 14, 30], String))
-const retention = numberModel('history.retention_days')
-const retentionOptions = computed(() =>
-  numberOptions('history.retention_days', [0, 365, 180, 90], (n) =>
-    n === 0 ? t('c.set.forever') : n === 365 ? t('c.set.year') : t('c.set.days', { n }),
-  ),
+const retentionPresets = computed(() =>
+  [0, 365, 180, 90].map((n) => ({
+    value: n,
+    label: n === 0 ? t('c.set.forever') : n === 365 ? t('c.set.year') : t('c.set.days', { n }),
+  })),
 )
 
 const clientNote = computed(() => {
@@ -285,8 +269,20 @@ async function check() {
           </div>
           <Switch v-model="draft['access.registration']" :label="t('c.set.registration')" />
         </div>
-        <Field v-slot="attrs" :label="t('c.set.session')" :hint="t('c.set.sessionHint')">
-          <SelectInput v-model="sessionDays" v-bind="attrs" :options="sessionOptions" />
+        <Field
+          v-slot="attrs"
+          :label="t('c.set.session')"
+          :hint="t('c.set.sessionHint')"
+          :error="fieldErrors['access.session_days']"
+        >
+          <PresetNumber
+            v-model="draft['access.session_days']"
+            v-bind="{ ...attrs, ...numberRange('access.session_days') }"
+            :presets="sessionPresets"
+            :label="t('c.set.session')"
+            :unit="t('c.num.days')"
+            @update:model-value="delete fieldErrors['access.session_days']"
+          />
         </Field>
         <footer v-if="isDirty('access')" class="mod-f">
           <Btn size="sm" :disabled="!!saving" @click="revert('access')">{{ t('c.set.revert') }}</Btn>
@@ -310,8 +306,16 @@ async function check() {
           <Field v-slot="attrs" :label="t('c.set.port')" :hint="t('c.set.deployOnly')">
             <input class="input mono" v-bind="attrs" :value="info.port" readonly />
           </Field>
-          <Field v-slot="attrs" :label="t('c.set.proxyConcurrency')">
-            <SelectInput v-model="proxyConcurrency" v-bind="attrs" :options="proxyOptions" />
+          <Field
+            v-slot="attrs"
+            :label="t('c.set.proxyConcurrency')"
+            :error="fieldErrors['network.proxy_concurrency']"
+          >
+            <NumberInput
+              v-model="draft['network.proxy_concurrency']"
+              v-bind="{ ...attrs, ...numberRange('network.proxy_concurrency') }"
+              @update:model-value="delete fieldErrors['network.proxy_concurrency']"
+            />
           </Field>
         </div>
         <Field
@@ -376,13 +380,24 @@ async function check() {
               @input="delete fieldErrors['backup.time']"
             />
           </Field>
-          <Field v-slot="attrs" :label="t('c.set.backup.keep')">
-            <SelectInput v-model="backupKeep" v-bind="attrs" :options="keepOptions" />
+          <Field v-slot="attrs" :label="t('c.set.backup.keep')" :error="fieldErrors['backup.keep']">
+            <NumberInput
+              v-model="draft['backup.keep']"
+              v-bind="{ ...attrs, ...numberRange('backup.keep') }"
+              @update:model-value="delete fieldErrors['backup.keep']"
+            />
           </Field>
         </div>
         <div class="two">
-          <Field v-slot="attrs" :label="t('c.set.retention')">
-            <SelectInput v-model="retention" v-bind="attrs" :options="retentionOptions" />
+          <Field v-slot="attrs" :label="t('c.set.retention')" :error="fieldErrors['history.retention_days']">
+            <PresetNumber
+              v-model="draft['history.retention_days']"
+              v-bind="{ ...attrs, ...numberRange('history.retention_days') }"
+              :presets="retentionPresets"
+              :label="t('c.set.retention')"
+              :unit="t('c.num.days')"
+              @update:model-value="delete fieldErrors['history.retention_days']"
+            />
           </Field>
           <Field v-slot="attrs" :label="t('c.set.scanTime')" :error="fieldErrors['scan.daily_time']">
             <input

@@ -425,16 +425,23 @@ func (u *unit) invoke(ctx context.Context, kind string, path []string, args ...a
 		return nil
 	}
 	if err := run(); err != nil {
+		var failure *CallError
 		var ce *CallError
 		if errors.As(err, &ce) {
 			reusable = ce.Code == "too_large"
-			return nil, ce
+			failure = ce
+		} else {
+			failure = inst.describe(err, callCtx)
+			// 抛出普通错误的实例可以继续用；被中断或栈溢出的丢弃重建。
+			var exception *goja.Exception
+			reusable = errors.As(err, &exception)
 		}
-		described := inst.describe(err, callCtx)
-		// 抛出普通错误的实例可以继续用；被中断或栈溢出的丢弃重建。
-		var exception *goja.Exception
-		reusable = errors.As(err, &exception)
-		return nil, described
+		// 调用方中途取消了这次调用（比如这个分类的刮削被叫停）：插件里随之失败的联网请求
+		// 不是它的故障，不记成"最近一次调用失败"，也不计入自动停用。
+		if errors.Is(ctx.Err(), context.Canceled) {
+			failure = callError("stopped", "the call was cancelled")
+		}
+		return nil, failure
 	}
 	reusable = true
 	return result, nil

@@ -100,17 +100,10 @@ onBeforeUnmount(() => {
 
 // ── 列表里的文字
 
-/** 管理员不受播放设置限制：四项都算开着，分类全部可见。 */
+/** 管理员的播放设置照样生效，只有可见分类始终是全部。 */
 function effective(user: Account): PlaybackPolicy {
   if (user.role !== 'admin') return user.policy
-  return {
-    ...user.policy,
-    remux: true,
-    audioTranscode: true,
-    videoTranscode: true,
-    proxy: true,
-    libraries: 'all',
-  }
+  return { ...user.policy, libraries: 'all' }
 }
 
 function librariesText(user: Account): string {

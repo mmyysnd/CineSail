@@ -11,7 +11,7 @@ import {
 import { useRoute, useRouter } from 'vue-router'
 import { errorText } from '@/api/client'
 import { fetchLibraries, orderLibraries } from '@/api/console'
-import type { Library } from '@/api/types'
+import type { Library, ScraperPlugin } from '@/api/types'
 import Btn from '@/components/base/Btn.vue'
 import Icon from '@/components/base/Icon.vue'
 import Tag from '@/components/base/Tag.vue'
@@ -22,9 +22,9 @@ import { useSiteStore } from '@/stores/site'
 import { sized } from '@/utils/image'
 import ConsolePage from './ConsolePage.vue'
 import LibraryDrawer from './LibraryDrawer.vue'
-import { kindIcons, pastLabel, scanPercent, scanText } from './text'
+import { kindIcons, pastLabel, scanBusy, scanPercent, scanText } from './text'
 
-/** 多久刷新一次。有扫描在进行时每次都取；都空闲时每 5 次取一次，只为发现后台自己开始的扫描。 */
+/** 多久刷新一次。有扫描或插件刮削在进行时每次都取；都空闲时每 5 次取一次，只为发现后台自己开始的扫描。 */
 const POLL_MS = 3000
 const IDLE_EVERY = 5
 /** 进场动画放完之后才允许拖动：动画期间卡片的位置由动画决定。 */
@@ -36,6 +36,8 @@ const site = useSiteStore()
 
 const items = ref<Library[]>([])
 const dailyScanTime = ref('03:00')
+/** 分类可以选用的刮削插件，交给抽屉。 */
+const scraperPlugins = ref<ScraperPlugin[]>([])
 const loaded = ref(false)
 const loading = ref(false)
 const error = shallowRef<unknown>(null)
@@ -47,12 +49,13 @@ let enterTimer: ReturnType<typeof setTimeout> | undefined
 let ticks = 0
 let polling = false
 
-const scanning = computed(() => items.value.some((library) => library.scanState !== 'idle'))
+const scanning = computed(() => items.value.some((library) => scanBusy(library)))
 
 async function refresh() {
   const list = await fetchLibraries(controller.signal)
   now.value = Date.now()
   dailyScanTime.value = list.dailyScanTime
+  scraperPlugins.value = list.scraperPlugins
   // 正在拖动或正在保存顺序时不替换列表，免得卡片在手底下跳动。
   if (!drag.value && !ordering.value) items.value = list.items
 }
@@ -129,7 +132,7 @@ async function changed() {
 }
 
 function scanText2(library: Library): string {
-  if (library.scanState !== 'idle') return scanText(library, now.value)
+  if (scanBusy(library)) return scanText(library, now.value)
   return library.lastScanAt
     ? t('c.lib.lastScan', { time: pastLabel(library.lastScanAt, now.value) })
     : t('c.scan.never')
@@ -375,6 +378,7 @@ async function saveOrder(previous: Library[]) {
       :library="editing"
       :daily-scan-time="dailyScanTime"
       :now="now"
+      :scraper-plugins="scraperPlugins"
       @saved="changed"
       @removed="changed"
       @scan="poll(true)"

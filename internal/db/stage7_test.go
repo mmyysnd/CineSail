@@ -2,7 +2,9 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"testing"
 )
@@ -60,5 +62,55 @@ func TestPlaybackIndexMigrationFromExistingLibraries(t *testing.T) {
 				t.Fatalf("initial keyframe cache: %q %v %v", fingerprint, cached, err)
 			}
 		})
+	}
+}
+
+// 管理员的播放设置从迁移 0007 起生效：升级时把现有管理员写成"全部允许、不限制"，
+// 保存着的可见分类不动；普通用户的设置一个字都不改。
+func TestAdminPolicyMigrationKeepsWhatAdminsCouldDo(t *testing.T) {
+	data := t.TempDir()
+	old := oldSchema(t, data, 6)
+	if _, err := old.Exec(`INSERT INTO users(id,username,display_name,password_hash,role,policy,created_at) VALUES
+		(1,'owner','Owner','x','admin','{"remux":true,"audioTranscode":true,"videoTranscode":true,"proxy":true,"maxBitrateKbps":0,"maxStreams":0,"libraries":"all"}',0),
+		(2,'promoted','Promoted','x','admin','{"remux":true,"audioTranscode":false,"videoTranscode":false,"proxy":false,"maxBitrateKbps":0,"maxStreams":2,"libraries":[3]}',0),
+		(3,'broken','Broken','x','admin','not json',0),
+		(4,'listed','Listed','x','admin','[1]',0),
+		(5,'member','Member','x','user','{"remux":true,"audioTranscode":false,"videoTranscode":false,"proxy":false,"maxBitrateKbps":0,"maxStreams":1,"libraries":[3]}',0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	database, err := Open(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	full := func(libraries string) string {
+		return `{"remux":true,"audioTranscode":true,"videoTranscode":true,"proxy":true,"maxBitrateKbps":0,"maxStreams":0,"libraries":` + libraries + `}`
+	}
+	want := map[int]string{
+		1: full(`"all"`),
+		2: full(`[3]`),
+		3: full(`"all"`),
+		4: full(`"all"`),
+		5: `{"remux":true,"audioTranscode":false,"videoTranscode":false,"proxy":false,"maxBitrateKbps":0,"maxStreams":1,"libraries":[3]}`,
+	}
+	for id, expected := range want {
+		var stored string
+		if err := database.Read.QueryRow("SELECT policy FROM users WHERE id=?", id).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		var got, target map[string]any
+		if err := json.Unmarshal([]byte(stored), &got); err != nil {
+			t.Errorf("user %d policy is not readable: %s", id, stored)
+			continue
+		}
+		if err := json.Unmarshal([]byte(expected), &target); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, target) {
+			t.Errorf("user %d policy = %s, want %s", id, stored, expected)
+		}
 	}
 }
