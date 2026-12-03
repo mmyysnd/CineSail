@@ -31,7 +31,7 @@
 
 [在 GitHub Packages 查看公开镜像、版本标签与支持的架构](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail)。
 
-需要可运行 Linux 容器的 Docker Engine，Compose 方式还需要 Docker Compose v2。以下两种方式默认从 `ghcr.io/mmyysnd/cinesail:latest` 下载稳定版，不需要克隆源码或自行编译。如果想固定使用 [v0.1.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.1.0)，请使用镜像 `ghcr.io/mmyysnd/cinesail:0.1.0`。
+需要可运行 Linux 容器的 Docker Engine，Compose 方式还需要 Docker Compose v2。以下两种方式默认从 `ghcr.io/mmyysnd/cinesail:latest` 下载稳定版，不需要克隆源码或自行编译。如果想固定使用 [v0.2.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.0)，请使用镜像 `ghcr.io/mmyysnd/cinesail:0.2.0`。
 
 #### 方式一：直接运行
 
@@ -60,14 +60,14 @@ docker run -d \
 
 #### 方式二：Docker Compose
 
-把 [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.1.0/deploy/docker-compose.yml) 下载到一个专用文件夹。在同一文件夹新建 `.env`，内容如下，将第一行替换为实际媒体目录：
+把 [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.0/deploy/docker-compose.yml) 下载到一个专用文件夹。在同一文件夹新建 `.env`，内容如下，将第一行替换为实际媒体目录：
 
 ```dotenv
 CINESAIL_MEDIA='/path/to/media'
 CINESAIL_DATA_DIR=/opt/cinesail/data
 ```
 
-若只供本机访问，可在 `.env` 再加 `CINESAIL_BIND=127.0.0.1`；换端口加 `CINESAIL_PORT=8080`；固定版本加 `CINESAIL_IMAGE=ghcr.io/mmyysnd/cinesail:0.1.0`。到 **Compose 文件所在目录**运行：
+若只供本机访问，可在 `.env` 再加 `CINESAIL_BIND=127.0.0.1`；换端口加 `CINESAIL_PORT=8080`；固定版本加 `CINESAIL_IMAGE=ghcr.io/mmyysnd/cinesail:0.2.0`。到 **Compose 文件所在目录**运行：
 
 ```bash
 docker compose up -d
@@ -96,10 +96,10 @@ curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSa
 
 ### 可选：从源码构建
 
-不想使用预编译程序时，可下载上述安装脚本，运行 `sudo bash cinesail-install.sh --version 0.1.0 --from-source`，由安装器编译指定标签并安装为服务。若要自行构建 Docker 镜像，请进入 [v0.1.0 源码](https://github.com/mmyysnd/CineSail/tree/v0.1.0)的项目根目录运行：
+不想使用预编译程序时，可下载上述安装脚本，运行 `sudo bash cinesail-install.sh --version 0.2.0 --from-source`，由安装器编译指定标签并安装为服务。若要自行构建 Docker 镜像，请进入 [v0.2.0 源码](https://github.com/mmyysnd/CineSail/tree/v0.2.0)的项目根目录运行：
 
 ```bash
-docker build --build-arg VERSION=0.1.0 -t cinesail:local .
+docker build --build-arg VERSION=0.2.0 -t cinesail:local .
 ```
 
 直接运行时将镜像名替换为 `cinesail:local`；使用 Compose 时在 `.env` 添加 `CINESAIL_IMAGE=cinesail:local`，然后运行 `docker compose up -d --pull never`。

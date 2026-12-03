@@ -31,7 +31,7 @@ Supported targets: **Linux x86-64 (amd64) and ARM64**. Docker is recommended; a 
 
 [View the public image, version tags and supported architectures on GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail).
 
-You need Docker Engine running Linux containers. The Compose option also needs Docker Compose v2. Both methods below pull the stable image, `ghcr.io/mmyysnd/cinesail:latest`, without cloning or building the source. To stay on [v0.1.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.1.0), use `ghcr.io/mmyysnd/cinesail:0.1.0` instead.
+You need Docker Engine running Linux containers. The Compose option also needs Docker Compose v2. Both methods below pull the stable image, `ghcr.io/mmyysnd/cinesail:latest`, without cloning or building the source. To stay on [v0.2.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.0), use `ghcr.io/mmyysnd/cinesail:0.2.0` instead.
 
 #### Option A: Docker run
 
@@ -60,14 +60,14 @@ Exported variables apply only in the current shell. If you recreate the containe
 
 #### Option B: Docker Compose
 
-Download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.1.0/deploy/docker-compose.yml) into a dedicated folder. Create `.env` beside it with the contents below, replacing the path on the first line with your media directory:
+Download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.0/deploy/docker-compose.yml) into a dedicated folder. Create `.env` beside it with the contents below, replacing the path on the first line with your media directory:
 
 ```dotenv
 CINESAIL_MEDIA='/path/to/media'
 CINESAIL_DATA_DIR=/opt/cinesail/data
 ```
 
-For local-only access, add `CINESAIL_BIND=127.0.0.1` to `.env`. To change the port, add `CINESAIL_PORT=8080`; to pin the version, add `CINESAIL_IMAGE=ghcr.io/mmyysnd/cinesail:0.1.0`. In **the folder with the Compose file**, run:
+For local-only access, add `CINESAIL_BIND=127.0.0.1` to `.env`. To change the port, add `CINESAIL_PORT=8080`; to pin the version, add `CINESAIL_IMAGE=ghcr.io/mmyysnd/cinesail:0.2.0`. In **the folder with the Compose file**, run:
 
 ```bash
 docker compose up -d
@@ -96,10 +96,10 @@ Deployment settings live in `/etc/cinesail/cinesail.env`. Check status with `sys
 
 ### Optional: build from source
 
-If you prefer to compile instead of using a prebuilt binary, download the installer above and run `sudo bash cinesail-install.sh --version 0.1.0 --from-source`. It builds the selected tag and installs it as a service. To build your own Docker image instead, run the following from the root of the [v0.1.0 source tree](https://github.com/mmyysnd/CineSail/tree/v0.1.0):
+If you prefer to compile instead of using a prebuilt binary, download the installer above and run `sudo bash cinesail-install.sh --version 0.2.0 --from-source`. It builds the selected tag and installs it as a service. To build your own Docker image instead, run the following from the root of the [v0.2.0 source tree](https://github.com/mmyysnd/CineSail/tree/v0.2.0):
 
 ```bash
-docker build --build-arg VERSION=0.1.0 -t cinesail:local .
+docker build --build-arg VERSION=0.2.0 -t cinesail:local .
 ```
 
 For Docker run, replace the image name with `cinesail:local`. For Compose, add `CINESAIL_IMAGE=cinesail:local` to `.env`, then run `docker compose up -d --pull never`.
