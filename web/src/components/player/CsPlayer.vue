@@ -6,7 +6,7 @@ import { fillIcons, strokeIcons, type IconName } from '@/components/base/icons'
 import { lang, t } from '@/i18n'
 import { attachPlayer } from '@/plugins-host'
 import { mountCaptions } from './captions'
-import { syncSettings } from './settings'
+import { attachSettingLayout, SETTING_ITEM_HEIGHT, syncSettings } from './settings'
 import { mountStream, type PlayerSource, type StreamFailure } from './stream'
 
 const props = defineProps<{
@@ -56,8 +56,11 @@ const overlayNote = ref('')
 let noteTimer: number | undefined
 
 // 快退、快进一次 10 秒；出错后不自行重连，交给外层决定怎么办。
+// 内置子菜单（播放速度、画面比例）与主菜单同宽，行高与样式一致。
 Artplayer.SEEK_STEP = 10
 Artplayer.RECONNECT_TIME_MAX = 0
+Artplayer.SETTING_ITEM_WIDTH = Artplayer.SETTING_WIDTH
+Artplayer.SETTING_ITEM_HEIGHT = SETTING_ITEM_HEIGHT
 
 function icon(name: IconName, size: number): string {
   const head = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"`
@@ -251,6 +254,7 @@ onMounted(() => {
   const player = art
   topHost.value = top
   playerHost.value = player.template.$player
+  attachSettingLayout(player)
   // 右键菜单里不放播放器库自带的版本信息一项。手机上没有右键菜单，这一项本来就不存在。
   if (player.contextmenu.version) player.contextmenu.remove('version')
   // 整个页面就是播放器：不用先点一下，快捷键就能用。

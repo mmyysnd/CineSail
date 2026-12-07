@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { summarize, type Probe } from '@/composables/useCapabilities'
 import { parsePrefs } from '@/stores/prefs'
-import { subtitleEntries } from '@/components/player/settings'
+import { settingHeight, subtitleEntries } from '@/components/player/settings'
 import { ensureNamespace } from '@/i18n'
 import {
   canFallback,
@@ -146,5 +146,36 @@ describe('播放器里的文字', () => {
     expect(pictureTag(undefined)).toBe('')
     expect(clock(754)).toBe('12:34')
     expect(clock(3723)).toBe('1:02:03')
+  })
+})
+
+describe('播放器设置面板高度', () => {
+  it('内容未超上限时按真实内容加留白与边框向上取整，不出滚动条', () => {
+    expect(settingHeight({ panelHeight: 210, paddingY: 12, borderY: 1, maxHeight: 360 })).toEqual({
+      height: 223,
+      overflow: false,
+    })
+    expect(settingHeight({ panelHeight: 214.5, paddingY: 12, borderY: 1, maxHeight: 360 })).toEqual({
+      height: 228,
+      overflow: false,
+    })
+  })
+
+  it('内容超过上限时钳在上限并开启滚动', () => {
+    expect(settingHeight({ panelHeight: 550, paddingY: 12, borderY: 1, maxHeight: 360 })).toEqual({
+      height: 360,
+      overflow: true,
+    })
+  })
+
+  it('横屏等窄高度画面按可用上限收紧，未超上限仍不滚动', () => {
+    expect(settingHeight({ panelHeight: 298, paddingY: 12, borderY: 1, maxHeight: 289 })).toEqual({
+      height: 289,
+      overflow: true,
+    })
+    expect(settingHeight({ panelHeight: 172, paddingY: 12, borderY: 1, maxHeight: 289 })).toEqual({
+      height: 185,
+      overflow: false,
+    })
   })
 })

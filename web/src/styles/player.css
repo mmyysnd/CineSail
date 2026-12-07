@@ -410,21 +410,26 @@
   box-shadow: var(--pl-pop-shadow);
   font-size: 14px;
 }
-.pl .art-settings {
+/* 提高权重以覆盖运行时插入的 Artplayer 规则；transition 不加 !important，保证 prefers-reduced-motion 生效。 */
+.pl .art-video-player .art-settings {
   padding: 6px;
   right: 14px !important;
   bottom: 72px !important;
-  /* Artplayer 按“行数 × 35px”给面板写死一个高度，没算这里更高的行和上下留白，
-     内容装不下，只有两项时也会出滚动条。高度改为跟着内容走，只在超过上限时才滚动；
-     上限再按画面高度收一收（留出底部的 72px 和顶上一个边距），横着拿的手机也不会顶出画面。 */
-  height: auto !important;
+  max-width: calc(100% - var(--art-padding) * 2);
+  /* 具体高度由 settings.ts 按当前面板实际高度测量写入，上限统一为 360px 并随画面可用高度收紧。 */
   max-height: min(var(--art-settings-max-height), calc(100% - 72px - var(--art-padding))) !important;
+  transition: height var(--t-mid) var(--ease);
+}
+/* 面板与每一行都不被过渡中的容器高度压缩，确保测量到真实内容高度。 */
+.pl .art-setting-panel {
+  flex: none;
 }
 /* Artplayer 在手机上把面板上限压到 180px；这里播放器占满整个屏幕，和电脑上用同一个上限。 */
 .pl .art-video-player.art-mobile {
   --art-settings-max-height: 360px;
 }
 .pl .art-setting-item {
+  flex: none;
   border-radius: 11px;
   padding: 0 10px !important;
   min-height: 42px;
