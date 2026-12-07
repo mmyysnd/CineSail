@@ -5,6 +5,32 @@ import (
 	"unicode"
 )
 
+func isVersionSeparator(r rune) bool {
+	return unicode.IsSpace(r) || r == '.' || r == '_' || r == '-'
+}
+
+func prefixBoundary(prefix []rune, labels [][]rune) int {
+	if len(prefix) == 0 {
+		return 0
+	}
+	atEnd := true
+	for _, r := range labels {
+		if len(r) > len(prefix) && !isVersionSeparator(r[len(prefix)]) {
+			atEnd = false
+			break
+		}
+	}
+	if atEnd {
+		return len(prefix)
+	}
+	for i := len(prefix) - 1; i >= 0; i-- {
+		if isVersionSeparator(prefix[i]) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
 // VersionFallbackLabels removes the common filename prefix at a word boundary.
 // A lone or indistinguishable stem keeps its complete name for a useful fallback.
 func VersionFallbackLabels(paths []string) []string {
@@ -15,28 +41,24 @@ func VersionFallbackLabels(paths []string) []string {
 	if len(labels) < 2 {
 		return labels
 	}
-	prefix := []rune(labels[0])
-	for _, label := range labels[1:] {
-		r := []rune(label)
+	runes := make([][]rune, len(labels))
+	for i, label := range labels {
+		runes[i] = []rune(label)
+	}
+	prefix := runes[0]
+	for _, r := range runes[1:] {
 		n := 0
 		for n < len(prefix) && n < len(r) && unicode.ToLower(prefix[n]) == unicode.ToLower(r[n]) {
 			n++
 		}
 		prefix = prefix[:n]
 	}
-	boundary := 0
-	for i, r := range prefix {
-		if unicode.IsSpace(r) || r == '.' || r == '_' || r == '-' {
-			boundary = i + 1
-		}
-	}
+	boundary := prefixBoundary(prefix, runes)
 	if boundary == 0 {
 		return labels
 	}
-	for i, label := range labels {
-		r := []rune(label)
-		suffix := strings.Trim(string(r[boundary:]), " ._-")
-		if suffix != "" {
+	for i, r := range runes {
+		if suffix := strings.Trim(string(r[boundary:]), " ._-"); suffix != "" {
 			labels[i] = suffix
 		}
 	}

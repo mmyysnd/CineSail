@@ -203,9 +203,11 @@ func (inv *recognitionInventory) image(dir string, names ...string) string {
 }
 func (inv *recognitionInventory) version(f File) (Version, bool) {
 	v := Version{Path: f.Path, Size: f.Size, Mtime: f.Mtime}
-	n := inv.clean(f.Path)
-	v.VersionLabel = n.VersionLabel
-	v.PartNumber = n.PartNumber
+	if inv.kind != "video" {
+		n := inv.clean(f.Path)
+		v.VersionLabel = n.VersionLabel
+		v.PartNumber = n.PartNumber
+	}
 	if ext(f.Path) == "strm" {
 		target, kind, err := ParseSTRM(f.Data)
 		if err != nil {
@@ -217,6 +219,16 @@ func (inv *recognitionInventory) version(f File) (Version, bool) {
 		v.TargetKind = kind
 	}
 	return v, true
+}
+
+// folderVersionLabel 识别专属电影文件夹内形如 "<文件夹名> - <版本标注>" 的 Jellyfin 风格命名。
+func folderVersionLabel(folderName, filePath string) string {
+	base := stem(filePath)
+	prefix := folderName + " - "
+	if len(base) <= len(prefix) || !strings.EqualFold(base[:len(prefix)], prefix) {
+		return ""
+	}
+	return parseExplicitLabel(base[len(prefix):])
 }
 func applyMetadata(item *Item, m Metadata) {
 	item.Metadata = m
@@ -379,8 +391,12 @@ func (inv *recognitionInventory) movies() []Item {
 				}
 			}
 			item := Item{Type: "movie", Path: identity, Title: name.Title, Year: name.Year}
+			folderName := filepath.Base(dir)
 			for _, f := range group {
 				if v, ok := inv.version(f); ok {
+					if dedicated && v.VersionLabel == "" && v.PartNumber == 0 {
+						v.VersionLabel = folderVersionLabel(folderName, f.Path)
+					}
 					item.Versions = append(item.Versions, v)
 				}
 			}

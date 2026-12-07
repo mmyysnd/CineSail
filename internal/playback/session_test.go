@@ -832,3 +832,45 @@ func TestServeSubtitle(t *testing.T) {
 		t.Errorf("media folder changed: %d → %d entries", len(before), len(after))
 	}
 }
+
+func TestPlaybackVersionsStayFixedWhileStartStillPrefersLastOrDefault(t *testing.T) {
+	w := newWorld(t)
+	reader := w.reader()
+	for _, name := range []string{"晨钟暮鼓1.mp4", "晨钟暮鼓2.mp4", "晨钟暮鼓3.mp4"} {
+		if err := os.WriteFile(filepath.Join(w.media, name), []byte("mp4-data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.db.Write.Exec(`INSERT INTO items(id,library_id,type,path,title,sort_title,added_at,updated_at) VALUES(501,1,'movie',?,'晨钟暮鼓','晨钟暮鼓',100,0)`, filepath.Join(w.media, "晨钟暮鼓")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Write.Exec(`INSERT INTO media_files(id,item_id,path,size,mtime,fingerprint,version_label,is_default,container,duration_ms,bitrate,width,height,video_codec,bit_depth,audio_codec,probed_at,added_at) VALUES
+		(51,501,?,8,0,'fp51','晨钟暮鼓3',1,'mp4',600000,20000000,3840,2160,'h264',8,'aac',1,0),
+		(52,501,?,8,0,'fp52','晨钟暮鼓1',0,'mp4',600000,4000000,1280,720,'h264',8,'aac',1,0),
+		(53,501,?,8,0,'fp53','晨钟暮鼓2',0,'mp4',600000,8000000,1920,1080,'h264',8,'aac',1,0)`,
+		filepath.Join(w.media, "晨钟暮鼓3.mp4"), filepath.Join(w.media, "晨钟暮鼓1.mp4"), filepath.Join(w.media, "晨钟暮鼓2.mp4")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 不指定版本时：选默认高画质版本 51（晨钟暮鼓3），但返回的版本列表按 1、2、3 固定排列。
+	info := w.mustStart(reader, 501)
+	if info.VersionID != 51 {
+		t.Fatalf("default start version = %d, want 51", info.VersionID)
+	}
+	wantLabels := []string{"晨钟暮鼓1", "晨钟暮鼓2", "晨钟暮鼓3"}
+	if len(info.Versions) != 3 || info.Versions[0].Label != wantLabels[0] || info.Versions[1].Label != wantLabels[1] || info.Versions[2].Label != wantLabels[2] {
+		t.Fatalf("player versions order = %+v, want %v", info.Versions, wantLabels)
+	}
+
+	// 记住用户上次播过 53（晨钟暮鼓2）后，直接播放优先 53，列表顺序仍然固定为 1、2、3。
+	if _, err := w.db.Write.Exec(`INSERT INTO user_data(user_id,item_id,media_file_id) VALUES(2,501,53)`); err != nil {
+		t.Fatal(err)
+	}
+	info = w.mustStart(reader, 501)
+	if info.VersionID != 53 {
+		t.Fatalf("last-played start version = %d, want 53", info.VersionID)
+	}
+	if len(info.Versions) != 3 || info.Versions[0].Label != wantLabels[0] || info.Versions[1].Label != wantLabels[1] || info.Versions[2].Label != wantLabels[2] {
+		t.Fatalf("player versions order after last-played = %+v, want %v", info.Versions, wantLabels)
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -168,29 +167,16 @@ func (e *Engine) probe(ctx context.Context, source string) (media.Info, error) {
 }
 
 type versionInfo struct {
-	ID                      int64
-	Path, Label, Codec, HDR string
-	Part, Width, Height     int
-	Bitrate, Duration       int64
-	Default                 bool
-	oldLabel                string
+	ID                  int64
+	Path, Label         string
+	Part, Width, Height int
+	Bitrate, Duration   int64
+	Default             bool
+	Explicit            bool
+	oldLabel            string
+	oldExplicit         bool
 }
 
-func resolution(v versionInfo) string {
-	if v.Width >= 3800 || v.Height >= 2100 {
-		return "4K"
-	}
-	if v.Height >= 1000 {
-		return "1080p"
-	}
-	if v.Height >= 700 {
-		return "720p"
-	}
-	if v.Width > 0 {
-		return "SD"
-	}
-	return ""
-}
 func (e *Engine) refreshVersions(ctx context.Context, libraryID int64, items []Item, desired map[string]int64) error {
 	for _, item := range items {
 		if len(item.Versions) == 0 {
@@ -200,7 +186,7 @@ func (e *Engine) refreshVersions(ctx context.Context, libraryID int64, items []I
 			return err
 		}
 		itemID := desired[identity(item.Type, item.Path)]
-		rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.path,coalesce(f.version_label,''),coalesce(f.part_number,0),coalesce(f.width,0),coalesce(f.height,0),coalesce(f.bitrate,0),coalesce(f.video_codec,''),f.hdr,coalesce(f.duration_ms,0),f.is_default,coalesce(i.runtime_ms,0),i.is_uhd FROM media_files f JOIN items i ON i.id=f.item_id WHERE f.item_id=? AND f.missing_since IS NULL ORDER BY f.path`, itemID)
+		rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.path,coalesce(f.version_label,''),f.version_explicit,coalesce(f.part_number,0),coalesce(f.width,0),coalesce(f.height,0),coalesce(f.bitrate,0),coalesce(f.duration_ms,0),f.is_default,coalesce(i.runtime_ms,0),i.is_uhd FROM media_files f JOIN items i ON i.id=f.item_id WHERE f.item_id=? AND f.missing_since IS NULL ORDER BY f.path`, itemID)
 		if err != nil {
 			return err
 		}
@@ -209,7 +195,7 @@ func (e *Engine) refreshVersions(ctx context.Context, libraryID int64, items []I
 		var wasUHD, uhd bool
 		for rows.Next() {
 			var v versionInfo
-			if err = rows.Scan(&v.ID, &v.Path, &v.oldLabel, &v.Part, &v.Width, &v.Height, &v.Bitrate, &v.Codec, &v.HDR, &v.Duration, &v.Default, &runtimeMs, &wasUHD); err != nil {
+			if err = rows.Scan(&v.ID, &v.Path, &v.oldLabel, &v.oldExplicit, &v.Part, &v.Width, &v.Height, &v.Bitrate, &v.Duration, &v.Default, &runtimeMs, &wasUHD); err != nil {
 				break
 			}
 			uhd = uhd || v.Width >= 3800 || v.Height >= 2100
@@ -231,53 +217,41 @@ func (e *Engine) refreshVersions(ctx context.Context, libraryID int64, items []I
 			paths[n] = v.Path
 		}
 		fallbacks := VersionFallbackLabels(paths)
-		names := map[string]int{}
 		for i := range versions {
 			v := &versions[i]
 			label := explicit[v.Path]
 			if v.Part > 0 {
-				label = fmt.Sprintf("Part %d", v.Part)
-			} else if label == "" {
-				label = resolution(*v)
-				if label != "" {
-					if strings.Contains(v.HDR, "dv") {
-						label += " Dolby Vision"
-					} else if v.HDR != "" {
-						label += " HDR"
-					}
-				} else {
-					label = fallbacks[i]
-				}
+				v.Label = fmt.Sprintf("Part %d", v.Part)
+				v.Explicit = true
+			} else if label != "" {
+				v.Label = label
+				v.Explicit = true
+			} else {
+				v.Label = fallbacks[i]
+				v.Explicit = false
 			}
-			v.Label = label
-			names[label]++
 		}
+		SortVersions(versions, func(v versionInfo) VersionSortKey {
+			return VersionSortKey{ID: v.ID, Path: v.Path, Label: v.Label, PartNumber: v.Part}
+		})
 		used := map[string]int{}
 		for i := range versions {
 			v := &versions[i]
-			if names[v.Label] > 1 && v.Codec != "" {
-				v.Label += " " + strings.ToUpper(v.Codec)
-			}
 			used[v.Label]++
 			if used[v.Label] > 1 {
 				v.Label += fmt.Sprintf(" (%d)", used[v.Label])
 			}
 		}
-		sorted := append([]versionInfo{}, versions...)
-		sort.SliceStable(sorted, func(i, j int) bool {
-			a, b := sorted[i], sorted[j]
-			if a.Width*a.Height != b.Width*b.Height {
-				return a.Width*a.Height > b.Width*b.Height
+		best := versions[0]
+		for _, v := range versions[1:] {
+			if v.Width*v.Height > best.Width*best.Height || (v.Width*v.Height == best.Width*best.Height && v.Bitrate > best.Bitrate) {
+				best = v
 			}
-			if a.Bitrate != b.Bitrate {
-				return a.Bitrate > b.Bitrate
-			}
-			return a.Path < b.Path
-		})
-		defaultID := sorted[0].ID
-		changes := wasUHD != uhd || sorted[0].Duration > 0 && sorted[0].Duration != runtimeMs
+		}
+		defaultID := best.ID
+		changes := wasUHD != uhd || best.Duration > 0 && best.Duration != runtimeMs
 		for _, version := range versions {
-			changes = changes || version.Label != version.oldLabel || version.Default != (version.ID == defaultID)
+			changes = changes || version.Label != version.oldLabel || version.Explicit != version.oldExplicit || version.Default != (version.ID == defaultID)
 		}
 		if !changes {
 			continue
@@ -287,15 +261,15 @@ func (e *Engine) refreshVersions(ctx context.Context, libraryID int64, items []I
 			return err
 		}
 		for _, v := range versions {
-			if v.Label == v.oldLabel && v.Default == (v.ID == defaultID) {
+			if v.Label == v.oldLabel && v.Explicit == v.oldExplicit && v.Default == (v.ID == defaultID) {
 				continue
 			}
-			if _, err = tx.ExecContext(ctx, "UPDATE media_files SET version_label=?,is_default=? WHERE id=?", v.Label, v.ID == defaultID, v.ID); err != nil {
+			if _, err = tx.ExecContext(ctx, "UPDATE media_files SET version_label=?,version_explicit=?,is_default=? WHERE id=?", v.Label, v.Explicit, v.ID == defaultID, v.ID); err != nil {
 				break
 			}
 		}
 		if err == nil {
-			_, err = tx.ExecContext(ctx, "UPDATE items SET runtime_ms=coalesce(nullif(?,0),runtime_ms),is_uhd=? WHERE id=?", sorted[0].Duration, uhd, itemID)
+			_, err = tx.ExecContext(ctx, "UPDATE items SET runtime_ms=coalesce(nullif(?,0),runtime_ms),is_uhd=? WHERE id=?", best.Duration, uhd, itemID)
 		}
 		if err != nil {
 			_ = tx.Rollback()

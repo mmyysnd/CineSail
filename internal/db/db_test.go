@@ -47,7 +47,7 @@ func TestFreshSchemaAndPools(t *testing.T) {
 		t.Fatal("read pool allowed a write")
 	}
 	var version int
-	if err := d.Read.QueryRowContext(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != 8 {
+	if err := d.Read.QueryRowContext(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != 9 {
 		t.Fatalf("migration record: %d %v", version, err)
 	}
 	if _, err := d.Write.ExecContext(ctx, "INSERT INTO sessions VALUES ('unknown',1234,0,0,0,0,'','')"); err == nil {

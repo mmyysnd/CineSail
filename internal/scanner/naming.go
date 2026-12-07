@@ -25,6 +25,8 @@ var yearRE = regexp.MustCompile(`[0-9]{4}`)
 var partRE = regexp.MustCompile(`(?i)[ ._\-](?:cd|disc|disk|part|pt)\s*([0-9]+)(?:$|[ ._\-\[])`)
 var leadingBracket = regexp.MustCompile(`^\s*\[[^\]]*\]\s*`)
 var trailingBracket = regexp.MustCompile(`\s*\[([^\]]*)\]\s*$`)
+var versionHintEN = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:director'?s\s*cut|theatrical|uncut|uncensored|special\s*edition|collector'?s\s*edition|final\s*cut|ultimate\s*cut|open\s*matte|criterion|dolby[\s._-]*vision|fhd|sd|2k|1440p|4320p|60fps|120fps|raw)(?:$|[^a-z0-9])`)
+var versionHintZH = regexp.MustCompile(`(?:未删减|无删减|导演剪辑|蓝光|原盘|杜比视界|高码|中字|双语|无水印|国语|粤语|\S版$)`)
 var acronymRE = regexp.MustCompile(`(?:[A-Za-z]\.){2,}`)
 var decimalRE = regexp.MustCompile(`[0-9]+\.[0-9]+`)
 
@@ -143,6 +145,57 @@ func readable(s string) string {
 }
 func titleText(s string) string { return readable(trimGroups(stripTech(strings.TrimSpace(s)))) }
 
+func unwrapVersionBrackets(s string) (string, bool) {
+	rest := strings.TrimSpace(s)
+	if !strings.HasPrefix(rest, "[") || !strings.HasSuffix(rest, "]") {
+		return s, false
+	}
+	var parts []string
+	for rest != "" {
+		if !strings.HasPrefix(rest, "[") {
+			return s, false
+		}
+		end := strings.IndexByte(rest, ']')
+		if end <= 0 {
+			return s, false
+		}
+		if inner := strings.TrimSpace(rest[1:end]); inner != "" {
+			parts = append(parts, inner)
+		}
+		rest = strings.TrimSpace(rest[end+1:])
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, " "), true
+}
+
+func isExplicitDashVersion(tail string) (string, bool) {
+	tail = strings.TrimSpace(tail)
+	if tail == "" {
+		return "", false
+	}
+	if unwrapped, ok := unwrapVersionBrackets(tail); ok {
+		return unwrapped, true
+	}
+	core := strings.TrimSpace(trimGroups(tail))
+	if core == "" {
+		return "", false
+	}
+	if stripTech(core) != core || versionHintEN.MatchString(core) || versionHintZH.MatchString(core) {
+		return tail, true
+	}
+	return "", false
+}
+
+func parseExplicitLabel(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if unwrapped, ok := unwrapVersionBrackets(raw); ok {
+		return unwrapped
+	}
+	return raw
+}
+
 // CleanName extracts a title, plausible year, explicit version and split part.
 func CleanName(input string) Name {
 	original := stem(input)
@@ -186,21 +239,22 @@ func CleanName(input string) Name {
 		}
 		tail := strings.TrimSpace(s[after:])
 		if strings.HasPrefix(tail, "- ") {
-			n.VersionLabel = strings.TrimSpace(strings.TrimPrefix(tail, "- "))
+			n.VersionLabel = parseExplicitLabel(strings.TrimPrefix(tail, "- "))
 		} else if m := trailingBracket.FindStringSubmatch(tail); m != nil {
 			n.VersionLabel = strings.TrimSpace(m[1])
 		}
 		s = s[:cut]
 	} else {
-		if m := trailingBracket.FindStringSubmatch(s); m != nil && strings.TrimSpace(stripTech(m[1])) != "" && strings.TrimSpace(s[:len(s)-len(m[0])]) != "" {
-			n.VersionLabel = strings.TrimSpace(m[1])
-			s = strings.TrimSuffix(s, m[0])
-		}
-		if pos := strings.Index(s, " - "); pos > 0 {
-			tail := s[pos+3:]
-			if stripTech(tail) != tail {
-				n.VersionLabel = strings.TrimSpace(tail)
+		if pos := strings.LastIndex(s, " - "); pos > 0 {
+			if label, ok := isExplicitDashVersion(s[pos+3:]); ok {
+				n.VersionLabel = label
 				s = s[:pos]
+			}
+		}
+		if n.VersionLabel == "" {
+			if m := trailingBracket.FindStringSubmatch(s); m != nil && strings.TrimSpace(stripTech(m[1])) != "" && strings.TrimSpace(s[:len(s)-len(m[0])]) != "" {
+				n.VersionLabel = strings.TrimSpace(m[1])
+				s = strings.TrimSuffix(s, m[0])
 			}
 		}
 		s = stripTech(s)

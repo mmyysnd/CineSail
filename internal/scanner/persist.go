@@ -396,8 +396,9 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 					entry := allEntries[version.Path]
 					changed := full || !exists || oldFile.Size != version.Size || oldFile.Mtime != version.Mtime
 					fileID := oldFile.ID
+					explicitVersion := version.VersionLabel != "" || version.PartNumber > 0
 					if !exists {
-						result, err := tx.ExecContext(ctx, `INSERT INTO media_files(item_id,path,size,mtime,mtime_ns,fingerprint,is_strm,target,target_kind,version_label,part_number,added_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), optionalNumber(version.PartNumber), addedAt)
+						result, err := tx.ExecContext(ctx, `INSERT INTO media_files(item_id,path,size,mtime,mtime_ns,fingerprint,is_strm,target,target_kind,version_label,version_explicit,part_number,added_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), explicitVersion, optionalNumber(version.PartNumber), addedAt)
 						if err != nil {
 							return err
 						}
@@ -406,7 +407,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 							return err
 						}
 					} else if changed || oldFile.Missing || oldFile.ItemID != itemID || oldFile.Path != version.Path || old.Signature != signature {
-						if _, err := tx.ExecContext(ctx, `UPDATE media_files SET item_id=?,path=?,size=?,mtime=?,mtime_ns=?,fingerprint=?,is_strm=?,target=?,target_kind=?,version_label=?,part_number=?,missing_since=NULL WHERE id=?`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), optionalNumber(version.PartNumber), fileID); err != nil {
+						if _, err := tx.ExecContext(ctx, `UPDATE media_files SET item_id=?,path=?,size=?,mtime=?,mtime_ns=?,fingerprint=?,is_strm=?,target=?,target_kind=?,version_label=?,version_explicit=?,part_number=?,missing_since=NULL WHERE id=?`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), explicitVersion, optionalNumber(version.PartNumber), fileID); err != nil {
 							return err
 						}
 					}

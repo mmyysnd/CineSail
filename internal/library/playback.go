@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/mmyysnd/CineSail/internal/media"
+	"github.com/mmyysnd/CineSail/internal/scanner"
 )
 
 // PlayFile 是一个可播放文件的全部信息。它带着文件路径与远端地址，只在服务端使用，不直接输出给浏览器。
 type PlayFile struct {
 	ID          int64
 	Label       string
+	PartNumber  int
 	IsDefault   bool
 	Path        string
 	IsStrm      bool
@@ -90,18 +92,18 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 			item.ExternalIDs = map[string]string{}
 		}
 	}
-	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,coalesce(f.version_label,''),f.is_default,f.path,f.is_strm,coalesce(f.target,''),coalesce(f.target_kind,''),
+	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,coalesce(f.version_label,''),coalesce(f.part_number,0),f.is_default,f.path,f.is_strm,coalesce(f.target,''),coalesce(f.target_kind,''),
 		coalesce(f.container,''),coalesce(f.duration_ms,0),coalesce(f.bitrate,0),coalesce(f.width,0),coalesce(f.height,0),coalesce(f.video_codec,''),coalesce(f.bit_depth,0),f.hdr,
 		f.probed_at IS NOT NULL AND f.probe_error IS NULL,f.fingerprint,coalesce(f.streams,''),coalesce(f.audio_codec,''),coalesce(f.audio_channels,0),coalesce(f.fps,0)
 		FROM media_files f JOIN items i ON i.id=f.item_id WHERE f.item_id=? AND f.missing_since IS NULL AND `+v.visible("i")+`
-		ORDER BY f.part_number IS NULL,f.part_number,f.is_default DESC,coalesce(f.width,0)*coalesce(f.height,0) DESC,coalesce(f.bitrate,0) DESC,f.id`, id)
+		ORDER BY f.id`, id)
 	if err != nil {
 		return PlayItem{}, err
 	}
 	for rows.Next() {
 		var f PlayFile
 		var streams string
-		if err = rows.Scan(&f.ID, &f.Label, &f.IsDefault, &f.Path, &f.IsStrm, &f.Target, &f.TargetKind, &f.Container, &f.DurationMs, &f.Bitrate, &f.Width, &f.Height,
+		if err = rows.Scan(&f.ID, &f.Label, &f.PartNumber, &f.IsDefault, &f.Path, &f.IsStrm, &f.Target, &f.TargetKind, &f.Container, &f.DurationMs, &f.Bitrate, &f.Width, &f.Height,
 			&f.VideoCodec, &f.BitDepth, &f.HDR, &f.Probed, &f.Fingerprint, &streams, &f.AudioCodec, &f.Channels, &f.FPS); err != nil {
 			break
 		}
@@ -117,6 +119,9 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 	if err != nil {
 		return PlayItem{}, err
 	}
+	scanner.SortVersions(item.Files, func(f PlayFile) scanner.VersionSortKey {
+		return scanner.VersionSortKey{ID: f.ID, Path: f.Path, Label: f.Label, PartNumber: f.PartNumber}
+	})
 	for i := range item.Files {
 		subs, err := s.Database.Read.QueryContext(ctx, `SELECT id,path,format,coalesce(language,''),coalesce(title,''),is_default,is_forced FROM subtitles WHERE media_file_id=? ORDER BY is_default DESC,id`, item.Files[i].ID)
 		if err != nil {

@@ -190,6 +190,8 @@ export interface SubtitleTrack {
 export interface Version {
   id: number
   label: string
+  /** 版本名是否来自文件名里的明确版本标注（或分段标记、插件识别）。 */
+  explicitLabel?: boolean
   partNumber?: number
   isDefault: boolean
   /** 远端片源：媒体信息要到首次播放时才知道。 */

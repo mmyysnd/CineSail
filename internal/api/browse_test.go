@@ -445,6 +445,65 @@ func TestItemDetailEpisodesAndVersions(t *testing.T) {
 	}
 }
 
+func TestVersionOrderIgnoresProbeAndExplicitFlagExposed(t *testing.T) {
+	s, h, _, reader := browseFixture(t)
+	ctx := context.Background()
+	// 插入一部未打标签的多版本电影，刻意把第 3 个文件标成 4K 高码率且 is_default=1，
+	// 再插入一部单文件打了明确标签的电影与一部单文件未打标签的电影。
+	if _, err := s.Database.Write.ExecContext(ctx, `
+		INSERT INTO items(id,library_id,type,path,title,sort_title,added_at,updated_at) VALUES
+			(501,1,'movie','/media/晨钟暮鼓','晨钟暮鼓','晨钟暮鼓',100,0),
+			(502,1,'movie','/media/单文件标','单文件标','单文件标',100,0),
+			(503,1,'movie','/media/单文件无标','单文件无标','单文件无标',100,0);
+		INSERT INTO media_files(id,item_id,path,size,mtime,fingerprint,version_label,version_explicit,is_default,width,height,bitrate,probed_at,added_at) VALUES
+			(5001,501,'/media/晨钟暮鼓/晨钟暮鼓10.mp4',100,0,'a10','晨钟暮鼓10',0,0,1280,720,2000000,1,0),
+			(5002,501,'/media/晨钟暮鼓/晨钟暮鼓3.mp4',100,0,'a3','晨钟暮鼓3',0,1,3840,2160,40000000,1,0),
+			(5003,501,'/media/晨钟暮鼓/晨钟暮鼓1.mp4',100,0,'a1','晨钟暮鼓1',0,0,0,0,0,NULL,0),
+			(5004,501,'/media/晨钟暮鼓/晨钟暮鼓2.mp4',100,0,'a2','晨钟暮鼓2',0,0,1920,1080,8000000,1,0),
+			(5005,502,'/media/单文件标/单文件标 - [1080p].mp4',100,0,'b1','1080p',1,1,1920,1080,8000000,1,0),
+			(5006,503,'/media/单文件无标/单文件无标.mp4',100,0,'c1','单文件无标',0,1,1920,1080,8000000,1,0);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	bell := fetch[library.Detail](t, h, "/api/items/501", reader)
+	if len(bell.Versions) != 4 {
+		t.Fatalf("versions = %+v", bell.Versions)
+	}
+	gotOrder := []string{bell.Versions[0].Label, bell.Versions[1].Label, bell.Versions[2].Label, bell.Versions[3].Label}
+	wantOrder := []string{"晨钟暮鼓1", "晨钟暮鼓2", "晨钟暮鼓3", "晨钟暮鼓10"}
+	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("detail version order = %v, want %v", gotOrder, wantOrder)
+	}
+	// 默认标记保留在 晨钟暮鼓3 上，但不改变列表顺序。
+	if !bell.Versions[2].IsDefault || bell.Versions[0].IsDefault {
+		t.Fatalf("unexpected default flags: %+v", bell.Versions)
+	}
+
+	// 播放器读取同一条目的文件顺序与详情页完全一致。
+	viewer, err := s.catalog.Viewer(ctx, 1, true, auth.DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	playItem, err := s.catalog.PlayItem(ctx, viewer, 501)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playOrder := []string{playItem.Files[0].Label, playItem.Files[1].Label, playItem.Files[2].Label, playItem.Files[3].Label}
+	if strings.Join(playOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("player version order = %v, want %v", playOrder, wantOrder)
+	}
+
+	// 单文件明确标签 vs 未打标签的 explicitLabel 字段。
+	labeled := fetch[library.Detail](t, h, "/api/items/502", reader)
+	if len(labeled.Versions) != 1 || !labeled.Versions[0].ExplicitLabel || labeled.Versions[0].Label != "1080p" {
+		t.Fatalf("labeled single version = %+v", labeled.Versions)
+	}
+	plain := fetch[library.Detail](t, h, "/api/items/503", reader)
+	if len(plain.Versions) != 1 || plain.Versions[0].ExplicitLabel || plain.Versions[0].Label != "单文件无标" {
+		t.Fatalf("plain single version = %+v", plain.Versions)
+	}
+}
+
 func TestFavoritesAndPlayedBelongToOneUser(t *testing.T) {
 	s, h, admin, reader := browseFixture(t)
 	ctx := context.Background()

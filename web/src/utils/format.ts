@@ -230,6 +230,11 @@ export function subtitleLabel(track: SubtitleTrack): string {
   return join([name, codecLabel(track.format), track.forced ? t('detail.forced') : undefined])
 }
 
+/** 是否展示版本卡片区：多个文件时始终展示；单文件打了明确版本标签或分段标记时同样展示。 */
+export function shouldShowVersionCards(versions: readonly Version[]): boolean {
+  return versions.length > 1 || versions.some((v) => Boolean(v.explicitLabel || v.partNumber))
+}
+
 /** 版本卡片的第二行：视频编码 + 主音轨。 */
 export function versionCodecs(version: Version): string {
   const audio = version.audio.find((a) => a.isDefault) ?? version.audio[0]

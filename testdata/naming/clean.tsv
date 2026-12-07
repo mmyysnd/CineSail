@@ -19,3 +19,11 @@ Movie - disc1	Movie	0		1
 Movie - disk2	Movie	0		2
 Movie - part1	Movie	0		1
 Movie - pt2	Movie	0		2
+片名 - [1080p]	片名	0	1080p	0
+片名 - 1080p	片名	0	1080p	0
+片名 - 导演版	片名	0	导演版	0
+片名 (2020) - [1080p]	片名	2020	1080p	0
+片名 - [导演版]	片名	0	导演版	0
+片名 - [4K][HDR]	片名	0	4K HDR	0
+Mission Impossible - Fallout	Mission Impossible - Fallout	0		0
+晨钟暮鼓1	晨钟暮鼓1	0		0

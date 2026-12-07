@@ -24,6 +24,7 @@ import {
   resolutionLabel,
   resumeSubtitle,
   seasonLabel,
+  shouldShowVersionCards,
   subtitleLabel,
   versionCodecs,
   versionFile,
@@ -207,6 +208,19 @@ describe('format', () => {
     expect(versionCodecs(bare)).toBe('')
     expect(versionFile(bare)).toBe('MKV')
     expect(resolutionLabel({ ...hd, width: 0, height: 0 })).toBe('')
+  })
+
+  it('decides when to render version cards on the detail page', () => {
+    expect(shouldShowVersionCards([])).toBe(false)
+    expect(shouldShowVersionCards([version({ label: 'Avatar' })])).toBe(false)
+    expect(shouldShowVersionCards([version({ label: '1080p', explicitLabel: true })])).toBe(true)
+    expect(shouldShowVersionCards([version({ label: 'Part 1', partNumber: 1 })])).toBe(true)
+    expect(
+      shouldShowVersionCards([
+        version({ id: 1, label: '晨钟暮鼓1' }),
+        version({ id: 2, label: '晨钟暮鼓2' }),
+      ]),
+    ).toBe(true)
   })
 
   it('labels episodes and seasons', async () => {

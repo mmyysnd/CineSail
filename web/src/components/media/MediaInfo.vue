@@ -4,7 +4,15 @@ import type { AudioTrack, SubtitleTrack, Version } from '@/api/types'
 import Icon from '@/components/base/Icon.vue'
 import Tag from '@/components/base/Tag.vue'
 import { t } from '@/i18n'
-import { audioLabel, hdrLabel, subtitleLabel, versionCodecs, versionFile, videoLabel } from '@/utils/format'
+import {
+  audioLabel,
+  hdrLabel,
+  shouldShowVersionCards,
+  subtitleLabel,
+  versionCodecs,
+  versionFile,
+  videoLabel,
+} from '@/utils/format'
 
 const props = defineProps<{
   versions: Version[]
@@ -15,7 +23,7 @@ const props = defineProps<{
 /** 选中的版本（编号）。接通播放之后，它决定"播放"按钮播哪个文件。 */
 const selected = defineModel<number>('selected')
 
-const many = computed(() => props.versions.length > 1)
+const showCards = computed(() => shouldShowVersionCards(props.versions))
 const current = computed(
   () =>
     props.versions.find((v) => v.id === selected.value) ??
@@ -39,16 +47,16 @@ function isMain(
 const hasTracks = computed(() => {
   const version = current.value
   if (!version) return false
-  return !many.value || version.audio.length > 0 || version.subtitles.length > 0 || Boolean(props.path)
+  return !showCards.value || version.audio.length > 0 || version.subtitles.length > 0 || Boolean(props.path)
 })
 </script>
 
 <template>
   <section class="sec">
-    <h2>{{ t(many ? 'detail.versions' : 'detail.media') }}</h2>
+    <h2>{{ t(showCards ? 'detail.versions' : 'detail.media') }}</h2>
 
-    <!-- 同一部影片有多个文件时才有得选。 -->
-    <div v-if="many" class="vers">
+    <!-- 多个文件，或单文件打了明确版本标签时，展示版本卡片。 -->
+    <div v-if="showCards" class="vers">
       <button
         v-for="version in versions"
         :key="version.id"
@@ -76,9 +84,9 @@ const hasTracks = computed(() => {
       </button>
     </div>
 
-    <div v-if="current && hasTracks" class="tracks" :class="{ solo: !many }">
-      <!-- 只有一个文件时没有版本卡片，画面规格写在这里。 -->
-      <div v-if="!many">
+    <div v-if="current && hasTracks" class="tracks" :class="{ solo: !showCards }">
+      <!-- 单文件且未打版本标签时没有版本卡片，画面规格写在这里。 -->
+      <div v-if="!showCards">
         <span>{{ t('detail.video') }}</span>
         <template v-if="current.video">
           <b>{{ videoLabel(current.video) }}</b>
@@ -152,11 +160,15 @@ const hasTracks = computed(() => {
 .ver-top {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  padding-right: 24px;
+  min-width: 0;
 }
 .ver-top b {
   font-size: var(--fs-20);
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 .ver-l {
   font-size: var(--fs-13);

@@ -176,19 +176,20 @@ type SubtitleTrack struct {
 
 // Version 是一个可播放的文件。响应里不含文件路径。
 type Version struct {
-	ID         int64           `json:"id"`
-	Label      string          `json:"label"`
-	PartNumber int             `json:"partNumber,omitempty"`
-	IsDefault  bool            `json:"isDefault"`
-	Remote     bool            `json:"remote"`
-	Probed     bool            `json:"probed"`
-	Container  string          `json:"container,omitempty"`
-	SizeBytes  int64           `json:"sizeBytes,omitempty"`
-	DurationMs int64           `json:"durationMs,omitempty"`
-	Bitrate    int64           `json:"bitrate,omitempty"`
-	Video      *VideoInfo      `json:"video,omitempty"`
-	Audio      []AudioTrack    `json:"audio"`
-	Subtitles  []SubtitleTrack `json:"subtitles"`
+	ID            int64           `json:"id"`
+	Label         string          `json:"label"`
+	ExplicitLabel bool            `json:"explicitLabel,omitempty"`
+	PartNumber    int             `json:"partNumber,omitempty"`
+	IsDefault     bool            `json:"isDefault"`
+	Remote        bool            `json:"remote"`
+	Probed        bool            `json:"probed"`
+	Container     string          `json:"container,omitempty"`
+	SizeBytes     int64           `json:"sizeBytes,omitempty"`
+	DurationMs    int64           `json:"durationMs,omitempty"`
+	Bitrate       int64           `json:"bitrate,omitempty"`
+	Video         *VideoInfo      `json:"video,omitempty"`
+	Audio         []AudioTrack    `json:"audio"`
+	Subtitles     []SubtitleTrack `json:"subtitles"`
 }
 
 // Detail 是条目详情。
@@ -897,24 +898,30 @@ func (s *Service) seasons(ctx context.Context, v Viewer, seriesID int64) ([]Seas
 	return seasons, rows.Err()
 }
 
-// versions 列出条目可播放的文件：默认版本在前，分段影片按段号。
+// versions 列出条目可播放的文件，按分段号、声明清晰度和通用自然排序固定排列，
+// 不随探测后的分辨率、码率或播放先后变化。
 func (s *Service) versions(ctx context.Context, itemID int64) ([]Version, error) {
-	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,coalesce(f.version_label,''),coalesce(f.part_number,0),f.is_default,f.is_strm,coalesce(f.target_kind,''),f.probed_at IS NOT NULL,
+	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,f.path,coalesce(f.version_label,''),f.version_explicit,coalesce(f.part_number,0),f.is_default,f.is_strm,coalesce(f.target_kind,''),f.probed_at IS NOT NULL,
 		coalesce(f.container,''),f.size,coalesce(f.target_size,0),coalesce(f.duration_ms,0),coalesce(f.bitrate,0),coalesce(f.video_codec,''),coalesce(f.width,0),coalesce(f.height,0),f.hdr,
 		coalesce(f.bit_depth,0),coalesce(f.fps,0),coalesce(f.streams,'')
 		FROM media_files f WHERE f.item_id=? AND f.missing_since IS NULL
-		ORDER BY f.part_number IS NULL,f.part_number,f.is_default DESC,coalesce(f.width,0)*coalesce(f.height,0) DESC,coalesce(f.bitrate,0) DESC,f.id`, itemID)
+		ORDER BY f.id`, itemID)
 	if err != nil {
 		return nil, err
 	}
-	versions := []Version{}
+	type versionRow struct {
+		version Version
+		path    string
+	}
+	list := []versionRow{}
 	for rows.Next() {
 		var ver Version
+		var path string
 		var strm bool
 		var targetKind, streams string
 		var size, targetSize int64
 		video := VideoInfo{}
-		if err = rows.Scan(&ver.ID, &ver.Label, &ver.PartNumber, &ver.IsDefault, &strm, &targetKind, &ver.Probed, &ver.Container, &size, &targetSize, &ver.DurationMs, &ver.Bitrate,
+		if err = rows.Scan(&ver.ID, &path, &ver.Label, &ver.ExplicitLabel, &ver.PartNumber, &ver.IsDefault, &strm, &targetKind, &ver.Probed, &ver.Container, &size, &targetSize, &ver.DurationMs, &ver.Bitrate,
 			&video.Codec, &video.Width, &video.Height, &video.HDR, &video.BitDepth, &video.FPS, &streams); err != nil {
 			break
 		}
@@ -930,9 +937,9 @@ func (s *Service) versions(ctx context.Context, itemID int64) ([]Version, error)
 		}
 		ver.Audio, ver.Subtitles = []AudioTrack{}, []SubtitleTrack{}
 		if streams != "" {
-			var list []media.Stream
-			if json.Unmarshal([]byte(streams), &list) == nil {
-				for _, stream := range list {
+			var parsed []media.Stream
+			if json.Unmarshal([]byte(streams), &parsed) == nil {
+				for _, stream := range parsed {
 					switch stream.Type {
 					case "audio":
 						ver.Audio = append(ver.Audio, AudioTrack{Index: stream.Index, Codec: stream.Codec, Channels: stream.Channels, Language: stream.Language, Title: stream.Title, IsDefault: stream.Default, Atmos: stream.Atmos})
@@ -942,7 +949,7 @@ func (s *Service) versions(ctx context.Context, itemID int64) ([]Version, error)
 				}
 			}
 		}
-		versions = append(versions, ver)
+		list = append(list, versionRow{version: ver, path: path})
 	}
 	_ = rows.Close()
 	if err == nil {
@@ -950,6 +957,13 @@ func (s *Service) versions(ctx context.Context, itemID int64) ([]Version, error)
 	}
 	if err != nil {
 		return nil, err
+	}
+	scanner.SortVersions(list, func(r versionRow) scanner.VersionSortKey {
+		return scanner.VersionSortKey{ID: r.version.ID, Path: r.path, Label: r.version.Label, PartNumber: r.version.PartNumber}
+	})
+	versions := make([]Version, len(list))
+	for i := range list {
+		versions[i] = list[i].version
 	}
 	for i := range versions {
 		external, err := s.Database.Read.QueryContext(ctx, `SELECT id,format,coalesce(language,''),coalesce(title,''),is_default,is_forced FROM subtitles WHERE media_file_id=? ORDER BY is_default DESC,id`, versions[i].ID)
