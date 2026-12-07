@@ -371,7 +371,7 @@ func TestLibraryInfoAndItems(t *testing.T) {
 }
 
 func TestItemDetailEpisodesAndVersions(t *testing.T) {
-	_, h, admin, reader := browseFixture(t)
+	s, h, admin, reader := browseFixture(t)
 	rec := request(h, "GET", "/api/items/101", "", reader)
 	if strings.Contains(rec.Body.String(), `"path"`) {
 		t.Errorf("reader detail carries a path field: %s", rec.Body.String())
@@ -400,6 +400,35 @@ func TestItemDetailEpisodesAndVersions(t *testing.T) {
 	}
 	if alt.ID != 1002 || alt.IsDefault || alt.Label != "1080p" || len(alt.Audio) != 0 || len(alt.Subtitles) != 0 {
 		t.Errorf("second version = %+v", alt)
+	}
+	if d.LastVersionID != 0 || d.LastSubtitle != "" {
+		t.Errorf("fresh detail choice = %d %q", d.LastVersionID, d.LastSubtitle)
+	}
+	// 登录用户上次选过的版本与字幕会随详情返回；字幕或版本已不存在时忽略无效部分。
+	if _, err := s.Database.Write.ExecContext(context.Background(),
+		`INSERT INTO user_data(user_id,item_id,media_file_id,subtitle_ref) SELECT id,101,1001,'x:9' FROM users WHERE username='reader'`); err != nil {
+		t.Fatal(err)
+	}
+	if chosen := fetch[library.Detail](t, h, "/api/items/101", reader); chosen.LastVersionID != 1001 || chosen.LastSubtitle != "x:9" {
+		t.Errorf("remembered choice = %d %q", chosen.LastVersionID, chosen.LastSubtitle)
+	}
+	if _, err := s.Database.Write.ExecContext(context.Background(),
+		`UPDATE user_data SET subtitle_ref='off' WHERE item_id=101 AND user_id=(SELECT id FROM users WHERE username='reader')`); err != nil {
+		t.Fatal(err)
+	}
+	if off := fetch[library.Detail](t, h, "/api/items/101", reader); off.LastVersionID != 1001 || off.LastSubtitle != "off" {
+		t.Errorf("remembered off = %d %q", off.LastVersionID, off.LastSubtitle)
+	}
+	if _, err := s.Database.Write.ExecContext(context.Background(),
+		`UPDATE user_data SET media_file_id=1002,subtitle_ref='x:999' WHERE item_id=101 AND user_id=(SELECT id FROM users WHERE username='reader')`); err != nil {
+		t.Fatal(err)
+	}
+	if stale := fetch[library.Detail](t, h, "/api/items/101", reader); stale.LastVersionID != 1002 || stale.LastSubtitle != "" {
+		t.Errorf("stale subtitle = %d %q", stale.LastVersionID, stale.LastSubtitle)
+	}
+	if _, err := s.Database.Write.ExecContext(context.Background(),
+		`DELETE FROM user_data WHERE item_id=101 AND user_id=(SELECT id FROM users WHERE username='reader')`); err != nil {
+		t.Fatal(err)
 	}
 	// 指向网络地址的 .strm：没有大小，首次播放前没有技术信息。
 	if clip := fetch[library.Detail](t, h, "/api/items/401", reader); len(clip.Versions) != 1 || !clip.Versions[0].Remote || clip.Versions[0].Probed || clip.Versions[0].SizeBytes != 0 || clip.Versions[0].Video != nil {

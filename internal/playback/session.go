@@ -320,6 +320,24 @@ type pendingWrite struct {
 	progress       library.Progress
 }
 
+// choiceWriteOf 生成只保存轨道选择的写库任务（不写进度或观看历史）。调用时必须持有锁。
+func choiceWriteOf(sess *session) (pendingWrite, bool) {
+	if sess.owner.UserID == 0 || sess.live {
+		return pendingWrite{}, false
+	}
+	sess.remember = false
+	return pendingWrite{
+		userID: sess.owner.UserID,
+		itemID: sess.itemID,
+		progress: library.Progress{
+			ChoicesOnly: true,
+			FileID:      sess.src.fileID,
+			AudioIndex:  sess.src.audioIndex,
+			SubtitleRef: sess.subtitleRef,
+		},
+	}, true
+}
+
 // progressOf 按进度规则算出这个会话此刻该写什么；第二个返回值为假表示什么都不该写。
 // 调用时必须持有锁。final 表示会话正在结束。
 //
@@ -396,12 +414,19 @@ func (s *Service) Progress(ctx context.Context, owner Owner, id string, report R
 		return err
 	}
 	now := s.now()
+	prevSub := sess.subtitleRef
 	s.apply(sess, report, now)
+	subChanged := sess.subtitleRef != prevSub
 	src, position := sess.src, sess.positionMs
 	var writes []pendingWrite
 	// 写库做节流：同一会话最多每 10 秒一次；暂停、播完时立即写。
+	// 播放中刚切换字幕但尚未到进度写入时机时，先仅保存轨道选择，避免立刻返回详情页时读到旧选择。
 	if report.Paused || report.Ended || now.Sub(sess.lastWrite) >= writeInterval {
 		if w, ok := s.progressOf(sess, false); ok {
+			writes = append(writes, w)
+		}
+	} else if subChanged {
+		if w, ok := choiceWriteOf(sess); ok {
 			writes = append(writes, w)
 		}
 	}

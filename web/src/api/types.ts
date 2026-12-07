@@ -228,6 +228,9 @@ export interface ItemDetail extends ItemCard {
   resume?: Resume
   /** 分集的下一集。 */
   next?: { itemId: number }
+  /** 登录用户上次播放该条目时记住的版本与字幕（ref 或 off）。 */
+  lastVersionId?: number
+  lastSubtitle?: string
 }
 
 export interface Episode {

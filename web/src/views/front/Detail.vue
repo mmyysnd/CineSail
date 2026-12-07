@@ -24,6 +24,7 @@ import { useShellStore } from '@/stores/shell'
 import { useSiteStore } from '@/stores/site'
 import { progressPercent } from '@/utils/format'
 import { SIZES } from '@/utils/image'
+import { defaultVersion } from '@/utils/subtitles'
 import NotFound from './NotFound.vue'
 
 const route = useRoute()
@@ -196,8 +197,15 @@ watch(episodes, async (list) => {
   document.getElementById(route.hash.slice(1))?.scrollIntoView({ block: 'center', behavior: 'instant' })
 })
 
-// ── 电影、普通视频：选中的版本
+// ── 电影、普通视频：选中的版本与字幕
 const version = ref<number>()
+const subtitle = ref<string>()
+
+const activeVersion = computed(() => {
+  const versions = item.value?.versions
+  if (!versions?.length) return undefined
+  return versions.find((v) => v.id === version.value) ?? defaultVersion(versions, item.value?.lastVersionId)
+})
 
 // ── 播放按钮：有进度时接着放，剧集写明接着放哪一集。
 const resume = computed(() => item.value?.resume)
@@ -205,7 +213,16 @@ const resuming = computed(() => Boolean(resume.value && resume.value.positionMs 
 const playTo = computed(() => {
   const target = resume.value
   if (!target) return undefined
-  return { path: `/play/${target.itemId}`, query: version.value ? { v: String(version.value) } : undefined }
+  const query: Record<string, string> = {}
+  if (version.value) query.v = String(version.value)
+  if (subtitle.value) {
+    query.sub = subtitle.value
+    // 选了具体字幕轨时一并带上当前版本编号，确保字幕 ref 与版本始终对应。
+    if (subtitle.value !== 'off' && !query.v && activeVersion.value) {
+      query.v = String(activeVersion.value.id)
+    }
+  }
+  return { path: `/play/${target.itemId}`, query: Object.keys(query).length ? query : undefined }
 })
 const playLabel = computed(() => {
   const target = resume.value
@@ -352,8 +369,11 @@ onBeforeUnmount(() => {
       <MediaInfo
         v-else-if="item.versions?.length"
         v-model:selected="version"
+        v-model:subtitle="subtitle"
         :versions="item.versions"
         :path="item.path"
+        :last-version-id="item.lastVersionId"
+        :last-subtitle="item.lastSubtitle"
       />
       <CastStrip v-if="item.cast.length" :people="item.cast" />
       <Scroller v-if="related.length" :title="t('detail.related')" :wide="item.type === 'video'">

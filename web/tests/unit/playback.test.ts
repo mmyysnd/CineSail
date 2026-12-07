@@ -1,7 +1,10 @@
+import type Artplayer from 'artplayer'
+import type { Setting } from 'artplayer'
 import { describe, expect, it } from 'vitest'
+import type { PlaybackChoice, PlaybackInfo } from '@/api/types'
 import { summarize, type Probe } from '@/composables/useCapabilities'
 import { parsePrefs } from '@/stores/prefs'
-import { settingHeight, subtitleEntries } from '@/components/player/settings'
+import { settingHeight, subtitleEntries, syncSettings } from '@/components/player/settings'
 import { ensureNamespace } from '@/i18n'
 import {
   canFallback,
@@ -93,6 +96,125 @@ describe('HLS 播放', () => {
     ])
     expect(entries.map((entry) => entry.id)).toEqual(['e:2', 'x:6'])
     expect(entries[0]?.label).not.toEqual(entries[1]?.label)
+  })
+
+  it('播放器设置菜单在单字幕与多字幕下都能正常切换和关闭，无可用字幕时隐藏', async () => {
+    await ensureNamespace('player')
+    const baseInfo = (tracks: PlaybackInfo['subtitles']['tracks'], selected: string): PlaybackInfo => ({
+      sessionId: 'sid',
+      versionId: 1,
+      quality: 'auto',
+      mode: 'direct',
+      remote: false,
+      proxied: false,
+      live: false,
+      stream: { type: 'file', url: '/file' },
+      startMs: 0,
+      item: { id: 1, type: 'movie', title: 'Test', art: {}, externalIds: {} },
+      audio: { index: 0, tracks: [] },
+      subtitles: { selected, burned: false, tracks },
+      subtitleSearch: false,
+      versions: [{ id: 1, label: '1080p' }],
+      qualities: [{ id: 'original', available: true }],
+      heartbeatSec: 10,
+    })
+    const makePlayer = () => {
+      const items = new Map<string, Setting>()
+      const player = {
+        setting: {
+          find: (name: string) => items.get(name),
+          remove: (name: string) => items.delete(name),
+          add: (opt: Setting) => items.set(opt.name!, opt),
+        },
+      } as unknown as Artplayer
+      return { player, items }
+    }
+
+    // 无可用字幕：不显示字幕菜单。
+    const empty = makePlayer()
+    syncSettings(
+      empty.player,
+      baseInfo([], 'off'),
+      'off',
+      0,
+      () => {},
+      () => {},
+      () => '',
+    )
+    expect(empty.items.has('cs-subtitle')).toBe(false)
+
+    const pick = (menu: Setting | undefined, index: number, player: Artplayer) => {
+      const item = menu?.selector?.[index] as Parameters<NonNullable<Setting['onSelect']>>[0]
+      menu?.onSelect?.call(player, item, {} as HTMLDivElement, new Event('click'))
+    }
+
+    // 单字幕：显示"关闭"和该字幕两项，可从字幕切到关闭，也可从关闭切回该字幕。
+    const singleTrack = {
+      ref: 'x:1',
+      language: 'zh-Hans',
+      format: 'srt',
+      text: true,
+      isDefault: true,
+      forced: false,
+      external: true,
+      url: '/sub/x:1.vtt',
+    }
+    const picked: PlaybackChoice[] = []
+    const single = makePlayer()
+    syncSettings(
+      single.player,
+      baseInfo([singleTrack], 'x:1'),
+      'x:1',
+      0,
+      () => {},
+      (choice) => picked.push(choice),
+      () => '',
+    )
+    const subMenu = single.items.get('cs-subtitle')
+    expect(subMenu?.selector?.map((s) => ({ value: s.value, default: s.default }))).toEqual([
+      { value: 'off', default: false },
+      { value: 'x:1', default: true },
+    ])
+    pick(subMenu, 0, single.player)
+    expect(picked).toEqual([{ subtitle: 'off' }])
+
+    // 切到关闭后再刷新菜单，再切回该字幕。
+    syncSettings(
+      single.player,
+      baseInfo([singleTrack], 'off'),
+      'off',
+      0,
+      () => {},
+      (choice) => picked.push(choice),
+      () => '',
+    )
+    const subMenuOff = single.items.get('cs-subtitle')
+    expect(subMenuOff?.selector?.map((s) => ({ value: s.value, default: s.default }))).toEqual([
+      { value: 'off', default: true },
+      { value: 'x:1', default: false },
+    ])
+    expect(single.items.has('cs-offset')).toBe(false)
+    pick(subMenuOff, 1, single.player)
+    expect(picked).toEqual([{ subtitle: 'off' }, { subtitle: 'x:1' }])
+
+    // 多字幕：在多条字幕与关闭之间切换。
+    const secondTrack = { ...singleTrack, ref: 'e:3', language: 'en', external: false, url: '/sub/e:3.vtt' }
+    const multi = makePlayer()
+    const multiPicked: PlaybackChoice[] = []
+    syncSettings(
+      multi.player,
+      baseInfo([singleTrack, secondTrack], 'x:1'),
+      'x:1',
+      0,
+      () => {},
+      (choice) => multiPicked.push(choice),
+      () => '',
+    )
+    const multiMenu = multi.items.get('cs-subtitle')
+    expect(multiMenu?.selector?.map((s) => s.value)).toEqual(['off', 'x:1', 'e:3'])
+    pick(multiMenu, 2, multi.player)
+    pick(multiMenu, 0, multi.player)
+    expect(multiPicked).toEqual([{ subtitle: 'e:3' }, { subtitle: 'off' }])
   })
   it('Safari 与 iOS 浏览器走原生，Chrome 和 Firefox 有 MSE 时走 hls.js', () => {
     expect(nativeHLS(true, true, 'Macintosh Version/18 Safari/605.1')).toBe(true)

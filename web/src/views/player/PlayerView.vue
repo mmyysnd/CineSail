@@ -28,6 +28,7 @@ import { useSiteStore } from '@/stores/site'
 import { formatDuration } from '@/utils/format'
 import { sized } from '@/utils/image'
 import { canFallback, clock, localStream, modeLabels, pictureTag, playErrorKey } from '@/utils/playback'
+import { parseSubtitleQuery } from '@/utils/subtitles'
 import '@/styles/player.css'
 import EpisodePanel from './EpisodePanel.vue'
 import ErrorLayer from './ErrorLayer.vue'
@@ -140,6 +141,11 @@ function accept(result: PlaybackInfo, paused: boolean, resume: boolean) {
   if (result.subtitles.dropped) void nextTick(() => player.value?.notice(t('pl.subtitleDropped')))
 }
 
+function rememberSubtitle(current: PlaybackInfo, value: string) {
+  const selected = current.subtitles.tracks.find((track) => track.ref === value)
+  if (value === 'off' || selected?.language) prefs.subtitleLang = selected?.language ?? 'off'
+}
+
 // ── 建立播放会话
 interface StartOptions {
   startMs?: number
@@ -164,11 +170,13 @@ async function start(options: StartOptions = {}): Promise<boolean> {
     fail('not_found')
     return false
   }
+  const requestedSubtitle = options.restore ? undefined : parseSubtitleQuery(route.query.sub)
   try {
     const result = await startPlayback(
       {
         itemId: itemId.value,
         versionId: queryNumber('v'),
+        subtitle: requestedSubtitle,
         ...(options.restore ? savedChoice : {}),
         startMs: options.startMs ?? (queryNumber('t') === undefined ? undefined : queryNumber('t')! * 1000),
         prefs: { audioLang: prefs.audioLang, subtitleLang: prefs.subtitleLang, quality: prefs.quality },
@@ -179,6 +187,9 @@ async function start(options: StartOptions = {}): Promise<boolean> {
     if (current.signal.aborted) {
       stopPlayback(result.sessionId, result.startMs)
       return false
+    }
+    if (requestedSubtitle && !result.subtitles.dropped) {
+      rememberSubtitle(result, result.subtitles.selected)
     }
     accept(result, Boolean(options.paused), !options.restore)
     return true
@@ -321,10 +332,6 @@ function playNext() {
 async function choose(choice: PlaybackChoice) {
   const current = info.value
   if (!current || switching) return
-  const rememberSubtitle = (value: string) => {
-    const selected = current.subtitles.tracks.find((track) => track.ref === value)
-    if (value === 'off' || selected?.language) prefs.subtitleLang = selected?.language ?? 'off'
-  }
   if (
     choice.subtitle &&
     !current.subtitles.burned &&
@@ -333,7 +340,7 @@ async function choose(choice: PlaybackChoice) {
   ) {
     subtitle.value = choice.subtitle
     savedChoice.subtitle = choice.subtitle
-    rememberSubtitle(choice.subtitle)
+    rememberSubtitle(current, choice.subtitle)
     report()
     return
   }
@@ -370,7 +377,7 @@ async function choose(choice: PlaybackChoice) {
       if (language) prefs.audioLang = language
     }
     if (choice.quality) prefs.quality = result.quality
-    if (choice.subtitle && !result.subtitles.dropped) rememberSubtitle(result.subtitles.selected)
+    if (choice.subtitle && !result.subtitles.dropped) rememberSubtitle(result, result.subtitles.selected)
     accept(result, choice.failedMode ? false : paused, false)
   } catch (error) {
     if (info.value !== current || operation?.signal.aborted) return

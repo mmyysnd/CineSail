@@ -2,8 +2,9 @@ import Artplayer from 'artplayer'
 import type { Setting } from 'artplayer'
 import type { PlaybackChoice, PlaybackInfo } from '@/api/types'
 import type { IconName } from '@/components/base/icons'
-import { t, type MessageKey } from '@/i18n'
-import { audioLabel, subtitleLabel } from '@/utils/format'
+import { t } from '@/i18n'
+import { audioLabel } from '@/utils/format'
+import { formatSubtitleOptions } from '@/utils/subtitles'
 
 /** 默认单行高度（像素），与 player.css 里的 .art-setting-item 一致。 */
 export const SETTING_ITEM_HEIGHT = 42
@@ -131,18 +132,10 @@ function escape(text: string): string {
 type Entry = { id: number | string; label: string }
 
 export function subtitleEntries(tracks: PlaybackInfo['subtitles']['tracks']): Entry[] {
-  const entries = tracks
-    .filter((track) => track.url || !track.text)
-    .map((track) => ({ track, label: subtitleLabel(track) }))
-  const group = (label: string) => entries.filter((entry) => entry.label === label)
-  return entries.map((entry) => {
-    const matches = group(entry.label)
-    if (matches.length < 2) return { id: entry.track.ref, label: entry.label }
-    const peers = matches.filter((other) => other.track.external === entry.track.external)
-    const origin: MessageKey = entry.track.external ? 'pl.externalSubtitle' : 'pl.embeddedSubtitle'
-    const suffix = peers.length > 1 ? `${t(origin)} ${peers.indexOf(entry) + 1}` : t(origin)
-    return { id: entry.track.ref, label: `${entry.label}　${suffix}` }
-  })
+  return formatSubtitleOptions(
+    tracks.filter((track) => track.url || !track.text),
+    { external: t('pl.externalSubtitle'), embedded: t('pl.embeddedSubtitle') },
+  ).map((option) => ({ id: option.value, label: option.label }))
 }
 
 export function syncSettings(

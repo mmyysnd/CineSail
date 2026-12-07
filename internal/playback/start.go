@@ -237,7 +237,6 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (i
 	p.src.lifetime = lifetime
 	sess := &session{id: id, owner: caller.Owner, itemID: item.Card.ID, itemType: item.Card.Type, title: item.Card.Title, live: p.live, mode: p.mode, src: p.src, createdAt: now, lastActive: now, positionMs: start, subtitleRef: p.sub, lastWrite: now}
 	sess.cancelSource = cancelSource
-	sess.remember = req.AudioIndex != nil || req.VersionID != 0 || req.Subtitle != ""
 	sess.device, sess.client = describeClient(caller.UserAgent)
 	sess.view = describe(p.info)
 	if choice.HasFailed {
@@ -245,10 +244,17 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (i
 	}
 	s.sessions[id] = sess
 	first := len(s.sessions) == 1
+	var choiceWrite []pendingWrite
+	if req.AudioIndex != nil || req.VersionID != 0 || req.Subtitle != "" {
+		if w, ok := choiceWriteOf(sess); ok {
+			choiceWrite = append(choiceWrite, w)
+		}
+	}
 	s.mu.Unlock()
 	if first {
 		s.wakeWatch()
 	}
+	s.flush(ctx, choiceWrite)
 	s.emit("playback.started", sess, map[string]any{"mode": p.mode.String(), "remote": p.src.remote})
 	slog.Info("playback started", "item", item.Card.ID, "mode", p.mode.String(), "remote", p.src.remote, "proxied", p.src.proxied, "user", caller.Owner.UserID)
 	return s.address(p.info, id, p.src), nil
@@ -348,17 +354,24 @@ func (s *Service) Switch(ctx context.Context, caller Caller, id string, req Swit
 	} else {
 		p.src.lifetime = current.lifetime
 	}
-	sess.remember = sess.remember || current.fileID != p.src.fileID || current.audioIndex != p.src.audioIndex || currentSub != p.sub
+	choiceChanged := current.fileID != p.src.fileID || current.audioIndex != p.src.audioIndex || currentSub != p.sub
 	sess.src, sess.mode, sess.live, sess.subtitleRef = p.src, p.mode, p.live, p.sub
 	sess.view = describe(p.info)
 	sess.positionMs, sess.dirty, sess.failure = p.info.StartMs, true, ""
 	if choice.HasFailed {
 		sess.retries++
 	}
+	var choiceWrite []pendingWrite
+	if choiceChanged {
+		if w, ok := choiceWriteOf(sess); ok {
+			choiceWrite = append(choiceWrite, w)
+		}
+	}
 	s.mu.Unlock()
 	if current.job != nil && p.src.job == nil {
 		s.engine.Stop(id)
 	}
+	s.flush(ctx, choiceWrite)
 	return s.address(p.info, id, p.src), nil
 }
 

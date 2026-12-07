@@ -29,6 +29,7 @@ import type {
 } from '@/api/types'
 import { lang, type LangId } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
+import { defaultSubtitle, defaultVersion, selectableSubtitles } from '@/utils/subtitles'
 import { mockClip, mockSubtitle } from './mockPlayback'
 import { mockArt, mockCatalog, mockEpisodeId, mockEpisodeTitle, mockLibraries, mockRows } from './mock'
 
@@ -42,8 +43,9 @@ function at<T>(list: readonly T[], index: number): T {
   return list[index % list.length] as T
 }
 
-// ── 个人状态：收藏、已看、进度。只留在内存里，刷新页面后复原。
+// ── 个人状态：收藏、已看、进度、上次轨道选择。只留在内存里，刷新页面后复原。
 const states = new Map<number, UserState>()
+const lastChoices = new Map<number, { versionId?: number; subtitle?: string }>()
 
 function stateOf(id: number): UserState {
   let state = states.get(id)
@@ -329,6 +331,11 @@ function detailOf(item: ItemCard): ItemDetail {
     }))
   } else {
     detail.versions = versionsOf(item)
+    const saved = signedIn() ? lastChoices.get(item.id) : undefined
+    if (saved?.versionId && detail.versions.some((v) => v.id === saved.versionId)) {
+      detail.lastVersionId = saved.versionId
+    }
+    if (saved?.subtitle) detail.lastSubtitle = saved.subtitle
     // 文件位置只给管理员。
     if (useAuthStore().user?.role === 'admin') {
       const folder = item.year ? `${item.title} (${item.year})` : item.title
@@ -739,9 +746,41 @@ async function startMock(init: RequestInit): Promise<Response> {
       }
     }
   }
+  const versions = episode
+    ? versionsOf({
+        ...episode.series,
+        id,
+        type: 'episode',
+        runtimeMs: episode.episode.runtimeMs,
+      })
+    : versionsOf(item!)
+  const saved = signedIn() ? lastChoices.get(id) : undefined
+  const pickedVersion =
+    (body.versionId ? versions.find((v) => v.id === body.versionId) : undefined) ??
+    defaultVersion(versions, saved?.versionId)
+  const subTracks = pickedVersion
+    ? selectableSubtitles(pickedVersion).map((track) => ({
+        ...track,
+        url: track.text ? mockSubtitle() : undefined,
+      }))
+    : []
+  let selectedSub = 'off'
+  if (body.subtitle === 'off' || (body.subtitle && subTracks.some((track) => track.ref === body.subtitle))) {
+    selectedSub = body.subtitle
+  } else if (pickedVersion) {
+    selectedSub = defaultSubtitle(
+      pickedVersion,
+      saved?.versionId,
+      saved?.subtitle,
+      body.prefs?.subtitleLang ?? '',
+    )
+  }
+  if (signedIn() && (body.versionId || body.subtitle)) {
+    lastChoices.set(id, { versionId: pickedVersion?.id, subtitle: selectedSub })
+  }
   const info: PlaybackInfo = {
     sessionId,
-    versionId: body.versionId ?? id,
+    versionId: pickedVersion?.id ?? body.versionId ?? id,
     quality: body.quality || 'auto',
     mode: 'direct',
     remote: false,
@@ -767,12 +806,12 @@ async function startMock(init: RequestInit): Promise<Response> {
     video: { codec: 'vp9', width: 1920, height: 1080, hdr: 'sdr' },
     audio: { index: 0, tracks: [] },
     subtitles: {
-      selected: body.prefs?.subtitleLang === 'off' ? 'off' : 'x:1',
+      selected: selectedSub,
       burned: false,
-      tracks: [{ ...at(versionsOf(find(101)!), 0).subtitles[0]!, ref: 'x:1', url: mockSubtitle() }],
+      tracks: subTracks,
     },
     subtitleSearch: false,
-    versions: [],
+    versions: versions.map((v) => ({ id: v.id, label: v.label })),
     qualities: [],
     heartbeatSec: 10,
   }
@@ -784,6 +823,9 @@ function progressMock(sid: string, init: RequestInit): Response {
   const id = sessions.get(sid)
   if (id === undefined) return notFound()
   const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Partial<PlaybackProgress>
+  if (signedIn() && typeof body.subtitle === 'string' && body.subtitle) {
+    lastChoices.set(id, { ...lastChoices.get(id), subtitle: body.subtitle })
+  }
   if (signedIn() && typeof body.positionMs === 'number') {
     const state = stateOf(id)
     state.positionMs = body.ended ? 0 : body.positionMs

@@ -555,6 +555,34 @@ func TestShortPlaybackRemembersSelectionWithoutAddingHistory(t *testing.T) {
 	}
 }
 
+func TestExplicitSubtitleOnStartAndDuringPlayback(t *testing.T) {
+	w := newWorld(t)
+	reader := w.reader()
+
+	// 详情页选好"关闭"后直接起播：即使立刻退出，也会记住选择且不写入观看历史。
+	info, err := w.start(reader, StartRequest{ItemID: 101, Subtitle: "off"})
+	if err != nil || info.Subtitles.Selected != "off" {
+		t.Fatalf("start off = %+v, %v", info.Subtitles, err)
+	}
+	if saved := w.row(2, 101); !saved.found || saved.hasHistory || saved.position != 0 || saved.file != 1 || saved.subtitle != "off" {
+		t.Fatalf("after explicit off start: %+v", saved)
+	}
+
+	// 播放中（未暂停、未满 10 秒节流窗口）切换为开启字幕：同样立刻记住字幕，不提前写入进度或观看历史。
+	if err = w.beat(reader, info.SessionID, 2, Report{PositionMs: 120_000, Subtitle: "x:9"}); err != nil {
+		t.Fatal(err)
+	}
+	if saved := w.row(2, 101); saved.hasHistory || saved.position != 0 || saved.subtitle != "x:9" {
+		t.Fatalf("after unpaused subtitle switch: %+v", saved)
+	}
+
+	// 详情页再显式选择该字幕起播：覆盖任何其它偏好直接生效。
+	again, err := w.start(reader, StartRequest{ItemID: 101, Subtitle: "x:9", Prefs: Prefs{SubtitleLang: "off"}})
+	if err != nil || again.Subtitles.Selected != "x:9" {
+		t.Fatalf("explicit track overrides off pref = %+v, %v", again.Subtitles, err)
+	}
+}
+
 func TestSessionOwnership(t *testing.T) {
 	w := newWorld(t)
 	reader := w.reader()

@@ -209,6 +209,9 @@ type Detail struct {
 	// Resume 是"播放"按钮指向的条目与续播位置；Next 是分集的下一集。
 	Resume *Resume  `json:"resume,omitempty"`
 	Next   *NextRef `json:"next,omitempty"`
+	// LastVersionID 与 LastSubtitle 是登录用户上次播放这个条目时记住的版本与字幕选择。
+	LastVersionID int64  `json:"lastVersionId,omitempty"`
+	LastSubtitle  string `json:"lastSubtitle,omitempty"`
 	// Path 只对管理员给出。
 	Path string `json:"path,omitempty"`
 }
@@ -813,6 +816,11 @@ func (s *Service) Detail(ctx context.Context, v Viewer, id int64) (Detail, error
 		if d.Versions, err = s.versions(ctx, id); err != nil {
 			return Detail{}, err
 		}
+		if v.UserID != 0 && len(d.Versions) > 0 {
+			if d.LastVersionID, d.LastSubtitle, err = s.lastPlaybackChoice(ctx, v.UserID, id, d.Versions); err != nil {
+				return Detail{}, err
+			}
+		}
 		if card.Type == "episode" {
 			next, err := s.nextEpisode(ctx, v, id)
 			if err != nil {
@@ -988,6 +996,46 @@ func (s *Service) versions(ctx context.Context, itemID int64) ([]Version, error)
 		}
 	}
 	return versions, nil
+}
+
+// lastPlaybackChoice 取出登录用户上次播放该条目时记住的版本与字幕；版本或字幕已不存在时忽略无效部分。
+func (s *Service) lastPlaybackChoice(ctx context.Context, userID, itemID int64, versions []Version) (int64, string, error) {
+	var fileID sql.NullInt64
+	var subRef sql.NullString
+	err := s.Database.Read.QueryRowContext(ctx, `SELECT media_file_id,subtitle_ref FROM user_data WHERE user_id=? AND item_id=?`, userID, itemID).Scan(&fileID, &subRef)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	var lastVersion *Version
+	if fileID.Valid {
+		for i := range versions {
+			if versions[i].ID == fileID.Int64 {
+				lastVersion = &versions[i]
+				break
+			}
+		}
+	}
+	var versionID int64
+	if lastVersion != nil {
+		versionID = lastVersion.ID
+	}
+	if !subRef.Valid || subRef.String == "" {
+		return versionID, "", nil
+	}
+	if subRef.String == "off" {
+		return versionID, "off", nil
+	}
+	if lastVersion != nil {
+		for _, track := range lastVersion.Subtitles {
+			if track.Ref == subRef.String {
+				return versionID, subRef.String, nil
+			}
+		}
+	}
+	return versionID, "", nil
 }
 
 // Episodes 返回剧集某一季的分集。season 为负数时取第一季（没有正片季时取特别篇）。
