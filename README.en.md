@@ -1,41 +1,130 @@
-# CineSail · 影帆
+<div align="center">
 
-**English** · [简体中文](README.md)
+<a href="https://github.com/mmyysnd/CineSail">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/logo-light.svg">
+    <img alt="CineSail · 影帆" src="docs/images/logo-light.svg" width="96" height="96">
+  </picture>
+</a>
 
-Turn your movies, shows and home videos into a read-only library you can watch in any browser. Pick up where you left off on a phone, tablet or computer. Your files and watch history stay on your server.
+<h1>CineSail · 影帆</h1>
 
-![The dark home page with a featured film, a play button and recently added posters](docs/images/home.jpg)
+<p><strong>A lightweight, playback-first self-hosted video streaming site</strong></p>
 
-| Player | Admin console (light theme) |
-| --- | --- |
-| ![A local film playing directly with Chinese subtitles and playback settings](docs/images/player.jpg) | ![The console shows library totals, playback sessions and maintenance tasks](docs/images/console.jpg) |
+<p>One Go binary with an embedded web interface and SQLite. Organize your movies, shows, and home videos<br>in a strictly read-only library and watch from any phone, tablet, or desktop browser.</p>
 
-The screenshots show films and posters generated with the project's own tools. Your site displays your collection; CineSail does not include any films or streaming sources.
+<p>
+  <a href="https://github.com/mmyysnd/CineSail/releases"><img src="https://img.shields.io/github/v/release/mmyysnd/CineSail?style=flat-square&color=d4a259&labelColor=18181b" alt="Release"></a>
+  <a href="https://github.com/mmyysnd/CineSail/pkgs/container/cinesail"><img src="https://img.shields.io/badge/ghcr.io-amd64%20%7C%20arm64-3b82f6?style=flat-square&logo=docker&logoColor=white&labelColor=18181b" alt="Docker Image"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/mmyysnd/CineSail?style=flat-square&color=52525b&labelColor=18181b" alt="License"></a>
+</p>
+
+<p>
+  <a href="README.md">简体中文</a> · <strong>English</strong>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#getting-started">Getting Started</a> ·
+  <a href="#https-and-reverse-proxy">HTTPS</a> ·
+  <a href="#updates-and-backups">Updates &amp; Backups</a> ·
+  <a href="#plugins">Plugins</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+</div>
+
+---
 
 ## Highlights
 
-- Read existing posters, NFO files and subtitles without renaming, moving or deleting your media. Online metadata lookup is optional.
-- Play the original file when the browser supports it; remux, convert audio or transcode video only when necessary.
-- Group alternate versions of a film, organize a series by season and episode, or give family videos a category of their own.
-- Sign in to sync progress, favorites and watch history across devices. Guest viewing is a separate choice for the administrator.
-- Switch between English and Chinese, or between light and dark themes. No client app is required.
-- One executable serves the web interface and uses SQLite. The console manages accounts, scans, playback permissions and automatic backups.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Read-Only &amp; Local-First</strong><br>
+      Reads existing posters, NFO files, and external subtitles straight from disk. Never renames, moves, or deletes your media, with no forced online scraping.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Direct-Play First</strong><br>
+      Streams the original file whenever the browser supports it; steps up to remuxing, audio-only conversion, or hardware-accelerated video transcoding only when required and permitted.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Structured Media Library</strong><br>
+      Dedicated handling for movies (with multi-version grouping), TV series (seasons and episodes), and general/home videos, plus local and remote <code>.strm</code> sources.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Multi-User &amp; Guest Isolation</strong><br>
+      Sign in to sync resume positions, favorites, and watch history across devices. Configure visible libraries and playback permissions per user, with an independent guest toggle.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>No Client App Needed</strong><br>
+      Responsive web UI across desktop, tablet, and mobile browsers with live English / Chinese switching and light / dark themes.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Single-Binary &amp; Self-Maintaining</strong><br>
+      One executable embeds the frontend and SQLite, handling cache eviction, daily database backups, and disk protection automatically. Extend capabilities via sandboxed plugins.
+    </td>
+  </tr>
+</table>
 
-## Quick start
+> [!NOTE]
+> CineSail includes no films, streaming sources, or preinstalled plugins. Everything displayed comes strictly from your own collection.
 
-Supported targets: **Linux x86-64 (amd64) and ARM64**. Docker is recommended; a systemd installer is available for hosts without Docker. **Choose one method**, not both.
+---
 
-**Keep setup private:** the first person to complete the wizard becomes the administrator. Start on a trusted LAN. Do not open a public port, forward a router port or enable a public reverse proxy until you have created your account. On a public server, bind Docker to `127.0.0.1:7245:7245` and use an SSH tunnel for setup; for the installer, restrict access using the cloud firewall first. Once completed, setup closes permanently.
+## Quick Start
 
-### Docker (recommended)
+Official targets: **Linux x86-64 (amd64) and ARM64**. **Docker Compose** is recommended; a **systemd installer** is available for hosts without Docker. **Choose one method**—do not run both side by side.
 
-[View the public image, version tags and supported architectures on GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail).
+> [!IMPORTANT]
+> **Keep initial setup private**: the first person to complete the wizard becomes the administrator, and setup closes permanently afterward.
+> Start on a trusted LAN and do not expose public ports or a public reverse proxy until your admin account is created. On a public server, bind Docker to `127.0.0.1:7245:7245` and use an SSH tunnel for setup; with the installer, restrict access via your cloud firewall first.
 
-You need Docker Engine running Linux containers. The Compose option also needs Docker Compose v2. Both methods below pull the stable image, `ghcr.io/mmyysnd/cinesail:latest`, without cloning or building the source. To stay on [v0.2.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.0), use `ghcr.io/mmyysnd/cinesail:0.2.0` instead.
+### Option 1: Docker Compose (Recommended)
 
-#### Option A: Docker run
+Requires Docker Engine (Linux containers) and Docker Compose v2. Public images are published on [GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail) and default to the latest stable release, `ghcr.io/mmyysnd/cinesail:latest` (to pin [v0.2.1](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.1), use `ghcr.io/mmyysnd/cinesail:0.2.1`).
 
-Replace `/path/to/media` with the absolute path of an **existing** media folder on the server. Run in the same shell:
+1. Create a dedicated directory and download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.1/deploy/docker-compose.yml):
+
+```bash
+mkdir -p /opt/cinesail && cd /opt/cinesail
+curl -fsSLO https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.1/deploy/docker-compose.yml
+```
+
+2. Create a `.env` file beside it, replacing `/path/to/media` with the absolute path to an **existing** media folder on the host:
+
+```dotenv
+CINESAIL_MEDIA='/path/to/media'
+CINESAIL_DATA_DIR=/opt/cinesail/data
+```
+
+<details>
+<summary>Optional <code>.env</code> overrides</summary>
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CINESAIL_BIND` | `0.0.0.0` | Set to `127.0.0.1` for local reverse proxy or SSH tunnel access only |
+| `CINESAIL_PORT` | `7245` | Host port exposed by Docker (for example `8080`) |
+| `CINESAIL_IMAGE` | `ghcr.io/mmyysnd/cinesail:latest` | Set to `ghcr.io/mmyysnd/cinesail:0.2.1` to pin a release |
+| `TZ` | `Asia/Shanghai` | Server time zone used for scheduled scans and backups |
+
+</details>
+
+3. Start the container and check health:
+
+```bash
+docker compose up -d
+docker exec cinesail cinesail health
+```
+
+Open `http://SERVER-IP:7245` (or `http://localhost:7245` on the host itself) to complete the setup wizard.
+
+### Option 2: Docker Run
+
+Replace `/path/to/media` with the absolute path of an existing media directory on your server, then run in the same shell:
 
 ```bash
 export CINESAIL_MEDIA='/path/to/media'
@@ -51,126 +140,92 @@ docker run -d \
 
 | Argument | What it means |
 | --- | --- |
-| `/opt/cinesail/data:/data` | The left-hand side stores accounts, settings, the library index and progress. **Keep it when updating.** Do not put it inside your media directory. |
-| `target=/media,readonly` | Media is mounted read-only. Enter the **container path**, such as `/media/Movies`, in the wizard, not the host path. Local targets in `.strm` files follow the same rule. Add more mounts with distinct destinations such as `/media/movies` and `/media/series` if needed. |
-| `-p 7245:7245` | To use port 8080, change just the left side to `8080:7245`. This form listens on all interfaces; use `127.0.0.1:7245:7245` for a local proxy or an SSH tunnel. |
-| `TZ=Asia/Shanghai` | Set your time zone so scheduled scans and backups run when expected. |
+| `/opt/cinesail/data:/data` | Stores accounts, settings, the library index, and playback progress. **Keep it when updating**, and never place it inside your media folder. |
+| `target=/media,readonly` | Mounts media read-only. Enter the **container path** (e.g. `/media/Movies`) in the wizard and console, not the host path. Local targets inside `.strm` files follow the same rule. Add additional mounts such as `/media/movies` and `/media/series` if needed. |
+| `-p 7245:7245` | To change the port, edit only the left side (e.g. `8080:7245`). Use `127.0.0.1:7245:7245` when sitting behind a local proxy or SSH tunnel. |
+| `TZ=Asia/Shanghai` | Set your local time zone so scheduled scans and daily backups run on time. |
 
-Exported variables apply only in the current shell. If you recreate the container from a new shell, set the media path again, or use Compose below to keep those settings. The container runs as root by default for access to the mounts. To run as a different user, insert `--user 1000:1000` before the image name (use your UID:GID). Create the data directory first and give that user write access to data, read access to media and permission to traverse parent directories.
+> [!TIP]
+> Exported variables apply only to the current shell—set `CINESAIL_MEDIA` again if recreating the container from a new shell. The container runs as `root` by default to simplify mount permissions. To run as a non-root user, insert `--user 1000:1000` (your UID:GID) before the image name, create the data directory beforehand, and grant write access to data plus read/traverse access to media.
 
-#### Option B: Docker Compose
+### Option 3: Linux Systemd Service (No Docker)
 
-Download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.0/deploy/docker-compose.yml) into a dedicated folder. Create `.env` beside it with the contents below, replacing the path on the first line with your media directory:
-
-```dotenv
-CINESAIL_MEDIA='/path/to/media'
-CINESAIL_DATA_DIR=/opt/cinesail/data
-```
-
-For local-only access, add `CINESAIL_BIND=127.0.0.1` to `.env`. To change the port, add `CINESAIL_PORT=8080`; to pin the version, add `CINESAIL_IMAGE=ghcr.io/mmyysnd/cinesail:0.2.0`. In **the folder with the Compose file**, run:
-
-```bash
-docker compose up -d
-```
-
-For either Docker method, `docker exec cinesail cinesail health` checks the service. Open `http://SERVER-IP:7245`, replacing `SERVER-IP` with your server's address, and complete the setup wizard. On the server itself, use `http://localhost:7245`.
-
-### Without Docker: install a Linux service
-
-You need Linux, systemd and administrator access. Debian 13 and Ubuntu 24.04 are suitable hosts; Go and Node.js are not required. In a folder where you want to keep the installer, run:
+Requires Linux, `systemd`, and root privileges (well suited for Debian 13, Ubuntu 24.04, etc.); Go and Node.js are not required:
 
 ```bash
 curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh
 ```
 
-You can also download and read the script before running it with `sudo`. It downloads the latest stable package for your architecture, verifies its SHA-256 checksum, creates the `cinesail` user and registers a service that starts on boot. The installer prints the site address. The `cinesail` user must be able to read the media and traverse its directories; it does not need write access to your films.
+The installer downloads the latest stable archive for your architecture, verifies its SHA-256 checksum, installs FFmpeg, creates a dedicated `cinesail` user, and registers a service that starts on boot. Your media folders only need read and directory-traverse permissions for the `cinesail` user—never write access.
 
-| Installer option | Purpose |
+| Option | Purpose |
 | --- | --- |
-| `--port 8080`, `--data /srv/cinesail-data` | Set a custom port or a dedicated empty data directory on first install. Defaults: `7245` and `/var/lib/cinesail`. Place custom data under a root-managed directory such as `/srv`, not a home, temporary or media directory. |
-| `--version VERSION`, `--from-source` | Choose an existing release, or build the selected release from source on this host instead of using a prebuilt binary. |
-| `--no-ffmpeg` | Skip FFmpeg installation and use an existing copy. Without FFmpeg, only direct playback is available. |
-| `--update`, `--uninstall` | An update keeps your settings and data; uninstall also retains data by default. **Only add `--purge` if you really want to remove CineSail data.** |
+| `--port 8080`, `--data /srv/cinesail-data` | Custom port or dedicated empty data directory on first install (defaults: `7245`, `/var/lib/cinesail`). Place custom data under a root-managed location such as `/srv`, not a home, temp, or media directory. |
+| `--version VERSION`, `--from-source` | Install a specific release, or compile that release from source on the host instead of downloading a prebuilt binary. |
+| `--no-ffmpeg` | Skip FFmpeg installation and use an existing copy (without FFmpeg, only direct playback is available). |
+| `--update`, `--uninstall` | Updates keep config and data; uninstall also retains data by default. **Only pass `--purge` if you truly want to delete all CineSail data.** |
 
-Deployment settings live in `/etc/cinesail/cinesail.env`. Check status with `systemctl status cinesail` and follow the logs with `journalctl -u cinesail -f`.
+Environment config lives in `/etc/cinesail/cinesail.env`. Check status with `systemctl status cinesail` and stream logs with `journalctl -u cinesail -f`.
 
-### Optional: build from source
+<details>
+<summary><strong>Optional: Build from Source</strong></summary>
 
-If you prefer to compile instead of using a prebuilt binary, download the installer above and run `sudo bash cinesail-install.sh --version 0.2.0 --from-source`. It builds the selected tag and installs it as a service. To build your own Docker image instead, run the following from the root of the [v0.2.0 source tree](https://github.com/mmyysnd/CineSail/tree/v0.2.0):
+- **Build and install as a systemd service**: download `cinesail-install.sh` above, then run:
 
 ```bash
-docker build --build-arg VERSION=0.2.0 -t cinesail:local .
+sudo bash cinesail-install.sh --version 0.2.1 --from-source
 ```
 
-For Docker run, replace the image name with `cinesail:local`. For Compose, add `CINESAIL_IMAGE=cinesail:local` to `.env`, then run `docker compose up -d --pull never`.
+- **Build your own Docker image**: from the root of the [v0.2.1 source tree](https://github.com/mmyysnd/CineSail/tree/v0.2.1), run:
 
-## Start watching
+```bash
+docker build --build-arg VERSION=0.2.1 -t cinesail:local .
+```
 
-1. Open the site, choose a language and appearance, and create your administrator account. There are no preset credentials.
-2. Add your first category or skip it for now. Choose one kind per category (movies, series or videos). For the example below, add `/media/Movies`, `/media/Series` and `/media/Videos` separately. A systemd installation uses the actual absolute paths on the host instead.
-3. Choose whether guests can watch, then finish the wizard. After the scan, pick a poster on the home page and press Play. To add more categories, enter `/console` in the address bar and sign in as administrator; there is no admin link on the public site.
+For Docker Run, replace the image name with `cinesail:local`. For Compose, add `CINESAIL_IMAGE=cinesail:local` to `.env` and run `docker compose up -d --pull never`.
 
-### Media filenames
+</details>
 
-Give each film a `Title (Year)` folder. Keep alternate versions together and add a version label after the title, for example `Harbour Lights (2025) - 4K.mkv`. Give each series its own folder and include the season and episode in each filename: `S01E01` means season 1, episode 1. External subtitles use the video's base name, optionally followed by a language tag such as `.zh`:
+---
+
+## Getting Started
+
+1. **Finish the setup wizard**: Open the site, pick your language and theme, and create your administrator account (there are no preset credentials).
+2. **Add media categories**: Each category uses one content kind (movies, series, or videos). Add your first category in the wizard or skip it for later. Docker deployments use container paths (e.g. `/media/Movies`); systemd installations use real host paths.
+3. **Access the admin console**: The public site intentionally exposes no admin link. Navigate directly to `/console` and sign in as an administrator to manage libraries, users, transcoding, plugins, and settings.
+
+### Media Organization
+
+Give each movie a `Title (Year)` folder; keep alternate cuts or resolutions in the same folder with a suffix (e.g. `Harbour Lights (2025) - 4K.mkv`). Give each TV series its own folder and include `S01E01` markers in episode filenames. External subtitles match the video filename, optionally with a language tag such as `.zh`:
 
 ```text
-Movies/Harbour Lights (2025)/Harbour Lights (2025).mp4
-Movies/Harbour Lights (2025)/Harbour Lights (2025).zh.srt
-Series/Northbound (2024)/Season 01/Northbound S01E01.mkv
-Videos/Family/First swim.mp4
+Media/
+├── Movies/
+│   └── Harbour Lights (2025)/
+│       ├── Harbour Lights (2025) - 4K.mkv
+│       ├── Harbour Lights (2025) - 1080p.mp4
+│       ├── Harbour Lights (2025) - 1080p.zh.srt
+│       ├── poster.jpg
+│       └── movie.nfo
+├── Series/
+│   └── Northbound (2024)/
+│       └── Season 01/
+│           └── Northbound S01E01.mkv
+└── Videos/
+    └── Family/
+        └── First swim.mp4
 ```
 
-Place `poster.jpg` and `movie.nfo` beside a film if you have them. For a remote source, use a UTF-8 plain-text `.strm` file named like the film, for example `Harbour Lights (2025).strm`. It can contain a single line such as `https://media.example.com/harbour.mp4` (replace it with a direct video URL you are authorized to use, not a web page) or an absolute path to a local video. CineSail only reads these files.
+- **Local metadata**: Place `poster.jpg`, `fanart.jpg`, and Kodi-style `movie.nfo` / `tvshow.nfo` alongside your media for offline-ready artwork and descriptions.
+- **`.strm` files**: Create a UTF-8 plain-text `.strm` file named like the movie or episode (e.g. `Harbour Lights (2025).strm`) containing a single line with an authorized direct media URL (such as `https://media.example.com/harbour.mp4`, not a web page) or an absolute local/container path. CineSail reads `.strm` files without modifying them.
 
-## Update
+---
 
-Make a backup first. **Keep the data directory.** Do not open an upgraded database directly with an old version of the program.
+## HTTPS and Reverse Proxy
 
-| Installation | Procedure |
-| --- | --- |
-| Compose, public image | In the Compose directory, run `docker compose pull && docker compose up -d`. |
-| Docker run, public image | Run `docker pull ghcr.io/mmyysnd/cinesail:latest`, then `docker stop cinesail && docker rm cinesail`. Repeat your original `docker run` command with the same data and media mounts. |
-| Locally built image | Rebuild from the new source tree as above, setting `VERSION` to the new release number. With Compose, run `docker compose up -d --pull never`; with Docker run, replace the container as above, still using `cinesail:local`. |
-| Installer | Use the command below to update to the latest stable release. Add `--from-source` if you want to compile on the server. To uninstall instead, use `sudo bash cinesail-install.sh --uninstall`. |
+An IP address and port work out of the box on a trusted LAN. Before exposing your site to the internet, put it behind an HTTPS reverse proxy, open only ports `80` / `443` publicly, and restrict `7245` to localhost or the proxy host.
 
-If you pinned an image version, change its tag to the version you want before pulling and recreating the container.
-
-```bash
-curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh --update
-```
-
-When a release changes the database schema, CineSail first creates a backup with `pre-migrate` in its name. To roll back, stop the service, follow [Backup and restore](#backup-and-restore) to restore the pre-upgrade database, then start the old version.
-
-## Backup and restore
-
-**Recommended full backup:** stop the container or service, copy the entire data directory (including hidden files) to a different disk, then restart. `cinesail.db` holds accounts, favorites and progress. Include `plugins/` and `metadata/`; you can omit `cache/`. Keep your Compose file and `.env` separately. With the installer, back up all of `/etc/cinesail/` together with the data directory, preserving ownership and permissions. This does not back up the original media files.
-
-If migrating your library to a **fresh installation** on another machine, use the commands below to restore the old database and copy `plugins/` and `metadata/` while the service is stopped, with access for the `cinesail` user. Do not overwrite the new installation's `/etc/cinesail/managed-data` or `.cinesail-install-id` in the data directory; this pair identifies the data the installer is allowed to manage.
-
-Automatic backups contain **only the database** and live under `backups/` in the data directory. Copy them off that disk regularly. The console can back up the live database in **Settings → Backup & maintenance**. From the terminal, use `docker exec cinesail cinesail backup` or, for the installer, `sudo -u cinesail cinesail backup --data /var/lib/cinesail`.
-
-To restore a database, identify the desired backup first and replace `YOUR-BACKUP.db` below with its actual filename. If you customized the data directory, adjust the systemd paths too. The service must be stopped. The replaced database is kept as `cinesail.db.replaced-…`.
-
-**Docker (including Compose):** run a temporary maintenance container with the **same image and mounts**. If the original container used `--user`, add the same `--user` to `docker run` here.
-
-```bash
-docker stop cinesail && \
-docker run --rm --volumes-from cinesail "$(docker inspect --format '{{.Image}}' cinesail)" restore /data/backups/YOUR-BACKUP.db && \
-docker start cinesail
-```
-
-**Installer:**
-
-```bash
-sudo systemctl stop cinesail && \
-sudo -u cinesail cinesail restore /var/lib/cinesail/backups/YOUR-BACKUP.db --data /var/lib/cinesail && \
-sudo systemctl start cinesail
-```
-
-## HTTPS and domains
-
-An IP address and port are enough on a trusted LAN. Use HTTPS before sharing the site over the internet. Point your domain to the server, expose the proxy's ports 80/443, and restrict port 7245 to the local host or proxy. This `Caddyfile` assumes Caddy and CineSail are on the same host. Replace `video.example.com` with your own domain:
+**Caddy** (on the same host as CineSail; replace `video.example.com` with your domain):
 
 ```caddyfile
 video.example.com {
@@ -180,25 +235,138 @@ video.example.com {
 }
 ```
 
-Caddy obtains a certificate and forwards the client IP and protocol. For Nginx, use the [example configuration](deploy/nginx.conf.example) and replace the domain and certificate paths with your own. The example assumes Nginx receives requests directly from clients and disables buffering for video streams.
+**Nginx**: Start from [deploy/nginx.conf.example](deploy/nginx.conf.example) and substitute your domain and certificate paths (stream buffering is already disabled and long timeouts are configured).
 
-Serve from the root of a domain, not a subpath such as `/cinesail/`. Verify that **Settings → Network** shows the actual client IP and `https`. If the proxy runs elsewhere, trust only its actual address.
+> [!NOTE]
+> Serve CineSail at the root of a domain or subdomain (such as `https://video.example.com`); subpaths like `/cinesail/` are not supported. Afterward, verify that **Settings → Network** reports your real client IP and `https`. If the proxy runs on another host, add only that proxy's IP under Trusted Proxies.
 
-## FAQ
+---
 
-- **Forgot the administrator password?** Use `docker exec -it cinesail cinesail reset-password admin` or `sudo -u cinesail cinesail reset-password admin --data /var/lib/cinesail`. Substitute your actual username and data directory. Enter the new password twice; previous sessions are revoked.
-- **How do I enable hardware transcoding?** Map `/dev/dri` into the container for an Intel/AMD iGPU. A non-root container user also needs the host's numeric `render` group ID. NVIDIA requires the host driver, NVIDIA Container Toolkit and `--gpus all` (or `gpus: all` with Compose 2.30 or newer). The [Compose example](deploy/docker-compose.yml) includes both device configurations. Check detection in **Playback → Transcoding**. Software encoding is used if no hardware is available.
-- **Nothing appeared after scanning?** Check the category kind, directory, read permissions and that the files aren't empty. Use episode markers such as `S01E01`. Directories with `.nomedia` are skipped. Run a scan from the category in the console and read its messages.
-- **Remote video won't play?** Make sure the `.strm` URL still works and returns media. With a direct connection, the origin must allow the browser to access it; HTTPS pages cannot rely on an HTTP source that the browser blocks. For server-side forwarding, check the user's remote-media proxy permission and verify that the server can reach the source.
-- **New files not showing up?** For NFS, SMB or cloud mounts, enable the category's daily scan. If Linux reports an exhausted file-watch limit, run `sysctl fs.inotify.max_user_watches` on the host. If the value is below `524288` and you need more watches, set `fs.inotify.max_user_watches=524288` in `/etc/sysctl.d/99-cinesail.conf`, then run `sudo sysctl -p /etc/sysctl.d/99-cinesail.conf`. Do not lower an existing higher limit.
-- **Port in use or inaccessible from another device?** Change the host port as shown above (installer: `--port`), then use that port in the browser. Allow connections only from the network or addresses that need access; do not disable the whole firewall to troubleshoot.
+## Updates and Backups
+
+### Updating
+
+Back up first. **Never delete your data directory**, and never open an upgraded database directly with an older binary.
+
+| Method | Procedure |
+| --- | --- |
+| Docker Compose (public image) | Run `docker compose pull && docker compose up -d` in your Compose folder |
+| Docker Run (public image) | Run `docker pull ghcr.io/mmyysnd/cinesail:latest`, then `docker stop cinesail && docker rm cinesail`, and recreate with the same mounts |
+| Locally built image | Rebuild from the new source tree with the updated `VERSION`; run `docker compose up -d --pull never` or recreate your Docker Run container |
+| Linux installer | Run the update command below (add `--from-source` if compiling locally; uninstall via `sudo bash cinesail-install.sh --uninstall`) |
+
+```bash
+curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSail/main/deploy/install.sh && sudo bash cinesail-install.sh --update
+```
+
+If you pinned a version tag, update the tag before pulling. Whenever a release changes the database schema, CineSail automatically saves a `pre-migrate` backup first. To roll back, stop the service, restore that backup using the steps below, and start the older version.
+
+### Backup and Restore
+
+- **Full backup (recommended)**: Stop the container or service, copy the entire data directory (including hidden files) to a separate disk, then restart. `cinesail.db` stores accounts, favorites, and progress; keep `plugins/` and `metadata/` as well (`cache/` can be omitted). Back up `docker-compose.yml` and `.env` separately—or `/etc/cinesail/` paired with the data directory for systemd installs, preserving ownership and permissions. Original media files are not part of this backup.
+- **Online database backups**: Automatic backups under `backups/` contain **only the database**; copy them off-disk regularly. You can also trigger one live in **Settings → Backup & maintenance** or from the CLI:
+  - Docker: `docker exec cinesail cinesail backup`
+  - Installer: `sudo -u cinesail cinesail backup --data /var/lib/cinesail`
+- **Migrating to a fresh machine**: Restore the database using the commands below, then copy `plugins/` and `metadata/` while stopped with access for the `cinesail` user. Do **not** overwrite the new installation's `/etc/cinesail/managed-data` or `.cinesail-install-id`.
+
+Stop the service before restoring, and replace `YOUR-BACKUP.db` with the actual filename (the replaced file is kept as `cinesail.db.replaced-…`):
+
+**Docker (including Compose)** (pass the same `--user` flag if your main container uses one):
+
+```bash
+docker stop cinesail && \
+docker run --rm --volumes-from cinesail "$(docker inspect --format '{{.Image}}' cinesail)" restore /data/backups/YOUR-BACKUP.db && \
+docker start cinesail
+```
+
+**Linux installer** (adjust paths if you customized the data directory):
+
+```bash
+sudo systemctl stop cinesail && \
+sudo -u cinesail cinesail restore /var/lib/cinesail/backups/YOUR-BACKUP.db --data /var/lib/cinesail && \
+sudo systemctl start cinesail
+```
+
+---
 
 ## Plugins
 
-CineSail does not preinstall plugins. Trusted plugins can supply metadata, artwork, subtitles, source resolvers and player controls. Upload, configure and enable them in the console as needed. See the [plugin specification](docs/plugin-spec.md).
+CineSail ships with **no preinstalled plugins**. Upload, configure, and enable trusted plugins in `/console` whenever you want to extend the core experience:
 
-## Documentation and license
+- **Metadata & Artwork**: filename analysis overrides, online metadata scraping, and posters/backdrops (configurable and orderable per movie/series category)
+- **Playback & Subtitles**: custom `.strm` link resolvers, online subtitle search and download, and custom player UI controls
+- **Automation**: plugin-managed scheduled background tasks
 
-[Quick start](#quick-start) · [Media filenames](#media-filenames) · [Backup and restore](#backup-and-restore) · [Changelog](CHANGELOG.md)
+Server-side plugin code runs inside a constrained sandbox limited to hosts declared in its manifest. See the [Plugin Development Specification](docs/plugin-spec.md) to build your own.
 
-CineSail is licensed under the [MIT License](LICENSE). Third-party software in the image, including FFmpeg, is covered by its own licenses.
+---
+
+## FAQ
+
+<details>
+<summary><strong>Forgot the administrator password?</strong></summary>
+
+Reset it while the service is running; enter the new password twice and all existing sessions are revoked immediately (substitute your username and data path):
+
+```bash
+# Docker
+docker exec -it cinesail cinesail reset-password admin
+
+# Linux installer
+sudo -u cinesail cinesail reset-password admin --data /var/lib/cinesail
+```
+
+</details>
+
+<details>
+<summary><strong>How do I enable hardware transcoding (Intel / AMD / NVIDIA)?</strong></summary>
+
+- **Intel / AMD iGPU (VAAPI / Quick Sync)**: Map `/dev/dri` into the container. Non-root container users also need the host's numeric `render` group ID.
+- **NVIDIA (NVENC)**: Install the host NVIDIA driver and NVIDIA Container Toolkit, then pass `--gpus all` (or `gpus: all` in Compose 2.30+).
+
+Both configurations are included as commented examples in [deploy/docker-compose.yml](deploy/docker-compose.yml). Check hardware detection under **Playback → Transcoding** in `/console`; CineSail falls back to software encoding automatically if no hardware is available.
+
+</details>
+
+<details>
+<summary><strong>Nothing appeared after scanning?</strong></summary>
+
+Verify the category kind, directory path (Docker requires container paths), read/traverse permissions, and that media files are non-empty. Series episodes need markers such as `S01E01`, and folders containing `.nomedia` or `.ignore` are skipped. Run a manual scan on the category in `/console` and review its messages.
+
+</details>
+
+<details>
+<summary><strong>Remote <code>.strm</code> video won't play?</strong></summary>
+
+Ensure the `.strm` URL has not expired and serves a playable media stream rather than a web page. For direct browser playback, the origin must allow browser access and HTTPS pages cannot load HTTP sources blocked by mixed-content rules. To relay streams through CineSail, enable the user's **Remote media proxy** permission and confirm the server can reach the source.
+
+</details>
+
+<details>
+<summary><strong>New files aren't appearing automatically, or Linux reports exhausted file watches?</strong></summary>
+
+NFS, SMB, and cloud mounts rarely emit filesystem change events—enable **daily scheduled scans** on those categories. If Linux reports an exhausted watch limit, check `sysctl fs.inotify.max_user_watches` on the host; raise it only if it is currently below `524288` (never lower a higher existing limit):
+
+```bash
+echo 'fs.inotify.max_user_watches=524288' | sudo tee /etc/sysctl.d/99-cinesail.conf
+sudo sysctl -p /etc/sysctl.d/99-cinesail.conf
+```
+
+</details>
+
+<details>
+<summary><strong>Port already in use, or unreachable from other devices?</strong></summary>
+
+Change the host port (via `CINESAIL_PORT` in `.env`, the left side of `-p` in Docker Run, or `--port` in the installer) and connect using the new port. Allow traffic only from the networks or IPs that need access rather than disabling your firewall.
+
+</details>
+
+---
+
+<div align="center">
+
+[Changelog](CHANGELOG.md) · [Plugin Specification](docs/plugin-spec.md) · [Docker Image](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail) · [MIT License](LICENSE)
+
+<sub>CineSail is released under the MIT License. Third-party software bundled in the image, including FFmpeg, remains subject to its respective licenses.</sub>
+
+</div>

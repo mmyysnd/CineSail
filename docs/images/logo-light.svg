@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="tile-bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22242b"/>
+      <stop offset="52%" stop-color="#141519"/>
+      <stop offset="100%" stop-color="#0b0c0f"/>
+    </linearGradient>
+    <radialGradient id="gold-glow" cx="68" cy="62" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e9b872" stop-opacity="0.2"/>
+      <stop offset="55%" stop-color="#e9b872" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#e9b872" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile-sheen" x1="16" y1="8" x2="88" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="48%" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="tile-rim" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="sail-gold" x1="8.5" y1="4.2" x2="25" y2="27.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8deb0"/>
+      <stop offset="48%" stop-color="#e9b872"/>
+      <stop offset="100%" stop-color="#c98e3b"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="11" width="112" height="112" rx="28" fill="#0b0c0f" opacity="0.14"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#tile-bg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#gold-glow)"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#tile-sheen)"/>
+  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="27.25" stroke="url(#tile-rim)" stroke-width="1.5"/>
+
+  <g transform="translate(26.4 26.4) scale(2.35)">
+    <path
+      d="M8.5 4.2C15.6 5.1 23 9.7 26.6 15.6C20.6 16.4 14.3 20.1 8.5 27.8Z"
+      fill="url(#sail-gold)"
+      stroke="url(#sail-gold)"
+      stroke-width="2.4"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>

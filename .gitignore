@@ -41,9 +41,8 @@ __pycache__/
 !/docs/plugin-spec.md
 !/docs/images/
 /docs/images/*
-!/docs/images/home.jpg
-!/docs/images/player.jpg
-!/docs/images/console.jpg
+!/docs/images/logo-dark.svg
+!/docs/images/logo-light.svg
 
 # 本机工具与编辑器文件
 /.claude/
