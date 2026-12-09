@@ -699,7 +699,6 @@ func (m *Manager) syncDev(ctx context.Context) {
 		slog.Warn("plugin development directory is not readable", "err", err)
 		return
 	}
-	present := map[string]bool{}
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -714,11 +713,8 @@ func (m *Manager) syncDev(ctx context.Context) {
 			}
 		}
 		m.mu.RUnlock()
-		if known != nil {
-			present[known.id] = true
-			if known.stamp == stamp {
-				continue
-			}
+		if known != nil && known.stamp == stamp {
+			continue
 		}
 		pkg, err := ReadDir(dir)
 		if err != nil {
@@ -736,7 +732,6 @@ func (m *Manager) syncDev(ctx context.Context) {
 			continue
 		}
 		id := pkg.Manifest.ID
-		present[id] = true
 		m.mu.Lock()
 		r := m.plugins[id]
 		now := time.Now().Unix()

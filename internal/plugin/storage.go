@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -188,7 +189,7 @@ func (m *Manager) libraryList(ctx context.Context, q libraryQuery) ([]*LibraryIt
 		where, args = append(where, "library_id=?"), append(args, q.LibraryID)
 	}
 	if q.Type != "" {
-		if !containsString([]string{"movie", "series", "episode", "video"}, q.Type) {
+		if !slices.Contains([]string{"movie", "series", "episode", "video"}, q.Type) {
 			return nil, 0, &storageError{"E_INVALID", "unknown item type"}
 		}
 		where, args = append(where, "type=?"), append(args, q.Type)
@@ -379,16 +380,8 @@ func (m *Manager) Get(id string) (Full, error) {
 			full.Network = append(full.Network, NetworkRule{Kind: "any"})
 		case strings.HasPrefix(rule, "config:"):
 			key := strings.TrimPrefix(rule, "config:")
-			entry := NetworkRule{Kind: "config", Key: key}
-			if value, _ := r.manifest.Effective(config)[key].(string); value != "" {
-				if !strings.Contains(value, "://") {
-					value = "http://" + value
-				}
-				if parsed, err := url.Parse(value); err == nil {
-					entry.Host = parsed.Hostname()
-				}
-			}
-			full.Network = append(full.Network, entry)
+			value, _ := r.manifest.Effective(config)[key].(string)
+			full.Network = append(full.Network, NetworkRule{Kind: "config", Key: key, Host: configuredHost(value)})
 		case strings.HasPrefix(rule, "*."):
 			full.Network = append(full.Network, NetworkRule{Kind: "wildcard", Host: rule})
 		default:

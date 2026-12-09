@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/mmyysnd/CineSail/internal/auth"
@@ -55,28 +56,19 @@ var (
 	knownAudio      = []string{"aac", "mp3", "opus", "flac", "ac3", "eac3"}
 )
 
-func known(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
-}
-
 // Normalize 把浏览器上报的内容归纳成服务端认识的那几样：统一小写、去掉重复与不认识的项，
 // 位深只认 8 与 10。上报的是别人的输入，这里不信任它的形状。没有上报分辨率上限时不限制。
 func (c Capabilities) Normalize() Capabilities {
 	out := Capabilities{Containers: []string{}, Video: []VideoCap{}, Audio: []string{}}
 	for _, name := range c.Containers {
 		name = strings.ToLower(strings.TrimSpace(name))
-		if known(knownContainers, name) && !known(out.Containers, name) {
+		if slices.Contains(knownContainers, name) && !slices.Contains(out.Containers, name) {
 			out.Containers = append(out.Containers, name)
 		}
 	}
 	for _, v := range c.Video {
 		v.Codec = strings.ToLower(strings.TrimSpace(v.Codec))
-		if !known(knownVideo, v.Codec) {
+		if !slices.Contains(knownVideo, v.Codec) {
 			continue
 		}
 		if v.MaxBitDepth >= 10 {
@@ -103,7 +95,7 @@ func (c Capabilities) Normalize() Capabilities {
 	}
 	for _, name := range c.Audio {
 		name = strings.ToLower(strings.TrimSpace(name))
-		if known(knownAudio, name) && !known(out.Audio, name) {
+		if slices.Contains(knownAudio, name) && !slices.Contains(out.Audio, name) {
 			out.Audio = append(out.Audio, name)
 		}
 	}
@@ -116,7 +108,7 @@ func (c Capabilities) Normalize() Capabilities {
 	return out
 }
 
-func (c Capabilities) container(name string) bool { return known(c.Containers, name) }
+func (c Capabilities) container(name string) bool { return slices.Contains(c.Containers, name) }
 
 func (c Capabilities) video(codec string) (VideoCap, bool) {
 	for _, v := range c.Video {
@@ -202,7 +194,7 @@ func required(src Source, caps Capabilities, policy auth.Policy, choice Choice) 
 	webm := src.Container == "webm"
 	needVideo := !videoPlayable(src, caps) || choice.GraphicSubtitle
 	// VP9、VP8 只能在 WebM 里直接播放；其余不能原样复制的编码都要重新编码。
-	if src.VideoCodec != "" && !known(copyableVideo, src.VideoCodec) && !webm {
+	if src.VideoCodec != "" && !slices.Contains(copyableVideo, src.VideoCodec) && !webm {
 		needVideo = true
 	}
 	if height, lower := qualityHeights[choice.Quality]; lower && (src.Height == 0 || src.Height > height) {
@@ -221,15 +213,15 @@ func required(src Source, caps Capabilities, policy auth.Policy, choice Choice) 
 		return Video
 	}
 
-	needAudio := src.AudioCodec != "" && !known(caps.Audio, src.AudioCodec)
-	if src.AudioCodec != "" && !known(copyableAudio, src.AudioCodec) && !webm {
+	needAudio := src.AudioCodec != "" && !slices.Contains(caps.Audio, src.AudioCodec)
+	if src.AudioCodec != "" && !slices.Contains(copyableAudio, src.AudioCodec) && !webm {
 		needAudio = true
 	}
 	if choice.HasFailed && choice.FailedMode == Remux {
 		needAudio = true
 	}
 	if needAudio {
-		if src.VideoCodec != "" && !known(copyableVideo, src.VideoCodec) {
+		if src.VideoCodec != "" && !slices.Contains(copyableVideo, src.VideoCodec) {
 			return Video
 		}
 		return Audio
@@ -258,10 +250,10 @@ func required(src Source, caps Capabilities, policy auth.Policy, choice Choice) 
 		needRemux = true
 	}
 	if needRemux {
-		if src.VideoCodec != "" && !known(copyableVideo, src.VideoCodec) {
+		if src.VideoCodec != "" && !slices.Contains(copyableVideo, src.VideoCodec) {
 			return Video
 		}
-		if src.AudioCodec != "" && !known(copyableAudio, src.AudioCodec) {
+		if src.AudioCodec != "" && !slices.Contains(copyableAudio, src.AudioCodec) {
 			return Audio
 		}
 		return Remux

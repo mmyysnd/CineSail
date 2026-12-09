@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -143,9 +143,7 @@ func (s *Service) useResolved(src *source, file *library.PlayFile, entry resolve
 	src.remote, src.target, src.headers = true, entry.result.URL, entry.result.Headers
 	file.TargetKind = resolvedKind(entry.result)
 	if info := entry.info; info != nil {
-		file.Container, file.VideoCodec, file.BitDepth, file.HDR = info.Container, info.VideoCodec, info.BitDepth, info.HDR
-		file.DurationMs, file.Width, file.Height, file.FPS, file.Bitrate = info.DurationMs, info.Width, info.Height, info.FPS, info.Bitrate
-		file.AudioCodec, file.Channels, file.Streams, file.Probed = info.AudioCodec, info.AudioChannels, info.Streams, true
+		applyProbeInfo(file, *info)
 	}
 	if file.Container == "" {
 		file.Container = entry.result.Container
@@ -157,13 +155,8 @@ func (s *Service) useResolved(src *source, file *library.PlayFile, entry resolve
 
 // headerLines 把解析插件要求的请求头写成 FFmpeg 的 -headers 参数。
 func headerLines(headers map[string]string) string {
-	names := make([]string, 0, len(headers))
-	for name := range headers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	var b strings.Builder
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
 		b.WriteString(name + ": " + headers[name] + "\r\n")
 	}
 	return b.String()
@@ -208,9 +201,7 @@ func (s *Service) emit(name string, sess *session, extra map[string]any) {
 	if sess.owner.UserID != 0 {
 		data["userId"] = sess.owner.UserID
 	}
-	for key, value := range extra {
-		data[key] = value
-	}
+	maps.Copy(data, extra)
 	s.Plugins.Emit(name, data)
 }
 
@@ -336,9 +327,7 @@ func (s *Service) DownloadSubtitle(ctx context.Context, owner Owner, id, key str
 	if sess := s.sessions[id]; sess != nil && sess.src.fileID == src.fileID {
 		// 会话里的字幕表可能正被流请求读着：换一张新表，不改旧的。
 		next := make(map[string]library.PlaySubtitle, len(sess.src.subtitles)+1)
-		for existing, value := range sess.src.subtitles {
-			next[existing] = value
-		}
+		maps.Copy(next, sess.src.subtitles)
 		next[ref] = sub
 		sess.src.subtitles = next
 	}

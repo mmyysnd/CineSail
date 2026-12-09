@@ -2,6 +2,8 @@ package auth
 
 import (
 	"encoding/json"
+	"slices"
+
 	"github.com/mmyysnd/CineSail/internal/settings"
 )
 
@@ -48,10 +50,5 @@ func (p Policy) CanSeeLibrary(id int64) bool {
 	if json.Unmarshal(p.Libraries, &ids) != nil {
 		return false
 	}
-	for _, value := range ids {
-		if value == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ids, id)
 }

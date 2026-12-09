@@ -426,10 +426,8 @@ func (u *unit) invoke(ctx context.Context, kind string, path []string, args ...a
 	}
 	if err := run(); err != nil {
 		var failure *CallError
-		var ce *CallError
-		if errors.As(err, &ce) {
-			reusable = ce.Code == "too_large"
-			failure = ce
+		if errors.As(err, &failure) {
+			reusable = failure.Code == "too_large"
 		} else {
 			failure = inst.describe(err, callCtx)
 			// 抛出普通错误的实例可以继续用；被中断或栈溢出的丢弃重建。

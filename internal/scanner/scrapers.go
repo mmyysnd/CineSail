@@ -97,12 +97,7 @@ func (e *Engine) startEnrichLocked(ctx context.Context, job enrichJob) (context.
 func (e *Engine) endEnrich(run *enrichRun) {
 	run.cancel()
 	e.enrichMu.Lock()
-	for i, other := range e.enrichRuns {
-		if other == run {
-			e.enrichRuns = append(e.enrichRuns[:i], e.enrichRuns[i+1:]...)
-			break
-		}
-	}
+	e.enrichRuns = slices.DeleteFunc(e.enrichRuns, func(other *enrichRun) bool { return other == run })
 	if run.library != 0 {
 		e.settleScrapeLocked(run.library)
 	}
@@ -143,13 +138,7 @@ func (e *Engine) settleScrapeLocked(library int64) {
 // 被取消的那个条目不留下任何记录（见 enrichOne），以后的补资料会重新问它。
 func (e *Engine) stopEnrich(ctx context.Context, library int64) error {
 	e.enrichMu.Lock()
-	kept := make([]enrichJob, 0, len(e.enrichJobs))
-	for _, job := range e.enrichJobs {
-		if job.library != library {
-			kept = append(kept, job)
-		}
-	}
-	e.enrichJobs = kept
+	e.enrichJobs = slices.DeleteFunc(e.enrichJobs, func(job enrichJob) bool { return job.library == library })
 	stopping := []*enrichRun{}
 	for _, run := range e.enrichRuns {
 		if run.library == library {
@@ -223,11 +212,7 @@ func (e *Engine) resetPluginData(ctx context.Context, libraryID int64, seen map[
 	removed := []string{}
 	for start := 0; start < len(ids); start += 100 {
 		chunk := ids[start:min(len(ids), start+100)]
-		marks, args := make([]string, len(chunk)), make([]any, len(chunk))
-		for i, id := range chunk {
-			marks[i], args[i] = "?", id
-		}
-		list := strings.Join(marks, ",")
+		list, args := idPlaceholders(chunk)
 		tx, err := e.database.Write.BeginTx(ctx, nil)
 		if err != nil {
 			return err

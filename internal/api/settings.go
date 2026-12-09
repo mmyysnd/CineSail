@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,24 +124,22 @@ func (s *Server) applySettings(w http.ResponseWriter, r *http.Request, values ma
 	seen := map[string]bool{}
 	sections := []string{}
 	for _, key := range changed {
-		switch key {
-		case "access.guest":
+		if key == "access.guest" {
 			// 访客观看的开关单独记一条，写明是开了还是关了。
 			s.record(r.Context(), "info", "guest.changed", map[string]any{"enabled": s.Settings.GetBool("access.guest")}, actor(r))
-		case "guest.policy":
-			if !seen["guest"] {
-				seen["guest"] = true
-				sections = append(sections, "guest")
-			}
-		default:
-			if section := editableSettings[key]; section != "" && !seen[section] {
-				seen[section] = true
-				sections = append(sections, section)
-			}
+			continue
+		}
+		section := editableSettings[key]
+		if key == "guest.policy" {
+			section = "guest"
+		}
+		if section != "" && !seen[section] {
+			seen[section] = true
+			sections = append(sections, section)
 		}
 	}
 	if len(sections) > 0 {
-		sort.Strings(sections)
+		slices.Sort(sections)
 		s.record(r.Context(), "info", "settings.changed", map[string]any{"sections": sections}, actor(r))
 	}
 	return true

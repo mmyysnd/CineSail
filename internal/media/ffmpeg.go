@@ -14,15 +14,30 @@ import (
 // jellyfinDir 是 jellyfin-ffmpeg 安装包的固定位置（Docker 镜像与安装脚本都用它）。
 const jellyfinDir = "/usr/lib/jellyfin-ffmpeg"
 
+func exeName(base string) string {
+	if runtime.GOOS == "windows" {
+		return base + ".exe"
+	}
+	return base
+}
+
+func findBinary(base string, candidates ...string) string {
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
+			return c
+		}
+	}
+	if p, err := exec.LookPath(base); err == nil {
+		return p
+	}
+	return ""
+}
+
 // FindFFmpeg 返回 ffmpeg 可执行文件的路径。
 // 查找顺序：configured（目录或可执行文件）→ jellyfin-ffmpeg 目录 → 程序同目录 → PATH。
 // 找不到时返回空字符串；程序仍可启动，只是需要 FFmpeg 的功能不可用。
 func FindFFmpeg(configured string) string {
-	name := "ffmpeg"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-
+	name := exeName("ffmpeg")
 	var candidates []string
 	if configured != "" {
 		if info, err := os.Stat(configured); err == nil && info.IsDir() {
@@ -35,15 +50,7 @@ func FindFFmpeg(configured string) string {
 	if exe, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Join(filepath.Dir(exe), name))
 	}
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && !info.IsDir() {
-			return c
-		}
-	}
-	if p, err := exec.LookPath("ffmpeg"); err == nil {
-		return p
-	}
-	return ""
+	return findBinary("ffmpeg", candidates...)
 }
 
 // FFmpegVersion 运行 `ffmpeg -version` 并返回版本号（如 "7.1" 或 "7.1.1-Jellyfin"）。

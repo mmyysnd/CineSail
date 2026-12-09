@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/mmyysnd/CineSail/internal/db"
@@ -56,10 +55,6 @@ func InsertSession(ctx context.Context, tx *db.WriteTx, session *Session) error 
 	return err
 }
 
-// CreateSession 为已确认的账户创建服务端会话。
-func (s *Service) CreateSession(ctx context.Context, userID int64, remember bool, ip, ua string) (*Session, error) {
-	return s.createSession(ctx, userID, remember, ip, ua, "")
-}
 func (s *Service) createSession(ctx context.Context, userID int64, remember bool, ip, ua, expectedHash string) (*Session, error) {
 	session, err := NewSession(userID, remember, s.settings.GetInt("access.session_days"), ip, ua)
 	if err != nil {
@@ -131,27 +126,30 @@ func SessionFromRequest(r *http.Request) *Session {
 func (s *Service) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity := httpx.Identity{CanBrowse: s.settings.GetBool("access.guest")}
+		asGuest := func(clearCookie bool) {
+			if clearCookie {
+				ClearSessionCookie(w, r)
+			}
+			next.ServeHTTP(w, httpx.WithIdentity(r, identity))
+		}
 		cookie, err := r.Cookie("cs_session")
 		if err != nil {
-			next.ServeHTTP(w, httpx.WithIdentity(r, identity))
+			asGuest(false)
 			return
 		}
 		if len(cookie.Value) != 64 {
-			ClearSessionCookie(w, r)
-			next.ServeHTTP(w, httpx.WithIdentity(r, identity))
+			asGuest(true)
 			return
 		}
 		if _, err = hex.DecodeString(cookie.Value); err != nil {
-			ClearSessionCookie(w, r)
-			next.ServeHTTP(w, httpx.WithIdentity(r, identity))
+			asGuest(true)
 			return
 		}
 		session := &Session{ID: tokenHash(cookie.Value), Token: cookie.Value}
 		var created, expires, seen int64
 		err = s.database.Read.QueryRowContext(r.Context(), "SELECT user_id,persistent,created_at,expires_at,last_seen_at FROM sessions WHERE id=?", session.ID).Scan(&session.UserID, &session.Persistent, &created, &expires, &seen)
 		if errors.Is(err, sql.ErrNoRows) {
-			ClearSessionCookie(w, r)
-			next.ServeHTTP(w, httpx.WithIdentity(r, identity))
+			asGuest(true)
 			return
 		}
 		if err != nil {
@@ -164,14 +162,12 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		session.LastSeenAt = time.Unix(seen, 0)
 		if !now.Before(session.ExpiresAt) {
 			_ = s.Logout(r.Context(), session.ID)
-			ClearSessionCookie(w, r)
-			next.ServeHTTP(w, httpx.WithIdentity(r, identity))
+			asGuest(true)
 			return
 		}
 		user, err := s.User(r.Context(), session.UserID)
 		if errors.Is(err, sql.ErrNoRows) {
-			ClearSessionCookie(w, r)
-			next.ServeHTTP(w, httpx.WithIdentity(r, identity))
+			asGuest(true)
 			return
 		}
 		if err != nil {
@@ -184,28 +180,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			httpx.ErrorResponse(w, failure(401, "account_disabled"))
 			return
 		}
-		ttl := 24 * time.Hour
-		if session.Persistent {
-			days := s.settings.GetInt("access.session_days")
-			if days > 0 {
-				ttl = time.Duration(days) * 24 * time.Hour
-			} else {
-				session.Persistent = false
-			}
-		}
-		if session.ExpiresAt.Sub(now) < ttl/2 {
-			session.ExpiresAt = now.Add(ttl)
-			_, err = s.database.Write.ExecContext(r.Context(), "UPDATE sessions SET expires_at=?,persistent=?,last_seen_at=? WHERE id=?", session.ExpiresAt.Unix(), session.Persistent, now.Unix(), session.ID)
-			if err == nil {
-				SetSessionCookie(w, r, session)
-			}
-		} else if now.Sub(session.LastSeenAt) >= 5*time.Minute {
-			_, err = s.database.Write.ExecContext(r.Context(), "UPDATE sessions SET last_seen_at=? WHERE id=? AND last_seen_at<=?", now.Unix(), session.ID, now.Add(-5*time.Minute).Unix())
-			if err == nil {
-				_, err = s.database.Write.ExecContext(r.Context(), "UPDATE users SET last_active_at=? WHERE id=?", now.Unix(), user.ID)
-			}
-		}
-		if err != nil {
+		if err = s.refreshSession(w, r, session, user.ID, now); err != nil {
 			httpx.ErrorResponse(w, fmt.Errorf("refresh session: %w", err))
 			return
 		}
@@ -217,5 +192,29 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// SessionID 从一个已验证的令牌得到存储标识，供受控 CLI 与测试使用。
-func SessionID(token string) string { return tokenHash(strings.TrimSpace(token)) }
+func (s *Service) refreshSession(w http.ResponseWriter, r *http.Request, session *Session, userID int64, now time.Time) error {
+	ttl := 24 * time.Hour
+	if session.Persistent {
+		if days := s.settings.GetInt("access.session_days"); days > 0 {
+			ttl = time.Duration(days) * 24 * time.Hour
+		} else {
+			session.Persistent = false
+		}
+	}
+	if session.ExpiresAt.Sub(now) < ttl/2 {
+		session.ExpiresAt = now.Add(ttl)
+		if _, err := s.database.Write.ExecContext(r.Context(), "UPDATE sessions SET expires_at=?,persistent=?,last_seen_at=? WHERE id=?", session.ExpiresAt.Unix(), session.Persistent, now.Unix(), session.ID); err != nil {
+			return err
+		}
+		SetSessionCookie(w, r, session)
+		return nil
+	}
+	if now.Sub(session.LastSeenAt) < 5*time.Minute {
+		return nil
+	}
+	if _, err := s.database.Write.ExecContext(r.Context(), "UPDATE sessions SET last_seen_at=? WHERE id=? AND last_seen_at<=?", now.Unix(), session.ID, now.Add(-5*time.Minute).Unix()); err != nil {
+		return err
+	}
+	_, err := s.database.Write.ExecContext(r.Context(), "UPDATE users SET last_active_at=? WHERE id=?", now.Unix(), userID)
+	return err
+}

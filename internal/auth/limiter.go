@@ -40,15 +40,18 @@ func (l *Limiter) entry(key string, now time.Time) (attempt, bool) {
 	}
 	return item, found || len(l.entries) < maxLimiterEntries
 }
+func ceilSeconds(d time.Duration, floor int) int {
+	return max(floor, int(math.Ceil(d.Seconds())))
+}
 func (l *Limiter) blocked(key string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
 	item, room := l.entry(key, now)
 	if !room {
-		return max(1, int(math.Ceil(l.nextSweep.Sub(now).Seconds())))
+		return ceilSeconds(l.nextSweep.Sub(now), 1)
 	}
-	return max(0, int(math.Ceil(item.blockedUntil.Sub(now).Seconds())))
+	return ceilSeconds(item.blockedUntil.Sub(now), 0)
 }
 func (l *Limiter) failure(key string) bool {
 	l.mu.Lock()
@@ -79,13 +82,13 @@ func (l *Limiter) Allow(key string, limit int, window time.Duration) int {
 	now := l.now()
 	item, room := l.entry(key, now)
 	if !room {
-		return max(1, int(math.Ceil(l.nextSweep.Sub(now).Seconds())))
+		return ceilSeconds(l.nextSweep.Sub(now), 1)
 	}
 	if item.expires.IsZero() {
 		item.expires = now.Add(window)
 	}
 	if item.count >= limit {
-		return max(1, int(math.Ceil(item.expires.Sub(now).Seconds())))
+		return ceilSeconds(item.expires.Sub(now), 1)
 	}
 	item.count++
 	l.entries[key] = item

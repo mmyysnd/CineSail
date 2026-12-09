@@ -148,7 +148,7 @@ func TestSessionRevocationAndLivePermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.CreateSession(ctx, id, false, "192.0.2.2", "")
+	second, err := s.createSession(ctx, id, false, "192.0.2.2", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,11 +194,12 @@ func TestSessionRevocationAndLivePermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SetDisabled(ctx, 999, id, true); code(err) != "last_admin" {
+	disable := true
+	if _, err = s.UpdateAccount(ctx, 999, id, AccountPatch{Disabled: &disable}); code(err) != "last_admin" {
 		t.Fatal("last admin", err)
 	}
 	addUser(t, database, "OtherAdmin", "admin")
-	if err = s.SetDisabled(ctx, 999, id, true); err != nil {
+	if _, err = s.UpdateAccount(ctx, 999, id, AccountPatch{Disabled: &disable}); err != nil {
 		t.Fatal(err)
 	}
 	if identityFor(t, s, session).UserID != 0 {
@@ -236,12 +237,22 @@ func TestTemporaryPasswordAndAdminProtection(t *testing.T) {
 	s, database, _ := serviceFixture(t)
 	ctx := context.Background()
 	id := addUser(t, database, "Admin", "admin")
-	for _, operation := range []func() error{func() error { return s.DeleteUser(ctx, id, id) }, func() error { return s.SetDisabled(ctx, id, id, true) }, func() error { return s.SetRole(ctx, id, id, "user") }} {
+	disable := true
+	userRole := "user"
+	for _, operation := range []func() error{
+		func() error { return s.DeleteUser(ctx, id, id) },
+		func() error { _, err := s.UpdateAccount(ctx, id, id, AccountPatch{Disabled: &disable}); return err },
+		func() error { _, err := s.UpdateAccount(ctx, id, id, AccountPatch{Role: &userRole}); return err },
+	} {
 		if code(operation()) != "self_protected" {
 			t.Fatal("self mutation allowed")
 		}
 	}
-	for _, operation := range []func() error{func() error { return s.DeleteUser(ctx, 99, id) }, func() error { return s.SetDisabled(ctx, 99, id, true) }, func() error { return s.SetRole(ctx, 99, id, "user") }} {
+	for _, operation := range []func() error{
+		func() error { return s.DeleteUser(ctx, 99, id) },
+		func() error { _, err := s.UpdateAccount(ctx, 99, id, AccountPatch{Disabled: &disable}); return err },
+		func() error { _, err := s.UpdateAccount(ctx, 99, id, AccountPatch{Role: &userRole}); return err },
+	} {
 		if code(operation()) != "last_admin" {
 			t.Fatal("lost last admin")
 		}
@@ -336,7 +347,8 @@ func TestAdminPlaybackPolicyApplies(t *testing.T) {
 	s, database, _ := serviceFixture(t)
 	ctx := context.Background()
 	id := addUser(t, database, "Admin", "admin")
-	if err := s.SetPolicy(ctx, id, Policy{Remux: true, Proxy: true, MaxStreams: 2, Libraries: json.RawMessage(`[3]`)}); err != nil {
+	policy := Policy{Remux: true, Proxy: true, MaxStreams: 2, Libraries: json.RawMessage(`[3]`)}
+	if _, err := s.UpdateAccount(ctx, id, id, AccountPatch{Policy: &policy}); err != nil {
 		t.Fatal(err)
 	}
 	user, err := s.User(ctx, id)

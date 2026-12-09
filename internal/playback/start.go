@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -161,7 +162,11 @@ func engineUnavailable(need Mode) error {
 	return &httpx.APIError{Status: 503, Code: "ffmpeg_missing", Message: "this playback needs server-side processing that is not available", Detail: map[string]any{"need": need.String()}}
 }
 
-var qualities = []string{"", "auto", "original", "1080p", "720p", "480p"}
+var (
+	qualities             = []string{"", "auto", "original", "1080p", "720p", "480p"}
+	directRemoteContainer = []string{"mp4", "webm"}
+	graphicSubtitleCodecs = []string{"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "pgssub", "dvdsub", "dvbsub"}
+)
 
 // plan 是一次决策的全部结果，据此建立或更新会话。
 type plan struct {
@@ -174,14 +179,14 @@ type plan struct {
 
 // Start 建立一个播放会话。条目不可见与不存在一样是 404。
 func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (info Info, resultErr error) {
-	if req.ItemID <= 0 || req.VersionID < 0 || !known(qualities, req.Quality) || len(req.Subtitle) > 64 {
+	if req.ItemID <= 0 || req.VersionID < 0 || !slices.Contains(qualities, req.Quality) || len(req.Subtitle) > 64 {
 		return Info{}, badRequest("invalid playback request")
 	}
 	if req.StartMs != nil && (*req.StartMs < 0 || *req.StartMs > maxPositionMs) {
 		return Info{}, badRequest("invalid start position")
 	}
 	choice := Choice{Quality: req.Quality}
-	if choice.Quality == "" && caller.Policy.VideoTranscode && known(qualities, req.Prefs.Quality) {
+	if choice.Quality == "" && caller.Policy.VideoTranscode && slices.Contains(qualities, req.Prefs.Quality) {
 		choice.Quality = req.Prefs.Quality
 	}
 	if req.FailedMode != "" {
@@ -262,7 +267,7 @@ func (s *Service) Start(ctx context.Context, caller Caller, req StartRequest) (i
 
 // Switch 在同一个会话里更换版本、音轨、字幕或画质：重新决策并返回新的流地址。决策不通过时会话保持原样。
 func (s *Service) Switch(ctx context.Context, caller Caller, id string, req SwitchRequest) (info Info, resultErr error) {
-	if req.VersionID < 0 || !known(qualities, req.Quality) || len(req.Subtitle) > 64 || req.PositionMs < 0 || req.PositionMs > maxPositionMs {
+	if req.VersionID < 0 || !slices.Contains(qualities, req.Quality) || len(req.Subtitle) > 64 || req.PositionMs < 0 || req.PositionMs > maxPositionMs {
 		return Info{}, badRequest("invalid playback request")
 	}
 	s.mu.Lock()
@@ -585,7 +590,7 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 			facts.Container = containerFromName(parsed.Path)
 		}
 		// 认不出的扩展名不代表播不了：远端片源先按能直接播放来试。
-		if !known([]string{"mp4", "webm"}, facts.Container) {
+		if !slices.Contains(directRemoteContainer, facts.Container) {
 			facts.Container = ""
 		}
 	}
@@ -634,7 +639,7 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	info.Subtitles.Tracks = []SubtitleInfo{}
 	graphic := map[string]bool{}
 	for _, stream := range file.Streams {
-		if stream.Type == "subtitle" && !(src.remote && stream.Text) && (stream.Text || known([]string{"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "pgssub", "dvdsub", "dvbsub"}, stream.Codec)) {
+		if stream.Type == "subtitle" && !(src.remote && stream.Text) && (stream.Text || slices.Contains(graphicSubtitleCodecs, stream.Codec)) {
 			ref := "e:" + strconv.Itoa(stream.Index)
 			graphic[ref] = !stream.Text
 			if stream.Text && s.prober != nil && s.prober.FFmpeg != "" {
@@ -852,7 +857,7 @@ func contentType(container string) string {
 	return "application/octet-stream"
 }
 
-// reachable 用一次很小的范围请求确认远端地址还通不通。地址来自服务端保存的 .strm，不来自浏览器。
+// remoteRange 用一次很小的范围请求确认远端地址是否可达及是否支持按范围读取。地址来自服务端保存的 .strm，不来自浏览器。
 func (s *Service) remoteRange(ctx context.Context, src source) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -899,9 +904,13 @@ func (s *Service) probeRemote(ctx context.Context, file *library.PlayFile) error
 		return result, err
 	})
 	if err == nil && info.VideoCodec != "" {
-		file.Container, file.VideoCodec, file.BitDepth, file.HDR = info.Container, info.VideoCodec, info.BitDepth, info.HDR
-		file.DurationMs, file.Width, file.Height, file.FPS, file.Bitrate = info.DurationMs, info.Width, info.Height, info.FPS, info.Bitrate
-		file.AudioCodec, file.Channels, file.Streams, file.Probed = info.AudioCodec, info.AudioChannels, info.Streams, true
+		applyProbeInfo(file, info)
 	}
 	return err
+}
+
+func applyProbeInfo(file *library.PlayFile, info media.Info) {
+	file.Container, file.VideoCodec, file.BitDepth, file.HDR = info.Container, info.VideoCodec, info.BitDepth, info.HDR
+	file.DurationMs, file.Width, file.Height, file.FPS, file.Bitrate = info.DurationMs, info.Width, info.Height, info.FPS, info.Bitrate
+	file.AudioCodec, file.Channels, file.Streams, file.Probed = info.AudioCodec, info.AudioChannels, info.Streams, true
 }

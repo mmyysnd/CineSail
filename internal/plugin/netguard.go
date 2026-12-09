@@ -84,6 +84,22 @@ func guardedTransport() *http.Transport {
 	}
 }
 
+// configuredHost 从管理员填写的配置项里取出主机名（没写协议时按 http:// 补齐）。
+func configuredHost(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	if !strings.Contains(value, "://") {
+		value = "http://" + value
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
+}
+
 // allowance 判断一个地址是否在插件的联网许可之内，并说明它是否可以是内网地址
 // （只有管理员亲手填进配置项的地址可以）。
 func (u *unit) allowance(target *url.URL) (allowed, private bool) {
@@ -97,11 +113,7 @@ func (u *unit) allowance(target *url.URL) (allowed, private bool) {
 	for _, rule := range u.manifest.Permissions.Network {
 		if key, ok := strings.CutPrefix(rule, "config:"); ok {
 			value, _ := u.config[key].(string)
-			if !strings.Contains(value, "://") {
-				value = "http://" + value
-			}
-			configured, err := url.Parse(strings.TrimSpace(value))
-			if err == nil && configured.Hostname() != "" && strings.EqualFold(strings.TrimSuffix(configured.Hostname(), "."), host) {
+			if configured := configuredHost(value); configured != "" && strings.EqualFold(strings.TrimSuffix(configured, "."), host) {
 				return true, true
 			}
 			continue

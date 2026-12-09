@@ -49,7 +49,7 @@ func OutputSize(spec Spec) (width, height int) {
 	return max(2, 2*int(math.Floor(float64(spec.Width)*ratio/2+1e-9))), max(2, 2*int(math.Floor(float64(spec.Height)*ratio/2+1e-9)))
 }
 
-func encodingRate(spec Spec) string {
+func videoBitrate(spec Spec) int64 {
 	_, rate := qualityLimit(spec)
 	if spec.Bitrate > 0 {
 		rate = min(rate, spec.Bitrate)
@@ -57,7 +57,7 @@ func encodingRate(spec Spec) string {
 	if spec.MaxBitrateKbps > 0 {
 		rate = min(rate, int64(spec.MaxBitrateKbps)*1000)
 	}
-	return strconv.FormatInt(rate, 10)
+	return rate
 }
 
 func scaleDimensions(spec Spec) string {
@@ -74,8 +74,8 @@ func scaleDimensions(spec Spec) string {
 }
 
 func encodeVideo(spec Spec, device hardwareDevice, seekMs int64) []string {
-	rate := encodingRate(spec)
-	bitrate, _ := strconv.ParseInt(rate, 10, 64)
+	bitrate := videoBitrate(spec)
+	rate := strconv.FormatInt(bitrate, 10)
 	fps := spec.FPS
 	if fps <= 0 || math.IsNaN(fps) || math.IsInf(fps, 0) {
 		fps = 60

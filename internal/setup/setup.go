@@ -68,69 +68,7 @@ func (s *Service) Complete(ctx context.Context, req Request, ip, ua string) (*au
 	if done {
 		return nil, closed()
 	}
-	req.Admin.Username = strings.TrimSpace(req.Admin.Username)
-	fields := map[string]string{}
-	for key, value := range auth.ValidateCredentials(req.Admin.Username, req.Admin.Password) {
-		fields["admin."+key] = value
-	}
-	if req.Language != "zh-CN" && req.Language != "en" {
-		fields["language"] = "invalid"
-	}
-	if req.Theme != "auto" && req.Theme != "dark" && req.Theme != "light" {
-		fields["theme"] = "invalid"
-	}
-	if req.Library != nil {
-		l := req.Library
-		l.Name = strings.TrimSpace(l.Name)
-		if utf8.RuneCountInString(l.Name) < 1 || utf8.RuneCountInString(l.Name) > 80 {
-			fields["library.name"] = "invalid"
-		}
-		if l.Kind != "movie" && l.Kind != "series" && l.Kind != "video" {
-			fields["library.kind"] = "invalid"
-		}
-		if len(l.Folders) == 0 || len(l.Folders) > 32 {
-			fields["library.folders"] = "invalid"
-		}
-		seen := map[string]bool{}
-		for i, p := range l.Folders {
-			clean, e := cleanPath(p)
-			if e != nil {
-				fields["library.folders"] = "invalid"
-				break
-			}
-			check, e := CheckPath(ctx, clean)
-			if e != nil || !check.Readable || !check.IsDir {
-				fields["library.folders"] = "unreadable"
-				break
-			}
-			resolved, e := filepath.EvalSymlinks(clean)
-			if e != nil {
-				fields["library.folders"] = "unreadable"
-				break
-			}
-			clean = resolved
-			for _, previous := range l.Folders[:i] {
-				if overlaps(clean, previous) {
-					fields["library.folders"] = "overlap"
-				}
-			}
-			for _, protected := range s.ProtectedDirs {
-				if overlaps(clean, protected) {
-					fields["library.folders"] = "overlaps_data"
-				}
-			}
-			key := clean
-			if runtime.GOOS == "windows" {
-				key = strings.ToLower(key)
-			}
-			if seen[key] {
-				fields["library.folders"] = "duplicate"
-			}
-			seen[key] = true
-			l.Folders[i] = clean
-		}
-	}
-	if len(fields) > 0 {
+	if fields := s.validateRequest(ctx, &req); len(fields) > 0 {
 		return nil, &httpx.APIError{Status: 400, Code: "validation", Message: "invalid setup fields", Fields: fields}
 	}
 	hash, err := auth.HashPassword(ctx, req.Admin.Password)
@@ -206,6 +144,73 @@ func (s *Service) Complete(ctx context.Context, req Request, ip, ua string) (*au
 		s.AfterComplete(refreshCtx)
 	}
 	return session, nil
+}
+
+func (s *Service) validateRequest(ctx context.Context, req *Request) map[string]string {
+	req.Admin.Username = strings.TrimSpace(req.Admin.Username)
+	fields := map[string]string{}
+	for key, value := range auth.ValidateCredentials(req.Admin.Username, req.Admin.Password) {
+		fields["admin."+key] = value
+	}
+	if req.Language != "zh-CN" && req.Language != "en" {
+		fields["language"] = "invalid"
+	}
+	if req.Theme != "auto" && req.Theme != "dark" && req.Theme != "light" {
+		fields["theme"] = "invalid"
+	}
+	l := req.Library
+	if l == nil {
+		return fields
+	}
+	l.Name = strings.TrimSpace(l.Name)
+	if n := utf8.RuneCountInString(l.Name); n < 1 || n > 80 {
+		fields["library.name"] = "invalid"
+	}
+	if l.Kind != "movie" && l.Kind != "series" && l.Kind != "video" {
+		fields["library.kind"] = "invalid"
+	}
+	if len(l.Folders) == 0 || len(l.Folders) > 32 {
+		fields["library.folders"] = "invalid"
+	}
+	seen := map[string]bool{}
+	for i, p := range l.Folders {
+		clean, err := cleanPath(p)
+		if err != nil {
+			fields["library.folders"] = "invalid"
+			return fields
+		}
+		check, err := CheckPath(ctx, clean)
+		if err != nil || !check.Readable || !check.IsDir {
+			fields["library.folders"] = "unreadable"
+			return fields
+		}
+		resolved, err := filepath.EvalSymlinks(clean)
+		if err != nil {
+			fields["library.folders"] = "unreadable"
+			return fields
+		}
+		clean = resolved
+		for _, previous := range l.Folders[:i] {
+			if overlaps(clean, previous) {
+				fields["library.folders"] = "overlap"
+			}
+		}
+		for _, protected := range s.ProtectedDirs {
+			if overlaps(clean, protected) {
+				fields["library.folders"] = "overlaps_data"
+			}
+		}
+		key := clean
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if seen[key] {
+			fields["library.folders"] = "duplicate"
+		}
+		seen[key] = true
+		l.Folders[i] = clean
+	}
+	return fields
 }
 
 // PathCheck 只返回可读性与当前目录的少量计数，不读取影片内容。

@@ -82,17 +82,41 @@ func (router *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) { router
 // Authorize 检查当前身份，临时密码只允许读取启动状态、改密与退出。
 func Authorize(level Access, w http.ResponseWriter, r *http.Request) bool {
 	identity := RequestIdentity(r)
-	if identity.MustChangePassword && r.URL.Path != "/api/auth/password" && r.URL.Path != "/api/auth/logout" && r.URL.Path != "/api/bootstrap" && r.URL.Path != "/api/health" {
-		ErrorResponse(w, &APIError{Status: 403, Code: "forbidden", Message: "password change required", Detail: map[string]any{"reason": "must_change_password"}})
+	if identity.MustChangePassword && !passwordChangeAllowedPath(r.URL.Path) {
+		ErrorResponse(w, &APIError{Status: http.StatusForbidden, Code: "forbidden", Message: "password change required", Detail: map[string]any{"reason": "must_change_password"}})
 		return false
 	}
-	if level == Public || level == Browse && identity.CanBrowse || level == User && identity.UserID != 0 || level == Admin && identity.UserID != 0 && identity.Role == "admin" {
+	if hasAccess(level, identity) {
 		return true
 	}
 	if identity.UserID == 0 {
-		WriteError(w, 401, "unauthorized", "authentication required")
+		WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 	} else {
-		WriteError(w, 403, "forbidden", "insufficient permissions")
+		WriteError(w, http.StatusForbidden, "forbidden", "insufficient permissions")
 	}
 	return false
+}
+
+func passwordChangeAllowedPath(path string) bool {
+	switch path {
+	case "/api/auth/password", "/api/auth/logout", "/api/bootstrap", "/api/health":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasAccess(level Access, identity Identity) bool {
+	switch level {
+	case Public:
+		return true
+	case Browse:
+		return identity.CanBrowse
+	case User:
+		return identity.UserID != 0
+	case Admin:
+		return identity.UserID != 0 && identity.Role == "admin"
+	default:
+		return false
+	}
 }

@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -225,10 +226,8 @@ func (inst *instance) hostAPI() (*goja.Object, *goja.Object) {
 				if !(ttl > 0) || ttl > 10*365*86400 {
 					inst.throw("E_INVALID", "ttlSeconds must be a positive number")
 				}
-				expires = time.Now().Unix() + int64(ttl)
-				if expires <= time.Now().Unix() {
-					expires = time.Now().Unix() + 1
-				}
+				now := time.Now().Unix()
+				expires = max(now+int64(ttl), now+1)
 			}
 			if err := u.host.storageSet(ctx().ctx, u.id, key, text, expires); err != nil {
 				var se *storageError
@@ -418,10 +417,10 @@ func (inst *instance) httpFetch(now *invocation, call goja.FunctionCall) goja.Va
 	if method == "" {
 		method = http.MethodGet
 	}
-	if !containsString([]string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}, method) {
+	if !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}, method) {
 		inst.throw("E_INVALID", "unsupported method")
 	}
-	if !containsString([]string{"", "text", "json", "base64"}, options.ResponseType) || !containsString([]string{"", "follow", "manual"}, options.Redirect) {
+	if !slices.Contains([]string{"", "text", "json", "base64"}, options.ResponseType) || !slices.Contains([]string{"", "follow", "manual"}, options.Redirect) {
 		inst.throw("E_INVALID", "fetch options are not valid")
 	}
 	target, err := url.Parse(argString(call, 0))

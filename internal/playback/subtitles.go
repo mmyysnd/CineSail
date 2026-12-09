@@ -2,6 +2,7 @@ package playback
 
 import (
 	"bytes"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -139,6 +140,8 @@ var (
 	markupTags   = regexp.MustCompile(`</?[A-Za-z][^<>]*>`)
 	overrideTags = regexp.MustCompile(`\{[^{}]*\}`)
 	drawingMode  = regexp.MustCompile(`\\p(\d+)`)
+	assReplacer  = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ")
+	vttEscaper   = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 )
 
 // ToWebVTT 把 SRT、ASS、SSA 或 WebVTT 字幕转成浏览器能直接用的 WebVTT：统一编码，只留文字与时间。
@@ -240,8 +243,7 @@ func parseASS(text string) []cue {
 		if !valid {
 			continue
 		}
-		body = plainASS(body)
-		body = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(body)
+		body = assReplacer.Replace(plainASS(body))
 		if c, keep := newCue(start, end, body); keep {
 			cues = append(cues, c)
 		}
@@ -279,7 +281,7 @@ func newCue(start, end int64, text string) (cue, bool) {
 	text = overrideTags.ReplaceAllString(text, "")
 	text = markupTags.ReplaceAllString(text, "")
 	text = html.UnescapeString(text)
-	text = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
+	text = vttEscaper.Replace(text)
 	var lines []string
 	for _, line := range strings.Split(text, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
@@ -339,12 +341,5 @@ func clock(text string) (int64, bool) {
 }
 
 func stamp(ms int64) string {
-	pad := func(value int64, width int) string {
-		text := strconv.FormatInt(value, 10)
-		for len(text) < width {
-			text = "0" + text
-		}
-		return text
-	}
-	return pad(ms/3600000, 2) + ":" + pad(ms/60000%60, 2) + ":" + pad(ms/1000%60, 2) + "." + pad(ms%1000, 3)
+	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
 }

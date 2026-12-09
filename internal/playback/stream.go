@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/httpx"
 )
 
 // 代理中继的时间与缓冲规则。
@@ -110,38 +112,34 @@ func (s *Service) relay(w http.ResponseWriter, r *http.Request, id string, src s
 	if playlist {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, nil)
-	if err != nil {
-		return playError(502, "source_unreachable", "remote address is not usable")
-	}
-	for _, name := range []string{"Range", "If-Range"} {
-		if value := r.Header.Get(name); !playlist && value != "" {
-			req.Header.Set(name, value)
+	doRequest := func(src source, target string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, method, target, nil)
+		if err != nil {
+			return nil, playError(502, "source_unreachable", "remote address is not usable")
 		}
+		for _, name := range []string{"Range", "If-Range"} {
+			if value := r.Header.Get(name); !playlist && value != "" {
+				req.Header.Set(name, value)
+			}
+		}
+		req.Header.Set("Accept-Encoding", "identity")
+		src.applyHeaders(req)
+		return s.upstream.Do(req)
 	}
-	req.Header.Set("Accept-Encoding", "identity")
-	src.applyHeaders(req)
-	resp, err := s.upstream.Do(req)
+	resp, err := doRequest(src, target)
 	// 解析出的地址被上游拒绝：多半是过期了，重新解析一次再试。
 	if err == nil && src.origin != nil && target == src.target && expiredStatus(resp.StatusCode) {
 		if next, ok := s.reresolve(ctx, id, src); ok {
 			_ = resp.Body.Close()
 			src, target = next, next.target
-			req, err = http.NewRequestWithContext(ctx, method, target, nil)
-			if err != nil {
-				return playError(502, "source_unreachable", "remote address is not usable")
-			}
-			for _, name := range []string{"Range", "If-Range"} {
-				if value := r.Header.Get(name); !playlist && value != "" {
-					req.Header.Set(name, value)
-				}
-			}
-			req.Header.Set("Accept-Encoding", "identity")
-			src.applyHeaders(req)
-			resp, err = s.upstream.Do(req)
+			resp, err = doRequest(src, target)
 		}
 	}
 	if err != nil {
+		var apiErr *httpx.APIError
+		if errors.As(err, &apiErr) {
+			return apiErr
+		}
 		if ctx.Err() != nil {
 			// 浏览器自己断开了（拖动、离开页面）：不是片源的问题。
 			return nil

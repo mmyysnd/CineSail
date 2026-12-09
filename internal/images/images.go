@@ -17,12 +17,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/mmyysnd/CineSail/internal/httpx"
 )
+
+var widthBuckets = []int{160, 320, 480, 780, 1280, 1920}
 
 // ErrInvalidWidth is mapped to a validation response by the API layer.
 var ErrInvalidWidth = errors.New("image width must be a positive integer")
@@ -41,7 +44,13 @@ type Service struct {
 
 // New does not create directories until the first cacheable request.
 func New(cacheDir string) *Service {
-	return &Service{cacheDir: cacheDir, active: make(map[string]chan struct{}), changed: make(chan struct{}), limit: max(1, runtime.GOMAXPROCS(0)/2), wait: 10 * time.Second}
+	return &Service{
+		cacheDir: cacheDir,
+		active:   make(map[string]chan struct{}),
+		changed:  make(chan struct{}),
+		limit:    max(1, runtime.GOMAXPROCS(0)/2),
+		wait:     10 * time.Second,
+	}
 }
 
 // Serve sends a known local image and never accepts source paths from requests.
@@ -88,33 +97,28 @@ func (s *Service) serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	defer output.Close()
-	etag := `"` + key + `"`
+	info, err := output.Stat()
+	if err != nil {
+		return err
+	}
 	privacy := "private"
 	if public {
 		privacy = "public"
 	}
 	w.Header().Set("Cache-Control", privacy+", no-cache")
-	w.Header().Set("ETag", etag)
+	w.Header().Set("ETag", `"`+key+`"`)
 	w.Header().Set("Vary", "Cookie")
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return nil
-	}
-	info, err := output.Stat()
-	if err != nil {
-		return err
-	}
 	http.ServeContent(w, r, filepath.Base(output.Name()), info.ModTime(), output)
 	return nil
 }
 
 func bucket(n int) int {
-	for _, b := range []int{160, 320, 480, 780, 1280, 1920} {
+	for _, b := range widthBuckets {
 		if n <= b {
 			return b
 		}
 	}
-	return 1920
+	return widthBuckets[len(widthBuckets)-1]
 }
 
 func sourcePrefix(source string) string {
@@ -134,15 +138,15 @@ func (s *Service) InvalidateMany(ctx context.Context, sources []string) error {
 		return nil
 	}
 	prefixes := make(map[string]bool, len(sources))
-	width := 0
+	prefixLen := 0
 	for _, source := range sources {
 		prefix := sourcePrefix(source)
-		prefixes[prefix], width = true, len(prefix)
+		prefixes[prefix], prefixLen = true, len(prefix)
 	}
 	s.access.Lock()
 	defer s.access.Unlock()
 	cache, err := s.cacheRoot(false)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -158,10 +162,11 @@ func (s *Service) InvalidateMany(ctx context.Context, sources []string) error {
 			return err
 		}
 		name := entry.Name()
-		if !entry.IsDir() && len(name) > width && prefixes[name[:width]] && (filepath.Ext(name) == ".jpg" || filepath.Ext(name) == ".png") {
-			if err := cache.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("remove derived image: %w", err)
-			}
+		if entry.IsDir() || len(name) <= prefixLen || !prefixes[name[:prefixLen]] || !slices.Contains(cachedExts, filepath.Ext(name)) {
+			continue
+		}
+		if err := cache.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove derived image: %w", err)
 		}
 	}
 	return nil
@@ -175,8 +180,8 @@ func (s *Service) image(ctx context.Context, source, key string, width int) (*os
 			return cached, err
 		}
 		s.mu.Lock()
-		changed := s.active[key]
-		if changed == nil && len(s.active) < s.limit {
+		wait := s.active[key]
+		if wait == nil && len(s.active) < s.limit {
 			s.active[key] = make(chan struct{})
 			s.mu.Unlock()
 			defer func() {
@@ -194,12 +199,12 @@ func (s *Service) image(ctx context.Context, source, key string, width int) (*os
 			}
 			return s.render(ctx, source, key, width)
 		}
-		if changed == nil {
-			changed = s.changed
+		if wait == nil {
+			wait = s.changed
 		}
 		s.mu.Unlock()
 		select {
-		case <-changed:
+		case <-wait:
 		case <-queued.Done():
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -216,42 +221,22 @@ func (s *Service) render(ctx context.Context, source, key string, width int) (*o
 	}
 	defer f.Close()
 	cfg, _, err := image.DecodeConfig(f)
-	if err != nil {
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 12000 || cfg.Height > 12000 || int64(cfg.Width)*int64(cfg.Height) > 64_000_000 {
 		return nil, nil
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 12000 || cfg.Height > 12000 || int64(cfg.Width)*int64(cfg.Height) > 64_000_000 {
-		return nil, nil
-	}
-	if _, err = f.Seek(0, 0); err != nil {
+	if _, err := f.Seek(0, 0); err != nil {
 		return nil, err
 	}
 	img, _, err := image.Decode(f)
 	if err != nil {
 		return nil, nil
 	}
-	if width == 0 || width > cfg.Width {
-		width = cfg.Width
-	}
-	if err = ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	alpha := false
-	if opaque, ok := img.(interface{ Opaque() bool }); ok {
-		alpha = !opaque.Opaque()
-	} else {
-		bounds := img.Bounds()
-		for y := bounds.Min.Y; y < bounds.Max.Y && !alpha; y++ {
-			for x := bounds.Min.X; x < bounds.Max.X; x++ {
-				_, _, _, a := img.At(x, y).RGBA()
-				if a != 65535 {
-					alpha = true
-					break
-				}
-			}
-		}
-	}
+	alpha := hasAlpha(img)
 	output := img
-	if width < cfg.Width {
+	if width > 0 && width < cfg.Width {
 		output = resize(img, width)
 	}
 	ext := ".jpg"
@@ -281,36 +266,59 @@ func (s *Service) render(ctx context.Context, source, key string, width int) (*o
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	if err = cache.Rename(name, key+ext); err != nil {
+	target := key + ext
+	if err := cache.Rename(name, target); err != nil {
 		return nil, err
 	}
-	return cache.Open(key + ext)
+	return cache.Open(target)
+}
+
+func hasAlpha(img image.Image) bool {
+	if opaque, ok := img.(interface{ Opaque() bool }); ok {
+		return !opaque.Opaque()
+	}
+	bounds := img.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if _, _, _, a := img.At(x, y).RGBA(); a != 65535 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Bilinear sampling preserves alpha and provides smooth poster edges without a dependency.
 func resize(src image.Image, width int) *image.NRGBA {
 	b := src.Bounds()
-	height := max(1, int(math.Round(float64(b.Dy())*float64(width)/float64(b.Dx()))))
+	srcW, srcH := b.Dx(), b.Dy()
+	height := max(1, int(math.Round(float64(srcH)*float64(width)/float64(srcW))))
 	dst := image.NewNRGBA(image.Rect(0, 0, width, height))
+	at := func(x, y int) color.NRGBA {
+		return color.NRGBAModel.Convert(src.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
+	}
+	blend := func(a, b, c, d uint8, dx, dy float64) uint8 {
+		return uint8(math.Round((1-dy)*((1-dx)*float64(a)+dx*float64(b)) + dy*((1-dx)*float64(c)+dx*float64(d))))
+	}
 	for y := 0; y < height; y++ {
-		sy := (float64(y)+0.5)*float64(b.Dy())/float64(height) - 0.5
-		y0 := max(0, int(math.Floor(sy)))
-		y1 := min(b.Dy()-1, y0+1)
-		dy := math.Max(0, sy-float64(y0))
+		y0, y1, dy := sampleAxis(y, height, srcH)
 		for x := 0; x < width; x++ {
-			sx := (float64(x)+0.5)*float64(b.Dx())/float64(width) - 0.5
-			x0 := max(0, int(math.Floor(sx)))
-			x1 := min(b.Dx()-1, x0+1)
-			dx := math.Max(0, sx-float64(x0))
-			c00 := color.NRGBAModel.Convert(src.At(b.Min.X+x0, b.Min.Y+y0)).(color.NRGBA)
-			c10 := color.NRGBAModel.Convert(src.At(b.Min.X+x1, b.Min.Y+y0)).(color.NRGBA)
-			c01 := color.NRGBAModel.Convert(src.At(b.Min.X+x0, b.Min.Y+y1)).(color.NRGBA)
-			c11 := color.NRGBAModel.Convert(src.At(b.Min.X+x1, b.Min.Y+y1)).(color.NRGBA)
-			blend := func(a, b, c, d uint8) uint8 {
-				return uint8(math.Round((1-dy)*((1-dx)*float64(a)+dx*float64(b)) + dy*((1-dx)*float64(c)+dx*float64(d))))
-			}
-			dst.SetNRGBA(x, y, color.NRGBA{R: blend(c00.R, c10.R, c01.R, c11.R), G: blend(c00.G, c10.G, c01.G, c11.G), B: blend(c00.B, c10.B, c01.B, c11.B), A: blend(c00.A, c10.A, c01.A, c11.A)})
+			x0, x1, dx := sampleAxis(x, width, srcW)
+			c00, c10, c01, c11 := at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)
+			dst.SetNRGBA(x, y, color.NRGBA{
+				R: blend(c00.R, c10.R, c01.R, c11.R, dx, dy),
+				G: blend(c00.G, c10.G, c01.G, c11.G, dx, dy),
+				B: blend(c00.B, c10.B, c01.B, c11.B, dx, dy),
+				A: blend(c00.A, c10.A, c01.A, c11.A, dx, dy),
+			})
 		}
 	}
 	return dst
+}
+
+func sampleAxis(i, dstSize, srcSize int) (int, int, float64) {
+	pos := (float64(i)+0.5)*float64(srcSize)/float64(dstSize) - 0.5
+	lo := max(0, int(math.Floor(pos)))
+	hi := min(srcSize-1, lo+1)
+	return lo, hi, math.Max(0, pos-float64(lo))
 }

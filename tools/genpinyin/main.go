@@ -21,7 +21,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,13 +50,8 @@ func main() {
 	primary := map[rune]string{}
 	extra := map[rune][]string{}
 	add := func(r rune, reading string) {
-		if reading == primary[r] {
+		if reading == primary[r] || slices.Contains(extra[r], reading) {
 			return
-		}
-		for _, have := range extra[r] {
-			if have == reading {
-				return
-			}
 		}
 		extra[r] = append(extra[r], reading)
 	}
@@ -87,11 +82,7 @@ func main() {
 			log.Fatalf("polyphones.txt 第 %d 行：%c 不在拼音表的范围里", n+1, r)
 		}
 		for _, reading := range fields[1:] {
-			known := false
-			for _, have := range every[r] {
-				known = known || have == reading
-			}
-			if !known {
+			if !slices.Contains(every[r], reading) {
 				log.Fatalf("polyphones.txt 第 %d 行：%c 没有读音 %q（数据里有 %v）", n+1, r, reading, every[r])
 			}
 			add(r, reading)
@@ -117,7 +108,7 @@ func main() {
 	for s := range seen {
 		syllables = append(syllables, s)
 	}
-	sort.Strings(syllables)
+	slices.Sort(syllables)
 	id := map[string]uint16{}
 	for i, s := range syllables {
 		id[s] = uint16(i + 1)
@@ -149,7 +140,7 @@ func main() {
 	for r := range extra {
 		keys = append(keys, r)
 	}
-	sort.Slice(keys, func(a, b int) bool { return keys[a] < keys[b] })
+	slices.Sort(keys)
 	for _, r := range keys {
 		quoted := make([]string, len(extra[r]))
 		for i, s := range extra[r] {
@@ -198,14 +189,7 @@ func readTable(path string, arrows bool) map[rune][]string {
 		}
 		for _, word := range words {
 			reading := plain(word)
-			if reading == "" {
-				continue
-			}
-			dup := false
-			for _, have := range table[rune(point)] {
-				dup = dup || have == reading
-			}
-			if !dup {
+			if reading != "" && !slices.Contains(table[rune(point)], reading) {
 				table[rune(point)] = append(table[rune(point)], reading)
 			}
 		}

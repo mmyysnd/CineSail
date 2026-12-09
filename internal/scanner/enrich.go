@@ -148,7 +148,7 @@ func (e *Engine) queueEnrich(ctx context.Context, job enrichJob) {
 		e.mu.Lock()
 		suspended := e.suspended[job.library]
 		e.mu.Unlock()
-		if suspended || e.rescraping[job.library] && !job.all {
+		if suspended || (e.rescraping[job.library] && !job.all) {
 			return
 		}
 	}
@@ -231,11 +231,8 @@ func (e *Engine) announce(ctx context.Context, id int64, now int64, report Repor
 	}
 	for start := 0; start < len(added); start += 400 {
 		chunk := added[start:min(len(added), start+400)]
-		marks, args := make([]string, len(chunk)), make([]any, len(chunk))
-		for i, itemID := range chunk {
-			marks[i], args[i] = "?", itemID
-		}
-		rows, err := e.database.Read.QueryContext(ctx, "SELECT id,type,title,coalesce(year,0) FROM items WHERE type<>'season' AND id IN ("+strings.Join(marks, ",")+") ORDER BY id", args...)
+		list, args := idPlaceholders(chunk)
+		rows, err := e.database.Read.QueryContext(ctx, "SELECT id,type,title,coalesce(year,0) FROM items WHERE type<>'season' AND id IN ("+list+") ORDER BY id", args...)
 		if err != nil {
 			break
 		}
@@ -537,12 +534,8 @@ func (e *Engine) enrich(ctx context.Context, job enrichJob) error {
 			return ctx.Err()
 		}
 		// 有人在看需要转码的视频时让路。
-		for e.options.Transcoding != nil && e.options.Transcoding() {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Second):
-			}
+		if err := e.waitWhileTranscoding(ctx); err != nil {
+			return err
 		}
 		// 管理员可能在刮削途中改了这个分类选用的插件：隔一会儿重新读一次。
 		if t.library != chosenFor || time.Since(chosenAt) > time.Second {
@@ -608,6 +601,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 	touched := false
 	if all || item.overview == "" {
 		req := e.request(ctx, item, language)
+		peopleDir := filepath.Join(e.database.DataDir, "metadata", "people")
 		for _, pluginID := range metaProviders {
 			if !e.shouldAsk(ctx, id, pluginID, "metadata") {
 				continue
@@ -645,7 +639,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 				person := &meta.People[i]
 				if person.Image != "" && i < 30 {
 					sum := sha256.Sum256([]byte(strings.ToLower(person.Name)))
-					person.Image = e.fetchImage(ctx, pluginID, person.Image, filepath.Join(e.database.DataDir, "metadata", "people"), hex.EncodeToString(sum[:10]))
+					person.Image = e.fetchImage(ctx, pluginID, person.Image, peopleDir, hex.EncodeToString(sum[:10]))
 				} else {
 					person.Image = ""
 				}
@@ -664,7 +658,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 	}
 
 	// 海报：元数据步骤之后，对仍然缺少图片的条目询问。
-	need := []string{}
+	var need []string
 	lacks := func(current, filled string) bool { return current == "" && filled == "" }
 	switch item.kind {
 	case "movie", "series":
@@ -690,7 +684,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 				req.ExternalIDs[key] = value
 			}
 		}
-		if req.Title == "" || item.source == "filename" && fill.Meta.Title != "" {
+		if (req.Title == "" || item.source == "filename") && fill.Meta.Title != "" {
 			req.Title = fill.Meta.Title
 		}
 		for _, pluginID := range artProviders {
@@ -710,7 +704,7 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 			}
 			got := false
 			if result != nil {
-				left := []string{}
+				var left []string
 				for _, kind := range need {
 					candidates, target := result.Poster, &fill.Meta.Images.Poster
 					switch kind {
@@ -865,18 +859,8 @@ func (e *Engine) applyFill(ctx context.Context, tx fillTx, id int64, fill plugin
 	set := func(column string, value any) { sets, args = append(sets, column+"=?"), append(args, value) }
 	if source == "filename" {
 		if m.Title != "" && m.Title != title {
-			sortTitle := m.SortTitle
-			if sortTitle == "" {
-				sortTitle = strings.ToLower(m.Title)
-				for _, article := range []string{"the ", "an ", "a "} {
-					if strings.HasPrefix(sortTitle, article) {
-						sortTitle = strings.TrimPrefix(sortTitle, article)
-						break
-					}
-				}
-			}
 			set("title", m.Title)
-			set("sort_title", sortTitle)
+			set("sort_title", computeSortTitle(m.Title, m.SortTitle))
 		}
 		if m.Year != 0 && m.Year != year {
 			set("year", m.Year)
@@ -959,13 +943,8 @@ func (e *Engine) applyFill(ctx context.Context, tx fillTx, id int64, fill plugin
 			return err
 		}
 		if n == 0 {
-			for position, genre := range m.Genres {
-				if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO genres(name) VALUES(?)", genre); err != nil {
-					return err
-				}
-				if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO item_genres(item_id,genre_id,position) SELECT ?,id,? FROM genres WHERE name=?", id, position, genre); err != nil {
-					return err
-				}
+			if err = insertGenres(ctx, tx, id, m.Genres); err != nil {
+				return err
 			}
 		}
 	}

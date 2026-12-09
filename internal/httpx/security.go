@@ -55,7 +55,10 @@ func trusted(ip netip.Addr, list []string) bool {
 	}
 	return false
 }
-func firstHeader(value string) string { return strings.TrimSpace(strings.Split(value, ",")[0]) }
+func firstHeader(value string) string {
+	first, _, _ := strings.Cut(value, ",")
+	return strings.TrimSpace(first)
+}
 
 // IdentifyClient 忽略不受信任对端的转发头，XFF 从右侧跳过受信任的代理。
 func IdentifyClient(r *http.Request, list []string) ClientInfo {
@@ -80,26 +83,8 @@ func IdentifyClient(r *http.Request, list []string) ClientInfo {
 	} else {
 		chain = forwardedIPs
 	}
-	if len(chain) > 0 {
-		values := make([]netip.Addr, len(chain))
-		allValid := true
-		for i, value := range chain {
-			var ok bool
-			values[i], ok = address(value)
-			if !ok {
-				allValid = false
-				break
-			}
-		}
-		if allValid {
-			result.IP = values[0].String()
-			for i := len(values) - 1; i >= 0; i-- {
-				if !trusted(values[i], list) {
-					result.IP = values[i].String()
-					break
-				}
-			}
-		}
+	if resolved, ok := resolveForwardedIP(chain, list); ok {
+		result.IP = resolved
 	}
 	proto := firstHeader(r.Header.Get("X-Forwarded-Proto"))
 	if proto == "" {
@@ -113,6 +98,26 @@ func IdentifyClient(r *http.Request, list []string) ClientInfo {
 	}
 	return result
 }
+func resolveForwardedIP(chain, trustedList []string) (string, bool) {
+	if len(chain) == 0 {
+		return "", false
+	}
+	values := make([]netip.Addr, len(chain))
+	for i, value := range chain {
+		addr, ok := address(value)
+		if !ok {
+			return "", false
+		}
+		values[i] = addr
+	}
+	for i := len(values) - 1; i >= 0; i-- {
+		if !trusted(values[i], trustedList) {
+			return values[i].String(), true
+		}
+	}
+	return values[0].String(), true
+}
+
 func forwarded(header string) ([]string, string) {
 	if header == "" {
 		return nil, ""
@@ -121,12 +126,12 @@ func forwarded(header string) ([]string, string) {
 	proto := ""
 	for _, item := range strings.Split(header, ",") {
 		for _, field := range strings.Split(item, ";") {
-			parts := strings.SplitN(strings.TrimSpace(field), "=", 2)
-			if len(parts) != 2 {
+			key, rawValue, ok := strings.Cut(strings.TrimSpace(field), "=")
+			if !ok {
 				continue
 			}
-			value := strings.Trim(strings.TrimSpace(parts[1]), "\"")
-			switch strings.ToLower(parts[0]) {
+			value := strings.Trim(strings.TrimSpace(rawValue), "\"")
+			switch strings.ToLower(key) {
 			case "for":
 				ips = append(ips, value)
 			case "proto":
@@ -178,10 +183,12 @@ func csrfAllowed(r *http.Request) bool {
 }
 
 func requestLogPath(path string) string {
+	if path == "/api/playback/start" {
+		return path
+	}
 	for _, prefix := range []string{"/api/playback/", "/api/stream/", "/api/console/playback/", "/api/wall/"} {
-		if rest, ok := strings.CutPrefix(path, prefix); ok && !(prefix == "/api/playback/" && rest == "start") {
-			_, action, found := strings.Cut(rest, "/")
-			if found {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			if _, action, found := strings.Cut(rest, "/"); found {
 				return prefix + ":id/" + action
 			}
 			return prefix + ":id"
@@ -264,9 +271,8 @@ func acceptedEncoding(header string) string {
 		name := strings.ToLower(strings.TrimSpace(parts[0]))
 		q := 1.0
 		for _, option := range parts[1:] {
-			option = strings.TrimSpace(option)
-			if strings.HasPrefix(option, "q=") {
-				value, err := strconv.ParseFloat(strings.TrimPrefix(option, "q="), 64)
+			if rawQ, ok := strings.CutPrefix(strings.TrimSpace(option), "q="); ok {
+				value, err := strconv.ParseFloat(rawQ, 64)
 				if err != nil || value < 0 || value > 1 {
 					q = 0
 				} else {
@@ -309,7 +315,7 @@ func (w *compressedResponse) WriteHeader(status int) {
 		return
 	}
 	w.status = status
-	if w.Header().Get("Content-Type") != "" || status == 204 || status == 304 {
+	if w.Header().Get("Content-Type") != "" || status == http.StatusNoContent || status == http.StatusNotModified {
 		w.start(nil)
 	}
 }
@@ -319,7 +325,7 @@ func (w *compressedResponse) start(data []byte) {
 	}
 	w.started = true
 	if w.status == 0 {
-		w.status = 200
+		w.status = http.StatusOK
 	}
 	h := w.Header()
 	content := h.Get("Content-Type")
@@ -327,8 +333,7 @@ func (w *compressedResponse) start(data []byte) {
 		content = http.DetectContentType(data)
 		h.Set("Content-Type", content)
 	}
-	text := (strings.HasPrefix(content, "text/") || strings.Contains(content, "json") || strings.Contains(content, "javascript") || strings.Contains(content, "xml")) && !strings.HasPrefix(content, "image/") && !strings.HasPrefix(content, "video/") && !strings.HasPrefix(content, "audio/")
-	if text && content != "text/event-stream" && w.method != "HEAD" && w.status != 204 && w.status != 304 && w.status != 206 && h.Get("Content-Range") == "" && h.Get("Content-Encoding") == "" {
+	if w.shouldCompress(content) {
 		h.Add("Vary", "Accept-Encoding")
 		if w.encoding != "" {
 			h.Set("Content-Encoding", w.encoding)
@@ -341,6 +346,31 @@ func (w *compressedResponse) start(data []byte) {
 		}
 	}
 	w.ResponseWriter.WriteHeader(w.status)
+}
+
+func (w *compressedResponse) shouldCompress(content string) bool {
+	if !isCompressibleType(content) || w.method == http.MethodHead {
+		return false
+	}
+	switch w.status {
+	case http.StatusNoContent, http.StatusNotModified, http.StatusPartialContent:
+		return false
+	}
+	h := w.Header()
+	return h.Get("Content-Range") == "" && h.Get("Content-Encoding") == ""
+}
+
+func isCompressibleType(content string) bool {
+	if content == "text/event-stream" {
+		return false
+	}
+	if strings.HasPrefix(content, "image/") || strings.HasPrefix(content, "video/") || strings.HasPrefix(content, "audio/") {
+		return false
+	}
+	return strings.HasPrefix(content, "text/") ||
+		strings.Contains(content, "json") ||
+		strings.Contains(content, "javascript") ||
+		strings.Contains(content, "xml")
 }
 func (w *compressedResponse) Write(data []byte) (int, error) {
 	w.start(data)

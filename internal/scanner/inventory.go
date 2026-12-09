@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -42,6 +43,24 @@ func inside(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func insideAny(prefixes []string, path string) bool {
+	for _, prefix := range prefixes {
+		if inside(prefix, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasIgnoreMarker(entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), ".ignore") || strings.EqualFold(entry.Name(), ".nomedia") {
+			return true
+		}
+	}
+	return false
+}
+
 func protectedRoots(paths []string) []string {
 	var roots []string
 	for _, path := range paths {
@@ -60,7 +79,7 @@ func protectedRoots(paths []string) []string {
 }
 
 // Inventory reads only supported sidecars and never follows a directory twice
-// along the same branch. It is shared by the development scanreport tool.
+// along the same branch.
 func Inventory(ctx context.Context, root string) ([]File, []Warning, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -110,11 +129,9 @@ func walkInventoryInner(ctx context.Context, root string, old map[string]invento
 			result.Protected = append(result.Protected, dir)
 			return
 		}
-		for _, p := range protected {
-			if inside(p, real) || inside(p, dir) {
-				result.Warnings = append(result.Warnings, Warning{"generated_directory", dir})
-				return
-			}
+		if insideAny(protected, real) || insideAny(protected, dir) {
+			result.Warnings = append(result.Warnings, Warning{"generated_directory", dir})
+			return
 		}
 		if branch[real] {
 			result.Warnings = append(result.Warnings, Warning{"symlink_loop", dir})
@@ -128,10 +145,8 @@ func walkInventoryInner(ctx context.Context, root string, old map[string]invento
 			result.Protected = append(result.Protected, dir)
 			return
 		}
-		for _, entry := range entries {
-			if strings.EqualFold(entry.Name(), ".ignore") || strings.EqualFold(entry.Name(), ".nomedia") {
-				return
-			}
+		if hasIgnoreMarker(entries) {
+			return
 		}
 		result.Directories = append(result.Directories, dir)
 		for _, entry := range entries {
@@ -220,13 +235,10 @@ func walkInventoryInner(ctx context.Context, root string, old map[string]invento
 	// Inaccessible subtrees remain represented, preventing disappearance or a
 	// single permission failure from reassigning their movie grouping.
 	for path, entry := range old {
-		for _, prefix := range result.Protected {
-			if inside(prefix, path) {
-				if _, ok := result.Entries[path]; !ok {
-					result.Entries[path] = entry
-					result.Files = append(result.Files, entry.File)
-				}
-				break
+		if insideAny(result.Protected, path) {
+			if _, ok := result.Entries[path]; !ok {
+				result.Entries[path] = entry
+				result.Files = append(result.Files, entry.File)
 			}
 		}
 	}
@@ -242,10 +254,7 @@ func scopedInventory(ctx context.Context, root string, old map[string]inventoryE
 	if err != nil || len(entries) == 0 {
 		return inventory{Unavailable: true, Warnings: []Warning{{"folder_unavailable", root}}}
 	}
-	result := inventory{Entries: map[string]inventoryEntry{}, Warnings: []Warning{}}
-	for path, entry := range old {
-		result.Entries[path] = entry
-	}
+	result := inventory{Entries: maps.Clone(old), Warnings: []Warning{}}
 	var targets []string
 	for _, scope := range scopes {
 		if inside(root, scope) {
@@ -255,14 +264,7 @@ func scopedInventory(ctx context.Context, root string, old map[string]inventoryE
 	sort.Strings(targets)
 	var selected []string
 	for _, target := range targets {
-		redundant := false
-		for _, parent := range selected {
-			if inside(parent, target) {
-				redundant = true
-				break
-			}
-		}
-		if !redundant {
+		if !insideAny(selected, target) {
 			selected = append(selected, target)
 		}
 	}
@@ -283,13 +285,9 @@ func scopedInventory(ctx context.Context, root string, old map[string]inventoryE
 		part := walkInventoryInner(ctx, target, cache, false, protected, false)
 		if part.Unavailable {
 			result.Protected = append(result.Protected, target)
-			for path, entry := range cache {
-				result.Entries[path] = entry
-			}
+			maps.Copy(result.Entries, cache)
 		} else {
-			for path, entry := range part.Entries {
-				result.Entries[path] = entry
-			}
+			maps.Copy(result.Entries, part.Entries)
 		}
 		result.Warnings = append(result.Warnings, part.Warnings...)
 		result.Protected = append(result.Protected, part.Protected...)

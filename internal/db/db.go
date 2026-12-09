@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,6 +26,17 @@ type DB struct {
 	Path    string
 }
 
+var dataSubdirs = []string{
+	"backups",
+	"plugins",
+	"metadata/items",
+	"metadata/people",
+	"metadata/subtitles",
+	"cache/transcode",
+	"cache/images",
+	"cache/subtitles",
+}
+
 // Open checks and migrates a database without taking the service lifecycle lock.
 // Maintenance commands can therefore safely run while the service is active.
 func Open(ctx context.Context, dataDir string) (_ *DB, err error) {
@@ -35,57 +47,27 @@ func Open(ctx context.Context, dataDir string) (_ *DB, err error) {
 	if err = os.MkdirAll(dataDir, 0700); err != nil {
 		return nil, dataAccessError(dataDir, err)
 	}
-	path := filepath.Join(dataDir, "cinesail.db")
-	info, statErr := os.Stat(path)
-	existed := statErr == nil
-	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return nil, fmt.Errorf("inspect database: %w", statErr)
-	}
-	d := &DB{DataDir: dataDir, Path: path}
-	version := 0
-	if !existed {
-		prior, err := d.hasRecoveryFiles()
-		if err != nil {
-			return nil, dataAccessError(dataDir, err)
-		}
-		if prior {
-			return nil, fmt.Errorf("database file is missing but recovery files remain; refusing to create a new site; %s", d.recoveryHint(ctx))
-		}
-	} else {
-		if !info.Mode().IsRegular() {
-			return nil, dataAccessError(path, errors.New("expected a regular database file"))
-		}
-		if info.Size() == 0 {
-			return nil, fmt.Errorf("database integrity check failed: database file is empty; %s", d.recoveryHint(ctx))
-		}
-		version, err = d.inspect(ctx)
-		if err != nil {
-			return nil, err
-		}
+	d := &DB{DataDir: dataDir, Path: filepath.Join(dataDir, "cinesail.db")}
+	existed, version, err := d.inspectExisting(ctx)
+	if err != nil {
+		return nil, err
 	}
 	files, err := migrations.ReadDir("migrations")
 	if err != nil {
 		return nil, err
 	}
-	latest := len(files)
-	if version > latest {
-		return nil, fmt.Errorf("database version %d is newer than supported version %d; downgrade is not supported", version, latest)
+	if version > len(files) {
+		return nil, fmt.Errorf("database version %d is newer than supported version %d; downgrade is not supported", version, len(files))
 	}
-	for _, dir := range []string{"backups", "plugins", "metadata/items", "metadata/people", "metadata/subtitles", "cache/transcode", "cache/images", "cache/subtitles"} {
-		if err = os.MkdirAll(filepath.Join(dataDir, dir), 0700); err != nil {
-			return nil, dataAccessError(filepath.Join(dataDir, dir), err)
+	if err = ensureDataDirs(dataDir); err != nil {
+		return nil, err
+	}
+	if !existed {
+		if err = createEmptyDBFile(d.Path); err != nil {
+			return nil, err
 		}
 	}
-	if errors.Is(statErr, os.ErrNotExist) {
-		file, createErr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		if createErr != nil {
-			return nil, dataAccessError(path, createErr)
-		}
-		if createErr = file.Close(); createErr != nil {
-			return nil, createErr
-		}
-	}
-	w, err := sql.Open("sqlite", dsn(path, false))
+	w, err := sql.Open("sqlite", dsn(d.Path, false))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -97,53 +79,18 @@ func Open(ctx context.Context, dataDir string) (_ *DB, err error) {
 			_ = d.Close()
 		}
 	}()
-	if err = os.Chmod(path, 0600); err != nil {
+	if err = os.Chmod(d.Path, 0600); err != nil {
 		return nil, fmt.Errorf("protect database permissions: %w", err)
 	}
 	if _, err = w.ExecContext(ctx, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"); err != nil {
-		return nil, fmt.Errorf("configure database WAL: %w", dataAccessError(path, err))
+		return nil, fmt.Errorf("configure database WAL: %w", dataAccessError(d.Path, err))
 	}
-	if version < latest && existed {
-		if _, err = d.Backup(ctx, "", "pre-migrate"); err != nil {
-			return nil, fmt.Errorf("backup before migration: %w", err)
-		}
-	}
-	if version < latest {
-		tx, txErr := w.BeginTx(ctx, nil)
-		if txErr != nil {
-			return nil, fmt.Errorf("begin migration: %w", txErr)
-		}
-		defer tx.Rollback() //nolint:errcheck -- commit closes the transaction.
-		if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)"); err != nil {
+	if version < len(files) {
+		if err = d.migrate(ctx, files, version, existed); err != nil {
 			return nil, err
 		}
-		for _, file := range files {
-			n, parseErr := strconv.Atoi(strings.SplitN(file.Name(), "_", 2)[0])
-			if parseErr != nil {
-				return nil, parseErr
-			}
-			if n <= version {
-				continue
-			}
-			body, readErr := migrations.ReadFile("migrations/" + file.Name())
-			if readErr != nil {
-				return nil, readErr
-			}
-			if _, err = tx.ExecContext(ctx, string(body)); err != nil {
-				return nil, fmt.Errorf("migration %s failed (transaction rolled back; pre-migrate backup retained): %w", file.Name(), err)
-			}
-			if _, err = tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,applied_at) VALUES (?,?)", n, time.Now().UTC().Unix()); err != nil {
-				return nil, err
-			}
-		}
-		if err = tx.Commit(); err != nil {
-			return nil, fmt.Errorf("commit migrations: %w", err)
-		}
 	}
-	if err = os.Chmod(path, 0600); err != nil {
-		return nil, fmt.Errorf("protect database permissions: %w", err)
-	}
-	d.Read, err = sql.Open("sqlite", dsn(path, true))
+	d.Read, err = sql.Open("sqlite", dsn(d.Path, true))
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +100,88 @@ func Open(ctx context.Context, dataDir string) (_ *DB, err error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+func (d *DB) inspectExisting(ctx context.Context) (existed bool, version int, err error) {
+	info, err := os.Stat(d.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		prior, checkErr := d.hasRecoveryFiles()
+		if checkErr != nil {
+			return false, 0, dataAccessError(d.DataDir, checkErr)
+		}
+		if prior {
+			return false, 0, fmt.Errorf("database file is missing but recovery files remain; refusing to create a new site; %s", d.recoveryHint(ctx))
+		}
+		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, fmt.Errorf("inspect database: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return true, 0, dataAccessError(d.Path, errors.New("expected a regular database file"))
+	}
+	if info.Size() == 0 {
+		return true, 0, fmt.Errorf("database integrity check failed: database file is empty; %s", d.recoveryHint(ctx))
+	}
+	version, err = d.inspect(ctx)
+	return true, version, err
+}
+
+func ensureDataDirs(dataDir string) error {
+	for _, dir := range dataSubdirs {
+		full := filepath.Join(dataDir, dir)
+		if err := os.MkdirAll(full, 0700); err != nil {
+			return dataAccessError(full, err)
+		}
+	}
+	return nil
+}
+
+func createEmptyDBFile(path string) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return dataAccessError(path, err)
+	}
+	return file.Close()
+}
+
+func (d *DB) migrate(ctx context.Context, files []fs.DirEntry, version int, existed bool) error {
+	if existed {
+		if _, err := d.Backup(ctx, "", "pre-migrate"); err != nil {
+			return fmt.Errorf("backup before migration: %w", err)
+		}
+	}
+	tx, err := d.Write.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck -- commit closes the transaction.
+	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)"); err != nil {
+		return err
+	}
+	for _, file := range files {
+		n, err := strconv.Atoi(strings.SplitN(file.Name(), "_", 2)[0])
+		if err != nil {
+			return err
+		}
+		if n <= version {
+			continue
+		}
+		body, err := migrations.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, string(body)); err != nil {
+			return fmt.Errorf("migration %s failed (transaction rolled back; pre-migrate backup retained): %w", file.Name(), err)
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,applied_at) VALUES (?,?)", n, time.Now().UTC().Unix()); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit migrations: %w", err)
+	}
+	return nil
 }
 
 func dataAccessError(path string, err error) error {

@@ -113,23 +113,20 @@ type liveSession struct {
 func (s *Server) liveSessions(ctx context.Context) ([]liveSession, error) {
 	sessions := s.Playback.Sessions()
 	list := make([]liveSession, len(sessions))
-	ids := []string{}
+	var args []any
 	seen := map[int64]bool{}
 	for i, info := range sessions {
 		list[i].SessionInfo = info
 		if info.UserID > 0 && !seen[info.UserID] {
 			seen[info.UserID] = true
-			ids = append(ids, "?")
+			args = append(args, info.UserID)
 		}
 	}
-	if len(ids) == 0 {
+	if len(args) == 0 {
 		return list, nil
 	}
-	args := make([]any, 0, len(seen))
-	for id := range seen {
-		args = append(args, id)
-	}
-	rows, err := s.Database.Read.QueryContext(ctx, "SELECT id,username,display_name FROM users WHERE id IN ("+strings.Join(ids, ",")+")", args...)
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	rows, err := s.Database.Read.QueryContext(ctx, "SELECT id,username,display_name FROM users WHERE id IN ("+placeholders+")", args...)
 	if err != nil {
 		return nil, err
 	}

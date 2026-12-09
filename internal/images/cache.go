@@ -33,6 +33,8 @@ func (s *Service) cacheRoot(create bool) (*os.Root, error) {
 	return plaindir.Child(directory, name)
 }
 
+var cachedExts = []string{".jpg", ".png"}
+
 func (s *Service) lookup(key string) (*os.File, error) {
 	cache, err := s.cacheRoot(false)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -42,7 +44,7 @@ func (s *Service) lookup(key string) (*os.File, error) {
 		return nil, err
 	}
 	defer cache.Close()
-	for _, ext := range []string{".jpg", ".png"} {
+	for _, ext := range cachedExts {
 		name := key + ext
 		info, err := cache.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) {

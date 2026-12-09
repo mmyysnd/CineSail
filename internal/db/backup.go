@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,48 +23,13 @@ func (d *DB) Backup(ctx context.Context, target, kind string) (string, error) {
 	if kind != "manual" && kind != "pre-migrate" && kind != "auto" {
 		return "", errors.New("invalid backup kind")
 	}
+	backupDir := filepath.Join(d.DataDir, "backups")
 	generated := target == ""
 	if generated {
-		suffix := ""
-		if kind != "auto" {
-			suffix = "-" + kind
-		}
-		base := "cinesail-" + time.Now().UTC().Format("20060102-150405")
-		backupDir := filepath.Join(d.DataDir, "backups")
-		files, listErr := os.ReadDir(backupDir)
-		if listErr != nil {
-			return "", listErr
-		}
-		sequence := -1
-		for _, file := range files {
-			name := file.Name()
-			if name == base+suffix+".db" {
-				if sequence < 0 {
-					sequence = 0
-				}
-				continue
-			}
-			if strings.HasPrefix(name, base+"-") && strings.HasSuffix(name, suffix+".db") {
-				part := strings.TrimSuffix(strings.TrimPrefix(name, base+"-"), suffix+".db")
-				if n, parseErr := strconv.Atoi(part); parseErr == nil && n > sequence {
-					sequence = n
-				}
-			}
-		}
-		if sequence < 0 {
-			target = filepath.Join(backupDir, base+suffix+".db")
-		} else {
-			target = filepath.Join(backupDir, fmt.Sprintf("%s-%03d%s.db", base, sequence+1, suffix))
-		}
-		for i := sequence + 2; ; i++ {
-			_, err := os.Stat(target)
-			if errors.Is(err, os.ErrNotExist) {
-				break
-			}
-			if err != nil {
-				return "", err
-			}
-			target = filepath.Join(d.DataDir, "backups", fmt.Sprintf("%s-%03d%s.db", base, i, suffix))
+		var err error
+		target, err = nextBackupPath(backupDir, kind)
+		if err != nil {
+			return "", err
 		}
 	}
 	target, err := filepath.Abs(target)
@@ -81,8 +48,13 @@ func (d *DB) Backup(ctx context.Context, target, kind string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reserve backup path: %w", err)
 	}
+	completed := false
+	defer func() {
+		if !completed {
+			_ = os.Remove(target)
+		}
+	}()
 	if err = reserved.Close(); err != nil {
-		_ = os.Remove(target)
 		return "", err
 	}
 	pool := d.Read
@@ -90,23 +62,68 @@ func (d *DB) Backup(ctx context.Context, target, kind string) (string, error) {
 		pool = d.Write.DB
 	}
 	if _, err = pool.ExecContext(ctx, "VACUUM INTO ?", target); err != nil {
-		_ = os.Remove(target)
 		return "", fmt.Errorf("create database snapshot: %w", err)
 	}
 	if err = os.Chmod(target, 0600); err != nil {
-		_ = os.Remove(target)
 		return "", err
 	}
 	if err = validateBackup(ctx, target); err != nil {
-		_ = os.Remove(target)
 		return "", fmt.Errorf("verify backup: %w", err)
 	}
+	completed = true
 	if generated && kind != "auto" {
-		if err = retainBackups(filepath.Join(d.DataDir, "backups"), kind, 5); err != nil {
+		if _, err = pruneBackups(backupDir, kind, 5); err != nil {
 			return target, err
 		}
 	}
 	return target, nil
+}
+
+func backupKindSuffix(kind string) string {
+	if kind == "auto" {
+		return ""
+	}
+	return "-" + kind
+}
+
+func nextBackupPath(backupDir, kind string) (string, error) {
+	suffix := backupKindSuffix(kind)
+	base := "cinesail-" + time.Now().UTC().Format("20060102-150405")
+	files, err := os.ReadDir(backupDir)
+	if err != nil {
+		return "", err
+	}
+	sequence := -1
+	for _, file := range files {
+		name := file.Name()
+		if name == base+suffix+".db" {
+			if sequence < 0 {
+				sequence = 0
+			}
+			continue
+		}
+		if part, ok := strings.CutPrefix(name, base+"-"); ok {
+			if part, ok = strings.CutSuffix(part, suffix+".db"); ok {
+				if n, parseErr := strconv.Atoi(part); parseErr == nil && n > sequence {
+					sequence = n
+				}
+			}
+		}
+	}
+	target := filepath.Join(backupDir, base+suffix+".db")
+	if sequence >= 0 {
+		target = filepath.Join(backupDir, fmt.Sprintf("%s-%03d%s.db", base, sequence+1, suffix))
+	}
+	for i := sequence + 2; ; i++ {
+		_, err := os.Stat(target)
+		if errors.Is(err, os.ErrNotExist) {
+			return target, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		target = filepath.Join(backupDir, fmt.Sprintf("%s-%03d%s.db", base, i, suffix))
+	}
 }
 
 func validateBackup(ctx context.Context, path string) error {
@@ -168,76 +185,50 @@ func (d *DB) hasRecoveryFiles() (bool, error) {
 	return len(backups) > 0, err
 }
 
-// autoBackupName 认出自动备份：cinesail-YYYYMMDD-HHMMSS.db，同一秒内的第二份起带三位序号。
-// 手动备份与升级前的备份在扩展名前另有 -manual、-pre-migrate，不会被认成自动备份。
-var autoBackupName = regexp.MustCompile(`^cinesail-[0-9]{8}-[0-9]{6}(-[0-9]{3})?[.]db$`)
-
 // PruneAutoBackups 只保留最近 keep 份自动备份，返回删掉的份数。手动备份与升级前的备份不受影响。
 func (d *DB) PruneAutoBackups(keep int) (int, error) {
 	if keep < 1 {
 		return 0, errors.New("invalid backup retention")
 	}
-	dir := filepath.Join(d.DataDir, "backups")
+	return pruneBackups(filepath.Join(d.DataDir, "backups"), "auto", keep)
+}
+
+func pruneBackups(dir, kind string, keep int) (int, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return 0, err
 	}
-	var names []string
+	wantSuffix := backupKindSuffix(kind)
+	type candidate struct {
+		name string
+		key  string
+	}
+	var candidates []candidate
 	for _, file := range files {
-		if file.Type().IsRegular() && autoBackupName.MatchString(file.Name()) {
-			names = append(names, file.Name())
+		if !file.Type().IsRegular() {
+			continue
 		}
-	}
-	// 同一秒内的第一份没有序号，相当于 000。
-	order := func(name string) string {
-		name = strings.TrimSuffix(name, ".db")
-		if len(name) == len("cinesail-20060102-150405") {
-			name += "-000"
+		match := backupName.FindStringSubmatch(file.Name())
+		if match == nil || match[3] != wantSuffix {
+			continue
 		}
-		return name
+		// 同一秒内的第一份没有序号，相当于 000。
+		seq := match[2]
+		if seq == "" {
+			seq = "000"
+		}
+		candidates = append(candidates, candidate{name: file.Name(), key: match[1] + "-" + seq})
 	}
-	sort.Slice(names, func(i, j int) bool { return order(names[i]) < order(names[j]) })
+	slices.SortFunc(candidates, func(a, b candidate) int { return cmp.Compare(a.key, b.key) })
 	removed := 0
-	for len(names) > keep {
-		if err = os.Remove(filepath.Join(dir, names[0])); err != nil {
+	for len(candidates) > keep {
+		if err = os.Remove(filepath.Join(dir, candidates[0].name)); err != nil {
 			return removed, err
 		}
 		removed++
-		names = names[1:]
+		candidates = candidates[1:]
 	}
 	return removed, nil
-}
-
-func retainBackups(dir, kind string, keep int) error {
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	var names []string
-	for _, file := range files {
-		match := backupName.FindStringSubmatch(file.Name())
-		if file.Type().IsRegular() && match != nil && match[2] == "-"+kind {
-			names = append(names, file.Name())
-		}
-	}
-	sort.Slice(names, func(i, j int) bool {
-		left, right := strings.TrimSuffix(names[i], "-"+kind+".db"), strings.TrimSuffix(names[j], "-"+kind+".db")
-		// The first backup of a second has no collision suffix, equivalent to 000.
-		if len(left) == len("cinesail-20060102-150405") {
-			left += "-000"
-		}
-		if len(right) == len("cinesail-20060102-150405") {
-			right += "-000"
-		}
-		return left < right
-	})
-	for len(names) > keep {
-		if err = os.Remove(filepath.Join(dir, names[0])); err != nil {
-			return err
-		}
-		names = names[1:]
-	}
-	return nil
 }
 
 // Restore replaces a stopped service's database only after verifying the input.
@@ -331,7 +322,7 @@ type BackupFile struct {
 	modified  time.Time
 }
 
-var backupName = regexp.MustCompile(`^cinesail-([0-9]{8}-[0-9]{6})(?:-[0-9]{3})?(-manual|-pre-migrate)?[.]db$`)
+var backupName = regexp.MustCompile(`^cinesail-([0-9]{8}-[0-9]{6})(?:-([0-9]{3}))?(-manual|-pre-migrate)?[.]db$`)
 
 // Backups 列出备份目录里的备份，从新到旧。名字不合规则的文件不列出。
 func (d *DB) Backups() ([]BackupFile, error) {
@@ -353,8 +344,8 @@ func (d *DB) Backups() ([]BackupFile, error) {
 			continue
 		}
 		file := BackupFile{Name: entry.Name(), Kind: "auto", SizeBytes: info.Size(), CreatedAt: info.ModTime().Unix(), modified: info.ModTime()}
-		if match[2] != "" {
-			file.Kind = strings.TrimPrefix(match[2], "-")
+		if match[3] != "" {
+			file.Kind = strings.TrimPrefix(match[3], "-")
 		}
 		if at, err := time.ParseInLocation("20060102-150405", match[1], time.UTC); err == nil {
 			file.CreatedAt = at.Unix()

@@ -81,7 +81,7 @@ func (device hardwareDevice) upload(hdr bool) string {
 	if hdr {
 		format = "p010le"
 	}
-	if device.kind == "videotoolbox" || device.kind == "qsv" && !hdr {
+	if device.kind == "videotoolbox" || (device.kind == "qsv" && !hdr) {
 		return "format=" + format
 	}
 	if device.kind == "qsv" {
@@ -140,7 +140,7 @@ func (lineup *Pipeline) Detect(ctx context.Context) {
 	nodes, _ := filepath.Glob("/dev/dri/renderD*")
 	for _, kind := range hardwareOrder {
 		candidates := []string{""}
-		if kind == "vaapi" || kind == "qsv" && runtime.GOOS == "linux" {
+		if kind == "vaapi" || (kind == "qsv" && runtime.GOOS == "linux") {
 			candidates = nodes
 		}
 		if kind == "videotoolbox" && runtime.GOOS != "darwin" {

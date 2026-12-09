@@ -14,11 +14,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/mmyysnd/CineSail/internal/schedule"
@@ -263,7 +263,7 @@ func (m *Manager) Lookup(ctx context.Context, pluginID string, req MetadataReque
 	people := []Person{}
 	for _, person := range meta.People {
 		person.Name, person.Role = limit(strings.TrimSpace(person.Name), 200), limit(strings.TrimSpace(person.Role), 200)
-		if person.Name == "" || !containsString([]string{"actor", "director", "writer"}, person.Kind) || len(people) >= 60 {
+		if person.Name == "" || !slices.Contains([]string{"actor", "director", "writer"}, person.Kind) || len(people) >= 60 {
 			continue
 		}
 		people = append(people, person)
@@ -390,12 +390,12 @@ func (m *Manager) Resolve(ctx context.Context, target, userAgent string, proxied
 			continue
 		}
 		parsed, err := url.Parse(strings.TrimSpace(result.URL))
-		if err != nil || parsed.Host == "" || !containsString([]string{"http", "https", "rtmp", "rtmps", "rtsp"}, strings.ToLower(parsed.Scheme)) {
+		if err != nil || parsed.Host == "" || !slices.Contains([]string{"http", "https", "rtmp", "rtmps", "rtsp"}, strings.ToLower(parsed.Scheme)) {
 			m.account(u, Resolver, callError("exception", "resolver returned an address that cannot be played"))
 			continue
 		}
 		result.URL = parsed.String()
-		if !containsString([]string{"", "file", "hls", "live"}, result.Type) {
+		if !slices.Contains([]string{"", "file", "hls", "live"}, result.Type) {
 			result.Type = ""
 		}
 		headers := map[string]string{}
@@ -529,7 +529,7 @@ func (m *Manager) SearchSubtitles(ctx context.Context, scope string, query Subti
 					Score    *float64        `json:"score"`
 					Data     json.RawMessage `json:"data"`
 				}
-				if i >= 100 || json.Unmarshal(item, &c) != nil || c.ID == "" || !containsString(subtitleFormats, c.Format) || len(c.Data) > 4096 {
+				if i >= 100 || json.Unmarshal(item, &c) != nil || c.ID == "" || !slices.Contains(subtitleFormats, c.Format) || len(c.Data) > 4096 {
 					continue
 				}
 				token := make([]byte, 16)
@@ -618,7 +618,7 @@ func (m *Manager) DownloadSubtitle(ctx context.Context, scope, key string) (*Sub
 		return nil, callError("exception", "subtitles.download returned nothing")
 	}
 	out := &Subtitle{PluginID: c.pluginID, Language: c.language, Title: c.title, Format: c.format}
-	if containsString(subtitleFormats, result.Format) {
+	if slices.Contains(subtitleFormats, result.Format) {
 		out.Format = result.Format
 	}
 	switch {
@@ -649,7 +649,7 @@ func looksLikeText(data []byte) bool {
 		return true
 	}
 	head := data[:min(len(data), 4096)]
-	return utf8.Valid(data) && !bytes.ContainsRune(head, 0) || !bytes.ContainsRune(head, 0)
+	return !bytes.ContainsRune(head, 0)
 }
 
 // ---- 服务端方法 ----
@@ -751,7 +751,7 @@ func (m *Manager) deliver() {
 				m.mu.RLock()
 				u, running := r.unit, r.status == StatusRunning
 				m.mu.RUnlock()
-				if running && u != nil && containsString(u.manifest.Events, next.name) {
+				if running && u != nil && slices.Contains(u.manifest.Events, next.name) {
 					_, _ = m.call(m.ctx, u, "events", []string{"events", next.name}, next.data)
 				}
 			}
@@ -815,11 +815,7 @@ func (m *Manager) RunTask(id, taskID string) error {
 	if r == nil {
 		return ErrNotFound
 	}
-	declared := false
-	for _, task := range r.manifest.Tasks {
-		declared = declared || task.ID == taskID
-	}
-	if !declared {
+	if !slices.ContainsFunc(r.manifest.Tasks, func(task TaskDecl) bool { return task.ID == taskID }) {
 		return ErrNotFound
 	}
 	if m.running(id) == nil || m.opts.Scheduler == nil {

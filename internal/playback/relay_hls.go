@@ -9,13 +9,17 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 const maxPlaylistBytes = 2 << 20
 
-var uriAttribute = regexp.MustCompile(`(?:^|[,:])(?:[A-Z0-9-]*-)?URI="([^"\r\n]*)"`)
+var (
+	uriAttribute = regexp.MustCompile(`(?:^|[,:])(?:[A-Z0-9-]*-)?URI="([^"\r\n]*)"`)
+	playlistTags = []string{"#EXT-X-MEDIA", "#EXT-X-I-FRAME-STREAM-INF", "#EXT-X-RENDITION-REPORT", "#EXT-X-IMAGE-STREAM-INF"}
+)
 
 func (s *Service) relayCipher() (cipher.AEAD, error) {
 	s.relayKeyOnce.Do(func() {
@@ -125,7 +129,7 @@ func rewritePlaylist(text string, rewrite func(string, bool) (string, error)) (s
 			last := 0
 			for _, pos := range attrs {
 				out.WriteString(line[last:pos[2]])
-				target, err := rewrite(line[pos[2]:pos[3]], tag == "#EXT-X-MEDIA" || tag == "#EXT-X-I-FRAME-STREAM-INF" || tag == "#EXT-X-RENDITION-REPORT" || tag == "#EXT-X-IMAGE-STREAM-INF")
+				target, err := rewrite(line[pos[2]:pos[3]], slices.Contains(playlistTags, tag))
 				if err != nil {
 					return "", err
 				}

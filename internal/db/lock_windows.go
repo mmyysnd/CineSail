@@ -1,8 +1,9 @@
 package db
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
 
 func lockFile(file *os.File, exclusive bool) error {

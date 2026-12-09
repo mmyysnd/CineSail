@@ -94,7 +94,7 @@ VALUES(?,?,?,?,?,?,?,1,?,0,?)`, id, libraryID, kind, fmt.Sprintf("item-%d", id),
 		t.Helper()
 		policy := auth.DefaultPolicy()
 		policy.Libraries = json.RawMessage(libraries)
-		if err := s.Auth.SetPolicy(ctx, readerID, policy); err != nil {
+		if _, err := s.Auth.UpdateAccount(ctx, 0, readerID, auth.AccountPatch{Policy: &policy}); err != nil {
 			t.Fatal(err)
 		}
 	}

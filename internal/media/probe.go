@@ -74,10 +74,7 @@ type Prober struct{ FFmpeg, FFprobe string }
 // NewProber finds ffprobe beside the configured ffmpeg before trying PATH.
 func NewProber(configured string) *Prober {
 	p := &Prober{FFmpeg: FindFFmpeg(configured)}
-	name := "ffprobe"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
+	name := exeName("ffprobe")
 	var candidates []string
 	if p.FFmpeg != "" {
 		candidates = append(candidates, filepath.Join(filepath.Dir(p.FFmpeg), name))
@@ -88,15 +85,7 @@ func NewProber(configured string) *Prober {
 		}
 	}
 	candidates = append(candidates, filepath.Join(jellyfinDir, name))
-	for _, candidate := range candidates {
-		if fi, err := os.Stat(candidate); err == nil && fi.Mode().IsRegular() {
-			p.FFprobe = candidate
-			break
-		}
-	}
-	if p.FFprobe == "" {
-		p.FFprobe, _ = exec.LookPath("ffprobe")
-	}
+	p.FFprobe = findBinary("ffprobe", candidates...)
 	return p
 }
 
@@ -297,6 +286,8 @@ type rawStream struct {
 	SideData    []map[string]json.RawMessage `json:"side_data_list"`
 }
 
+func secondsToMs(sec number) int64 { return int64(math.Round(float64(sec) * 1000)) }
+
 // NormalizeProbe is pure so HDR and track rules can be tested without FFmpeg.
 func NormalizeProbe(raw []byte) (Info, error) {
 	var doc struct {
@@ -314,7 +305,10 @@ func NormalizeProbe(raw []byte) (Info, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return Info{}, fmt.Errorf("decode media probe: %w", err)
 	}
-	i := Info{Container: normalizeContainer(doc.Format.Name, doc.Streams), DurationMs: int64(math.Round(float64(doc.Format.Duration) * 1000)), Bitrate: int64(doc.Format.Bitrate), Streams: []Stream{}, Chapters: []Chapter{}}
+	i := Info{
+		Container: normalizeContainer(doc.Format.Name, doc.Streams), DurationMs: secondsToMs(doc.Format.Duration),
+		Bitrate: int64(doc.Format.Bitrate), Streams: []Stream{}, Chapters: []Chapter{},
+	}
 	videoIndex, audioIndex := -1, -1
 	for _, r := range doc.Streams {
 		if r.Type != "video" && r.Type != "audio" && r.Type != "subtitle" {
@@ -323,8 +317,16 @@ func NormalizeProbe(raw []byte) (Info, error) {
 		if r.Type == "video" && r.Disposition["attached_pic"] != 0 {
 			continue
 		}
-		s := Stream{Index: r.Index, Type: r.Type, Codec: r.Codec, Profile: r.Profile, Width: r.Width, Height: r.Height, Bitrate: int64(r.Bitrate), Channels: r.Channels, Layout: r.Layout, Default: r.Disposition["default"] != 0, Forced: r.Disposition["forced"] != 0, SDH: r.Disposition["hearing_impaired"] != 0 || r.Disposition["captions"] != 0, Language: normalizeLanguage(r.Tags["language"]), Title: r.Tags["title"]}
-		if r.Type == "video" {
+		s := Stream{
+			Index: r.Index, Type: r.Type, Codec: r.Codec, Profile: r.Profile,
+			Width: r.Width, Height: r.Height, Bitrate: int64(r.Bitrate),
+			Channels: r.Channels, Layout: r.Layout,
+			Default: r.Disposition["default"] != 0, Forced: r.Disposition["forced"] != 0,
+			SDH:      r.Disposition["hearing_impaired"] != 0 || r.Disposition["captions"] != 0,
+			Language: normalizeLanguage(r.Tags["language"]), Title: r.Tags["title"],
+		}
+		switch r.Type {
+		case "video":
 			s.BitDepth = bitDepth(r)
 			s.FPS = frameRate(r.AvgRate)
 			if s.FPS == 0 {
@@ -335,17 +337,16 @@ func NormalizeProbe(raw []byte) (Info, error) {
 				videoIndex = len(i.Streams)
 				i.VideoLevel = r.Level
 			}
-		}
-		if r.Type == "audio" {
-			profile := strings.ToLower(r.Profile + " " + r.Tags["title"])
-			side, _ := json.Marshal(r.SideData)
-			profile += " " + strings.ToLower(string(side))
-			s.Atmos = (r.Codec == "truehd" || r.Codec == "eac3") && (strings.Contains(profile, "atmos") || strings.Contains(profile, "joc"))
+		case "audio":
+			if r.Codec == "truehd" || r.Codec == "eac3" {
+				side, _ := json.Marshal(r.SideData)
+				profile := strings.ToLower(r.Profile + " " + r.Tags["title"] + " " + string(side))
+				s.Atmos = strings.Contains(profile, "atmos") || strings.Contains(profile, "joc")
+			}
 			if audioIndex < 0 || (!i.Streams[audioIndex].Default && s.Default) {
 				audioIndex = len(i.Streams)
 			}
-		}
-		if r.Type == "subtitle" {
+		case "subtitle":
 			switch r.Codec {
 			case "subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "ttml":
 				s.Text = true
@@ -353,35 +354,28 @@ func NormalizeProbe(raw []byte) (Info, error) {
 		}
 		i.Streams = append(i.Streams, s)
 		if i.DurationMs == 0 && r.Duration > 0 {
-			i.DurationMs = int64(math.Round(float64(r.Duration) * 1000))
+			i.DurationMs = secondsToMs(r.Duration)
 		}
 	}
 	if videoIndex >= 0 {
 		v := i.Streams[videoIndex]
-		i.Width = v.Width
-		i.Height = v.Height
-		i.VideoCodec = v.Codec
-		i.VideoProfile = v.Profile
-		i.BitDepth = v.BitDepth
-		i.FPS = v.FPS
-		i.HDR = v.HDR
+		i.Width, i.Height, i.VideoCodec, i.VideoProfile = v.Width, v.Height, v.Codec, v.Profile
+		i.BitDepth, i.FPS, i.HDR = v.BitDepth, v.FPS, v.HDR
 	}
 	if audioIndex >= 0 {
 		a := i.Streams[audioIndex]
-		i.AudioCodec = a.Codec
-		i.AudioChannels = a.Channels
-		i.AudioAtmos = a.Atmos
+		i.AudioCodec, i.AudioChannels, i.AudioAtmos = a.Codec, a.Channels, a.Atmos
 	}
 	for _, c := range doc.Chapters {
-		i.Chapters = append(i.Chapters, Chapter{StartMs: int64(math.Round(float64(c.Start) * 1000)), Title: c.Tags["title"]})
+		i.Chapters = append(i.Chapters, Chapter{StartMs: secondsToMs(c.Start), Title: c.Tags["title"]})
 	}
 	return i, nil
 }
 
 func normalizeContainer(name string, streams []rawStream) string {
-	names := strings.Split(name, ",")
-	n := names[0]
-	if n == "matroska" {
+	n, _, _ := strings.Cut(name, ",")
+	switch n {
+	case "matroska":
 		for _, s := range streams {
 			if s.Type == "video" && (s.Codec == "vp8" || s.Codec == "vp9" || s.Codec == "av1") {
 				for _, other := range streams {
@@ -393,8 +387,6 @@ func normalizeContainer(name string, streams []rawStream) string {
 			}
 		}
 		return "mkv"
-	}
-	switch n {
 	case "mov":
 		return "mp4"
 	case "mpegts":
@@ -406,6 +398,7 @@ func normalizeContainer(name string, streams []rawStream) string {
 	}
 	return n
 }
+
 func frameRate(rate string) float64 {
 	a, b, ok := strings.Cut(rate, "/")
 	x, _ := strconv.ParseFloat(a, 64)
@@ -418,12 +411,14 @@ func frameRate(rate string) float64 {
 	}
 	return x / y
 }
+
 func bitDepth(r rawStream) int {
 	if r.Bits > 0 {
 		return int(r.Bits)
 	}
 	for _, n := range []int{16, 14, 12, 10, 9} {
-		if strings.Contains(r.PixFmt, strconv.Itoa(n)+"le") || strings.Contains(r.PixFmt, strconv.Itoa(n)+"be") {
+		s := strconv.Itoa(n)
+		if strings.Contains(r.PixFmt, s+"le") || strings.Contains(r.PixFmt, s+"be") {
 			return n
 		}
 	}

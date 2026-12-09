@@ -1,12 +1,13 @@
 package tasks
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -35,15 +36,15 @@ func trimCache(ctx context.Context, dir string, limit int64, now time.Time) (int
 	if !info.IsDir() {
 		return 0, 0, errors.New("cache path is not a real directory")
 	}
-	listing, err := os.ReadDir(dir)
-	if err != nil {
-		return 0, 0, err
-	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer root.Close()
+	listing, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return 0, 0, err
+	}
 
 	removed, freed := 0, int64(0)
 	var entries []cacheEntry
@@ -73,11 +74,11 @@ func trimCache(ctx context.Context, dir string, limit int64, now time.Time) (int
 	if total <= limit {
 		return removed, freed, nil
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		if !entries[i].used.Equal(entries[j].used) {
-			return entries[i].used.Before(entries[j].used)
+	slices.SortFunc(entries, func(a, b cacheEntry) int {
+		if c := a.used.Compare(b.used); c != 0 {
+			return c
 		}
-		return entries[i].name < entries[j].name
+		return cmp.Compare(a.name, b.name)
 	})
 	target := limit - limit/10
 	var failure error

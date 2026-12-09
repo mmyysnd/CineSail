@@ -14,6 +14,7 @@ const writeWait = 5 * time.Second
 
 var errWriteBusy = errors.New("database writer is busy")
 
+// IsBusy 报告错误是否由 SQLite 锁竞争或写队列等待超时导致。
 func IsBusy(err error) bool {
 	var failure *sqlite.Error
 	if errors.As(err, &failure) {
@@ -36,6 +37,7 @@ func isUnreadable(err error) bool {
 	return false
 }
 
+// WritePool 包装单连接写池，对排队等待写连接和开启事务施加超时上限，但不截断已开始的事务。
 type WritePool struct {
 	*sql.DB
 	wait time.Duration
@@ -64,6 +66,7 @@ func (pool *WritePool) Exec(query string, args ...any) (sql.Result, error) {
 	return pool.ExecContext(context.Background(), query, args...)
 }
 
+// WriteTx 包装已获取的写事务，在提交或回滚时释放对应的取消上下文。
 type WriteTx struct {
 	*sql.Tx
 	cancel context.CancelCauseFunc

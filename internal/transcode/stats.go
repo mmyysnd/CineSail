@@ -3,10 +3,11 @@ package transcode
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/plaindir"
 )
 
 // Stats 是给后台概览看的转码情况。
@@ -40,15 +41,18 @@ type HardwareInfo struct {
 	AutoVideoLimit int `json:"autoVideoLimit"`
 }
 
+func autoVideoLimit(hardware string) int {
+	if hardware != "software" {
+		return 3
+	}
+	return max(1, runtime.GOMAXPROCS(0)/4)
+}
+
 // HardwareInfo 返回硬件加速的检测结果与按当前设置实际使用的编码方式。
 func (engine *Engine) HardwareInfo() HardwareInfo {
 	kinds, done := engine.pipeline.Detected()
 	active := engine.hardware()
-	limit := max(1, runtime.GOMAXPROCS(0)/4)
-	if active != "software" {
-		limit = 3
-	}
-	return HardwareInfo{Available: engine.ffmpeg != "", Ready: done || engine.ffmpeg == "", Detected: kinds, Active: active, AutoVideoLimit: limit}
+	return HardwareInfo{Available: engine.ffmpeg != "", Ready: done || engine.ffmpeg == "", Detected: kinds, Active: active, AutoVideoLimit: autoVideoLimit(active)}
 }
 
 // videoLimit 是同时允许的视频转码数：设置里是 0 时按机器自动决定。
@@ -58,10 +62,7 @@ func (engine *Engine) videoLimit() int {
 		limit = engine.store.GetInt("transcode.max_video")
 	}
 	if limit == 0 {
-		limit = max(1, runtime.GOMAXPROCS(0)/4)
-		if engine.hardware() != "software" {
-			limit = 3
-		}
+		return autoVideoLimit(engine.hardware())
 	}
 	return limit
 }
@@ -129,10 +130,7 @@ func (engine *Engine) Sweep() (int, int64, error) {
 	if engine.closed {
 		return 0, 0, nil
 	}
-	if err := plainDirectory(engine.root); err != nil {
-		return 0, 0, err
-	}
-	dir, err := os.OpenRoot(engine.root)
+	dir, err := plaindir.Open(engine.root)
 	if err != nil {
 		return 0, 0, err
 	}

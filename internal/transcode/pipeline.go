@@ -38,7 +38,7 @@ func inputOptions(spec Spec) ([]string, error) {
 }
 
 func pipelineArgs(spec Spec, first int, seekMs int64, device hardwareDevice, filters filterSet) ([]string, bool, error) {
-	if spec.Mode != "video" && spec.Mode != "audio" && spec.Mode != "remux" || first < 0 || seekMs < 0 {
+	if !validMode(spec.Mode) || first < 0 || seekMs < 0 {
 		return nil, false, errors.New("invalid transcode plan")
 	}
 	protocol, err := inputOptions(spec)

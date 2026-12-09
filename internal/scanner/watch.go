@@ -2,8 +2,10 @@ package scanner
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,35 +71,24 @@ func (e *Engine) reconfigure(ctx context.Context, id int64, resume bool) error {
 		e.watchStatus(ctx, id, true)
 		return nil
 	}
-	rows, err := e.database.Read.QueryContext(ctx, "SELECT path FROM library_folders WHERE library_id=?", id)
+	roots, err := e.libraryFolders(ctx, id)
 	if err != nil {
 		return err
 	}
-	roots := []string{}
-	for rows.Next() {
-		var root string
-		if err = rows.Scan(&root); err != nil {
-			break
-		}
-		roots = append(roots, root)
-	}
-	_ = rows.Close()
-	if err != nil {
-		return err
-	}
+	protected := append([]string{e.database.DataDir}, e.options.ProtectedDirs...)
 	for _, root := range roots {
-		protected := append([]string{e.database.DataDir}, e.options.ProtectedDirs...)
 		dirs, walkErr := watchDirectories(ctx, root, protected)
 		if walkErr != nil {
 			e.watchStatus(ctx, id, true)
 			return nil
 		}
 		for _, dir := range dirs {
+			var addErr error
 			e.mu.Lock()
 			ids := e.watched[dir]
 			if ids == nil {
-				err = e.watcher.Add(dir)
-				if err == nil {
+				addErr = e.watcher.Add(dir)
+				if addErr == nil {
 					ids = map[int64]bool{}
 					e.watched[dir] = ids
 				}
@@ -106,7 +97,7 @@ func (e *Engine) reconfigure(ctx context.Context, id int64, resume bool) error {
 				ids[id] = true
 			}
 			e.mu.Unlock()
-			if err != nil {
+			if addErr != nil {
 				e.watchStatus(ctx, id, true)
 				return nil
 			}
@@ -134,13 +125,8 @@ func watchDirectories(ctx context.Context, root string, protected []string) ([]s
 		if err != nil {
 			return err
 		}
-		if branch[real] {
+		if branch[real] || insideAny(protected, real) || insideAny(protected, dir) {
 			return nil
-		}
-		for _, path := range protected {
-			if inside(path, real) || inside(path, dir) {
-				return nil
-			}
 		}
 		branch[real] = true
 		defer delete(branch, real)
@@ -148,10 +134,8 @@ func watchDirectories(ctx context.Context, root string, protected []string) ([]s
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
-			if strings.EqualFold(entry.Name(), ".ignore") || strings.EqualFold(entry.Name(), ".nomedia") {
-				return nil
-			}
+		if hasIgnoreMarker(entries) {
+			return nil
 		}
 		dirs = append(dirs, dir)
 		for _, entry := range entries {
@@ -256,10 +240,7 @@ func (e *Engine) events(ctx context.Context) {
 			for id, at := range pending {
 				if !at.After(now) {
 					delete(pending, id)
-					dirs := []string{}
-					for dir := range directories[id] {
-						dirs = append(dirs, dir)
-					}
+					dirs := slices.Collect(maps.Keys(directories[id]))
 					delete(directories, id)
 					_ = e.queueDirectories(ctx, id, dirs)
 				}

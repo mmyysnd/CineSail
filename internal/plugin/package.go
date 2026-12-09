@@ -55,6 +55,7 @@ func ReadZip(data []byte) (*Package, error) {
 		return nil, invalid("the package contains more than 500 files")
 	}
 	files := map[string][]byte{}
+	seen := map[string]bool{}
 	total := int64(0)
 	for _, entry := range reader.File {
 		name := entry.Name
@@ -69,11 +70,10 @@ func ReadZip(data []byte) (*Package, error) {
 			continue
 		}
 		key := strings.ToLower(name)
-		for existing := range files {
-			if strings.ToLower(existing) == key {
-				return nil, invalid("the package contains the same file twice: %q", name)
-			}
+		if seen[key] {
+			return nil, invalid("the package contains the same file twice: %q", name)
 		}
+		seen[key] = true
 		if len(files) >= MaxPackageFiles {
 			return nil, invalid("the package contains more than 500 files")
 		}

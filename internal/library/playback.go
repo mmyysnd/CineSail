@@ -62,7 +62,6 @@ type PlayNext struct {
 // PlayItem 是开始播放一个条目所需的全部资料：条目本身、它的文件、访问者上次的选择与下一集。
 type PlayItem struct {
 	Card  Card
-	Year  int
 	Files []PlayFile
 	// 以下是访问者上次播放留下的记录；访客没有。
 	PositionMs  int64
@@ -84,7 +83,7 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 	if card.Type != "movie" && card.Type != "episode" && card.Type != "video" {
 		return PlayItem{}, itemNotFound()
 	}
-	item := PlayItem{Card: card, Year: card.Year, LastAudio: -1, ExternalIDs: map[string]string{}}
+	item := PlayItem{Card: card, LastAudio: -1, ExternalIDs: map[string]string{}}
 	var externalIDs string
 	if err = s.Database.Read.QueryRowContext(ctx, "SELECT coalesce(external_ids,'') FROM items WHERE id=?", id).Scan(&externalIDs); err == nil && externalIDs != "" {
 		_ = json.Unmarshal([]byte(externalIDs), &item.ExternalIDs)
@@ -92,55 +91,11 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 			item.ExternalIDs = map[string]string{}
 		}
 	}
-	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,coalesce(f.version_label,''),coalesce(f.part_number,0),f.is_default,f.path,f.is_strm,coalesce(f.target,''),coalesce(f.target_kind,''),
-		coalesce(f.container,''),coalesce(f.duration_ms,0),coalesce(f.bitrate,0),coalesce(f.width,0),coalesce(f.height,0),coalesce(f.video_codec,''),coalesce(f.bit_depth,0),f.hdr,
-		f.probed_at IS NOT NULL AND f.probe_error IS NULL,f.fingerprint,coalesce(f.streams,''),coalesce(f.audio_codec,''),coalesce(f.audio_channels,0),coalesce(f.fps,0)
-		FROM media_files f JOIN items i ON i.id=f.item_id WHERE f.item_id=? AND f.missing_since IS NULL AND `+v.visible("i")+`
-		ORDER BY f.id`, id)
-	if err != nil {
+	if item.Files, err = s.loadPlayFiles(ctx, v, id); err != nil {
 		return PlayItem{}, err
 	}
-	for rows.Next() {
-		var f PlayFile
-		var streams string
-		if err = rows.Scan(&f.ID, &f.Label, &f.PartNumber, &f.IsDefault, &f.Path, &f.IsStrm, &f.Target, &f.TargetKind, &f.Container, &f.DurationMs, &f.Bitrate, &f.Width, &f.Height,
-			&f.VideoCodec, &f.BitDepth, &f.HDR, &f.Probed, &f.Fingerprint, &streams, &f.AudioCodec, &f.Channels, &f.FPS); err != nil {
-			break
-		}
-		if streams != "" {
-			_ = json.Unmarshal([]byte(streams), &f.Streams)
-		}
-		item.Files = append(item.Files, f)
-	}
-	_ = rows.Close()
-	if err == nil {
-		err = rows.Err()
-	}
-	if err != nil {
+	if err = s.loadPlaySubtitles(ctx, item.Files); err != nil {
 		return PlayItem{}, err
-	}
-	scanner.SortVersions(item.Files, func(f PlayFile) scanner.VersionSortKey {
-		return scanner.VersionSortKey{ID: f.ID, Path: f.Path, Label: f.Label, PartNumber: f.PartNumber}
-	})
-	for i := range item.Files {
-		subs, err := s.Database.Read.QueryContext(ctx, `SELECT id,path,format,coalesce(language,''),coalesce(title,''),is_default,is_forced FROM subtitles WHERE media_file_id=? ORDER BY is_default DESC,id`, item.Files[i].ID)
-		if err != nil {
-			return PlayItem{}, err
-		}
-		for subs.Next() {
-			var sub PlaySubtitle
-			if err = subs.Scan(&sub.ID, &sub.Path, &sub.Format, &sub.Language, &sub.Title, &sub.IsDefault, &sub.Forced); err != nil {
-				break
-			}
-			item.Files[i].Subtitles = append(item.Files[i].Subtitles, sub)
-		}
-		_ = subs.Close()
-		if err == nil {
-			err = subs.Err()
-		}
-		if err != nil {
-			return PlayItem{}, err
-		}
 	}
 	if v.UserID != 0 {
 		var file, audio sql.NullInt64
@@ -160,6 +115,66 @@ func (s *Service) PlayItem(ctx context.Context, v Viewer, id int64) (PlayItem, e
 		}
 	}
 	return item, nil
+}
+
+func (s *Service) loadPlayFiles(ctx context.Context, v Viewer, itemID int64) ([]PlayFile, error) {
+	rows, err := s.Database.Read.QueryContext(ctx, `SELECT f.id,coalesce(f.version_label,''),coalesce(f.part_number,0),f.is_default,f.path,f.is_strm,coalesce(f.target,''),coalesce(f.target_kind,''),
+		coalesce(f.container,''),coalesce(f.duration_ms,0),coalesce(f.bitrate,0),coalesce(f.width,0),coalesce(f.height,0),coalesce(f.video_codec,''),coalesce(f.bit_depth,0),f.hdr,
+		f.probed_at IS NOT NULL AND f.probe_error IS NULL,f.fingerprint,coalesce(f.streams,''),coalesce(f.audio_codec,''),coalesce(f.audio_channels,0),coalesce(f.fps,0)
+		FROM media_files f JOIN items i ON i.id=f.item_id WHERE f.item_id=? AND f.missing_since IS NULL AND `+v.visible("i")+`
+		ORDER BY f.id`, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var files []PlayFile
+	for rows.Next() {
+		var f PlayFile
+		var streams string
+		if err = rows.Scan(&f.ID, &f.Label, &f.PartNumber, &f.IsDefault, &f.Path, &f.IsStrm, &f.Target, &f.TargetKind, &f.Container, &f.DurationMs, &f.Bitrate, &f.Width, &f.Height,
+			&f.VideoCodec, &f.BitDepth, &f.HDR, &f.Probed, &f.Fingerprint, &streams, &f.AudioCodec, &f.Channels, &f.FPS); err != nil {
+			return nil, err
+		}
+		if streams != "" {
+			_ = json.Unmarshal([]byte(streams), &f.Streams)
+		}
+		files = append(files, f)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	scanner.SortVersions(files, func(f PlayFile) scanner.VersionSortKey {
+		return scanner.VersionSortKey{ID: f.ID, Path: f.Path, Label: f.Label, PartNumber: f.PartNumber}
+	})
+	return files, nil
+}
+
+func (s *Service) loadPlaySubtitles(ctx context.Context, files []PlayFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(files))
+	byID := make(map[int64]*PlayFile, len(files))
+	for i := range files {
+		ids[i] = files[i].ID
+		byID[files[i].ID] = &files[i]
+	}
+	rows, err := s.Database.Read.QueryContext(ctx, `SELECT media_file_id,id,path,format,coalesce(language,''),coalesce(title,''),is_default,is_forced FROM subtitles WHERE media_file_id IN (`+idList(ids)+`) ORDER BY is_default DESC,id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var fileID int64
+		var sub PlaySubtitle
+		if err = rows.Scan(&fileID, &sub.ID, &sub.Path, &sub.Format, &sub.Language, &sub.Title, &sub.IsDefault, &sub.Forced); err != nil {
+			return err
+		}
+		if file := byID[fileID]; file != nil {
+			file.Subtitles = append(file.Subtitles, sub)
+		}
+	}
+	return rows.Err()
 }
 
 // CanSee 报告条目此刻对访问者是否可见。播放会话在心跳时复查，分类被收回后流随即停止。
@@ -292,29 +307,31 @@ func (s *Service) episodeRows(ctx context.Context, v Viewer, extra string, args 
 	return list, rows.Err()
 }
 
-// resumeIDs 给出首页"继续观看"行的条目：有未看完进度的电影与普通视频；每部剧集一集。按最近观看时间倒序。
-func (s *Service) resumeIDs(ctx context.Context, v Viewer) ([]int64, error) {
-	if v.UserID == 0 {
-		return nil, nil
-	}
-	entries := []seriesPick{}
+func (s *Service) resumeMovies(ctx context.Context, v Viewer) ([]seriesPick, error) {
 	rows, err := s.Database.Read.QueryContext(ctx, `SELECT i.id,u.last_played_at FROM user_data u JOIN items i ON i.id=u.item_id
 		WHERE u.user_id=? AND u.position_ms>0 AND u.last_played_at IS NOT NULL AND i.type IN ('movie','video') AND `+v.visible("i")+`
 		ORDER BY u.last_played_at DESC,i.id DESC LIMIT ?`, v.UserID, rowSize)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
+	entries := []seriesPick{}
 	for rows.Next() {
 		var entry seriesPick
 		if err = rows.Scan(&entry.episodeID, &entry.at); err != nil {
-			break
+			return nil, err
 		}
 		entries = append(entries, entry)
 	}
-	_ = rows.Close()
-	if err == nil {
-		err = rows.Err()
+	return entries, rows.Err()
+}
+
+// resumeIDs 给出首页"继续观看"行的条目：有未看完进度的电影与普通视频；每部剧集一集。按最近观看时间倒序。
+func (s *Service) resumeIDs(ctx context.Context, v Viewer) ([]int64, error) {
+	if v.UserID == 0 {
+		return nil, nil
 	}
+	entries, err := s.resumeMovies(ctx, v)
 	if err != nil {
 		return nil, err
 	}

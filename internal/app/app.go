@@ -48,6 +48,7 @@ func Handler(database *db.DB, store *settings.Store, cfg config.Config) http.Han
 type catalog struct {
 	libraries *library.Service
 	images    *images.Service
+	activity  *activity.Store
 	// playback 为空时（测试里）由接口层自行创建。
 	playback *playback.Service
 	// tasks 是自动维护的调度器，system 是系统状态采样器；测试里可以为空。
@@ -61,7 +62,7 @@ type catalog struct {
 
 func newCatalog(database *db.DB, cfg config.Config) catalog {
 	imageService := images.New(filepath.Join(cfg.CacheDir, "images"))
-	return catalog{images: imageService, libraries: &library.Service{Database: database, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}, CacheDir: cfg.CacheDir, InvalidateImage: imageService.Invalidate}}
+	return catalog{images: imageService, activity: activity.New(database), libraries: &library.Service{Database: database, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}, CacheDir: cfg.CacheDir, InvalidateImage: imageService.Invalidate}}
 }
 
 // scanOptions 是扫描器的配置：分类的内容一有变化就通知片库服务，搜索随之更新；
@@ -72,38 +73,42 @@ func scanOptions(cfg config.Config, c catalog) scanner.Options {
 
 func handler(database *db.DB, store *settings.Store, cfg config.Config, c catalog, engine *scanner.Engine) http.Handler {
 	accounts := auth.New(database, store)
-	log := activity.New(database)
 	accounts.Activity = func(ctx context.Context, key string, params map[string]any) {
 		level := "info"
 		if key == "auth.locked" {
 			level = "warn"
 		}
-		if err := log.Record(ctx, level, key, params, 0); err != nil {
+		if err := c.activity.Record(ctx, level, key, params, 0); err != nil {
 			slog.Warn("record account activity", "err", err)
 		}
 	}
 	initialization := &setup.Service{Database: database, Settings: store, ProtectedDirs: []string{cfg.DataDir, cfg.CacheDir}}
-	libraries, imageService := c.libraries, c.images
 	if engine != nil {
-		libraries.Scanner = engine
+		c.libraries.Scanner = engine
 		initialization.AfterComplete = func(ctx context.Context) {
 			if err := engine.QueueAll(ctx); err != nil {
 				slog.Warn("queue initial library scan", "err", err)
 			}
 		}
 	}
-	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: libraries, Images: imageService, Playback: c.playback,
-		Tasks: c.tasks, System: c.system, Activity: log, Started: c.started,
+	server := &api.Server{Database: database, Settings: store, Auth: accounts, Setup: initialization, Version: Version, Libraries: c.libraries, Images: c.images, Playback: c.playback,
+		Tasks: c.tasks, System: c.system, Activity: c.activity, Started: c.started,
 		Deploy: api.Deploy{Port: cfg.Port, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir}, PluginAPI: PluginAPIVersion, Plugins: c.plugins}
+	ui := webui.FS()
 	mux := http.NewServeMux()
 	mux.Handle("/api/", server.Router())
 	// 浏览器端插件的文件：只读取数据目录（或开发目录）里该插件自己的 web/ 与图标。
 	if c.plugins != nil {
 		mux.Handle("/plugins/", c.plugins)
 	}
-	mux.Handle("/", httpx.SPA(webui.FS()))
-	return httpx.Security(accounts.Middleware(mux), func() []string { return store.GetStrings("network.trusted_proxies") }, scriptHashes(webui.FS()))
+	mux.Handle("/", httpx.SPA(ui))
+	return httpx.Security(accounts.Middleware(mux), func() []string { return store.GetStrings("network.trusted_proxies") }, scriptHashes(ui))
 }
+
+var (
+	scriptTagPattern = regexp.MustCompile(`(?s)<script([^>]*)>(.*?)</script>`)
+	scriptSrcPattern = regexp.MustCompile(`(?i)\bsrc\s*=`)
+)
 
 // 首屏主题脚本只按内嵌文件的精确内容放行，不开放任意内联脚本。
 func scriptHashes(files fs.FS) []string {
@@ -111,10 +116,9 @@ func scriptHashes(files fs.FS) []string {
 	if err != nil {
 		return nil
 	}
-	pattern := regexp.MustCompile(`(?s)<script([^>]*)>(.*?)</script>`)
 	hashes := []string{}
-	for _, match := range pattern.FindAllSubmatch(index, -1) {
-		if regexp.MustCompile(`(?i)\bsrc\s*=`).Match(match[1]) {
+	for _, match := range scriptTagPattern.FindAllSubmatch(index, -1) {
+		if scriptSrcPattern.Match(match[1]) {
 			continue
 		}
 		hash := sha256.Sum256(match[2])
@@ -174,14 +178,13 @@ func Run(ctx context.Context, cfg config.Config) error {
 	engine := scanner.NewEngine(database, store, options)
 	stop = append(stop, engine.Close)
 	// 自动维护：按计划清理缓存、备份数据库、清理过期会话、检查失效媒体、整理数据库。
-	events := activity.New(database)
-	shelf.tasks = tasks.New(tasks.Options{Database: database, Settings: store, Activity: events, CacheDir: cfg.CacheDir, Playback: shelf.playback, Catalog: shelf.libraries})
+	shelf.tasks = tasks.New(tasks.Options{Database: database, Settings: store, Activity: shelf.activity, CacheDir: cfg.CacheDir, Playback: shelf.playback, Catalog: shelf.libraries})
 	stop = append(stop, shelf.tasks.Close)
 	if err = shelf.tasks.Start(ctx); err != nil {
 		return err
 	}
 	// 插件宿主：扫描、播放与调度器都要用它，所以在扫描开始之前接好。
-	shelf.plugins, err = plugin.Open(ctx, plugin.Options{Database: database, Settings: store, Activity: events, Scheduler: shelf.tasks, Version: Version, DevDir: cfg.PluginDev})
+	shelf.plugins, err = plugin.Open(ctx, plugin.Options{Database: database, Settings: store, Activity: shelf.activity, Scheduler: shelf.tasks, Version: Version, DevDir: cfg.PluginDev})
 	if err != nil {
 		return err
 	}
@@ -196,7 +199,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 	// 系统状态只在有人查看后台概览时采样，平时不占用任何资源。
 	shelf.system = sysinfo.NewSampler()
 	stop = append(stop, shelf.system.Close)
-	if err := events.Record(ctx, "info", "system.started", map[string]any{"version": Version}, 0); err != nil {
+	if err := shelf.activity.Record(ctx, "info", "system.started", map[string]any{"version": Version}, 0); err != nil {
 		slog.Warn("record start", "err", err)
 	}
 	// 搜索索引在后台读进内存；读不成也不要紧，第一次搜索时会再读。

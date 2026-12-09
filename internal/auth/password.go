@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -18,7 +19,16 @@ type passwordParameters struct {
 	parallel   uint8
 }
 
-var hashSlots = make(chan struct{}, 2)
+var (
+	hashSlots   = make(chan struct{}, 2)
+	memoryOnce  sync.Once
+	memoryIsLow bool
+)
+
+func lowMemory() bool {
+	memoryOnce.Do(func() { memoryIsLow = detectLowMemory() })
+	return memoryIsLow
+}
 
 func currentParameters() passwordParameters {
 	if lowMemory() {

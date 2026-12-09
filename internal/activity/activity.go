@@ -19,9 +19,15 @@ type Store struct{ database *db.DB }
 // New binds activity writes to the serialized database pool.
 func New(database *db.DB) *Store { return &Store{database: database} }
 
-var eventPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$`)
+// MaxEntries 是活动日志最多保留的条数。
+const MaxEntries = 1000
 
-// Record stores an event and keeps the most recent 1000. Sensitive parameter
+var (
+	eventPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$`)
+	sensitiveKeys = []string{"password", "passwd", "token", "secret", "credential", "authorization", "cookie", "apikey"}
+)
+
+// Record stores an event and keeps the most recent MaxEntries. Sensitive parameter
 // names are rejected recursively; URLs have credentials and query data removed.
 func (s *Store) Record(ctx context.Context, level, eventType string, params map[string]any, userID int64) error {
 	if level != "info" && level != "warn" && level != "error" {
@@ -61,7 +67,7 @@ func (s *Store) Record(ctx context.Context, level, eventType string, params map[
 	if _, err = tx.ExecContext(ctx, "INSERT INTO activity(ts,level,type,params,user_id) VALUES (?,?,?,?,?)", time.Now().UTC().Unix(), level, eventType, string(raw), user); err != nil {
 		return fmt.Errorf("write activity: %w", err)
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 1000)"); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT ?)", MaxEntries); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -115,7 +121,7 @@ func sanitize(value any) (any, error) {
 	case map[string]any:
 		for key, item := range v {
 			lower := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
-			for _, secret := range []string{"password", "passwd", "token", "secret", "credential", "authorization", "cookie", "apikey"} {
+			for _, secret := range sensitiveKeys {
 				if strings.Contains(lower, secret) {
 					return nil, errors.New("sensitive activity parameter rejected")
 				}

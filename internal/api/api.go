@@ -31,7 +31,6 @@ type Server struct {
 	Settings  *settings.Store
 	Auth      *auth.Service
 	Setup     *setup.Service
-	Version   string
 	Libraries *library.Service
 	Images    *images.Service
 	// Playback 管理播放会话；没有配置时（测试里）在第一次建立路由时自动创建。
@@ -42,23 +41,26 @@ type Server struct {
 	System *sysinfo.Sampler
 	// Activity 是活动日志；没有配置时在建立路由时自动创建。
 	Activity *activity.Store
+	// Plugins 是插件宿主；没有配置时（测试里）没有任何插件。
+	Plugins *plugin.Manager
+
 	// Deploy 是部署参数（端口、目录），设置页只读显示；PluginAPI 是插件接口版本。
 	Deploy    Deploy
+	Version   string
 	PluginAPI int
-	// Plugins 是插件宿主；没有配置时（测试里）没有任何插件。
-	Plugins  *plugin.Manager
-	rpcLimit *auth.Limiter
+	// Started 是程序启动的时间，概览据此显示已运行多久。
+	Started time.Time
 	// UpdateURL 是检查更新查询的地址；为空时用 UpdateSource（测试里换成本地地址）。
 	UpdateURL string
-	// Started 是程序启动的时间，概览据此显示已运行多久。
-	Started    time.Time
+
+	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
+	catalog    *library.Service
 	setupLimit *auth.Limiter
 	hitLimit   *auth.Limiter
+	rpcLimit   *auth.Limiter
 	ffmpegSeen ffmpegCache
 	diskFree   func(string) (uint64, error)
 	backupLock sync.Mutex
-	// catalog 负责前台的条目查询；没有配置分类管理服务时（测试里）只用数据库即可工作。
-	catalog *library.Service
 }
 
 // Router 为每条接口强制指定级别，在任何业务入口前检查初始化标记。
@@ -86,8 +88,7 @@ func (s *Server) Router() *httpx.Router {
 		s.Started = time.Now()
 	}
 	router := httpx.NewRouter(func(level httpx.Access, w http.ResponseWriter, r *http.Request) bool {
-		path := r.URL.Path
-		if path != "/api/health" {
+		if path := r.URL.Path; path != "/api/health" {
 			done, err := s.Setup.Done(r.Context())
 			if err != nil {
 				httpx.ErrorResponse(w, err)
@@ -220,6 +221,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	identity := httpx.RequestIdentity(r)
 	canBrowse := done && identity.CanBrowse && !identity.MustChangePassword
 	libraries := []library.Ref{}
+	plugins := []plugin.BrowserPlugin{}
 	if canBrowse {
 		viewer, err := s.viewer(r)
 		if err != nil {
@@ -227,13 +229,26 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		libraries = viewer.Libraries
-	}
-	// 浏览器端插件只交给能浏览网站的访问者。
-	plugins := []plugin.BrowserPlugin{}
-	if canBrowse {
+		// 浏览器端插件只交给能浏览网站的访问者。
 		plugins = s.Plugins.Browser()
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"setupDone": done, "site": map[string]any{"name": s.Settings.GetString("site.name"), "language": s.Settings.GetString("site.language"), "theme": s.Settings.GetString("site.theme"), "version": s.Version}, "access": map[string]bool{"guest": s.Settings.GetBool("access.guest"), "registration": s.Settings.GetBool("access.registration")}, "user": u, "canBrowse": canBrowse, "libraries": libraries, "plugins": plugins})
+	httpx.WriteJSON(w, 200, map[string]any{
+		"setupDone": done,
+		"site": map[string]any{
+			"name":     s.Settings.GetString("site.name"),
+			"language": s.Settings.GetString("site.language"),
+			"theme":    s.Settings.GetString("site.theme"),
+			"version":  s.Version,
+		},
+		"access": map[string]bool{
+			"guest":        s.Settings.GetBool("access.guest"),
+			"registration": s.Settings.GetBool("access.registration"),
+		},
+		"user":      u,
+		"canBrowse": canBrowse,
+		"libraries": libraries,
+		"plugins":   plugins,
+	})
 }
 
 func (s *Server) browse(w http.ResponseWriter, r *http.Request) {
@@ -285,7 +300,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	u, session, err := s.Auth.Login(r.Context(), strings.TrimSpace(req.Username), req.Password, req.Remember, httpx.Client(r).IP, r.UserAgent())
+	u, session, err := s.Auth.Login(r.Context(), req.Username, req.Password, req.Remember, httpx.Client(r).IP, r.UserAgent())
 	if err != nil {
 		httpx.ErrorResponse(w, err)
 		return
@@ -302,7 +317,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	u, session, err := s.Auth.Register(r.Context(), strings.TrimSpace(req.Username), strings.TrimSpace(req.DisplayName), req.Password, httpx.Client(r).IP, r.UserAgent())
+	u, session, err := s.Auth.Register(r.Context(), req.Username, req.DisplayName, req.Password, httpx.Client(r).IP, r.UserAgent())
 	if err != nil {
 		httpx.ErrorResponse(w, err)
 		return

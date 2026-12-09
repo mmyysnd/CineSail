@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -187,12 +188,7 @@ type Manifest struct {
 
 // Has 表示清单是否声明了这个扩展点。
 func (m *Manifest) Has(point string) bool {
-	for _, p := range m.Provides {
-		if p == point {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.Provides, point)
 }
 
 // NeedsServer 表示插件有服务端代码。
@@ -245,15 +241,6 @@ func cleanRelative(name string) bool {
 	return true
 }
 
-func containsString(list []string, value string) bool {
-	for _, v := range list {
-		if v == value {
-			return true
-		}
-	}
-	return false
-}
-
 // ParseManifest 解析并校验清单的内容（不检查文件是否存在，也不判断是否与当前程序兼容）。
 func ParseManifest(raw []byte) (*Manifest, error) {
 	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
@@ -285,7 +272,7 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 	}
 	seen := map[string]bool{}
 	for _, point := range m.Provides {
-		if !containsString(extensionPoints, point) {
+		if !slices.Contains(extensionPoints, point) {
 			return nil, invalid(`plugin.json: unknown extension point %q`, point)
 		}
 		if seen[point] {
@@ -399,7 +386,7 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 		}
 	}
 	for _, event := range m.Events {
-		if !containsString(EventNames, event) {
+		if !slices.Contains(EventNames, event) {
 			return nil, invalid(`plugin.json: unknown event %q`, event)
 		}
 	}
@@ -547,7 +534,7 @@ func (m *Manifest) Claims(target string) bool {
 		return false
 	}
 	scheme, host := strings.ToLower(parsed.Scheme), strings.ToLower(parsed.Hostname())
-	if scheme != "" && containsString(r.Schemes, scheme) {
+	if scheme != "" && slices.Contains(r.Schemes, scheme) {
 		return true
 	}
 	if host != "" && (scheme == "http" || scheme == "https") {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/mmyysnd/CineSail/internal/db"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -199,31 +200,86 @@ func (s *Service) UpdateAccount(ctx context.Context, actorID, targetID int64, pa
 		return err
 	}
 	if patch.Username != nil {
-		if err = set("username", *patch.Username); uniqueViolation(err) {
-			return Account{}, failure(409, "username_taken")
+		if err = set("username", *patch.Username); err != nil {
+			if uniqueViolation(err) {
+				return Account{}, failure(409, "username_taken")
+			}
+			return Account{}, err
 		}
 	}
-	if err == nil && patch.DisplayName != nil {
-		err = set("display_name", *patch.DisplayName)
-	}
-	if err == nil && patch.Role != nil {
-		err = set("role", *patch.Role)
-	}
-	if err == nil && patch.Policy != nil {
-		err = set("policy", policy)
-	}
-	if err == nil && patch.Disabled != nil {
-		if err = set("disabled", *patch.Disabled); err == nil && *patch.Disabled {
-			_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=?", targetID)
+	if patch.DisplayName != nil {
+		if err = set("display_name", *patch.DisplayName); err != nil {
+			return Account{}, err
 		}
 	}
-	if err != nil {
-		return Account{}, err
+	if patch.Role != nil {
+		if err = set("role", *patch.Role); err != nil {
+			return Account{}, err
+		}
+	}
+	if patch.Policy != nil {
+		if err = set("policy", policy); err != nil {
+			return Account{}, err
+		}
+	}
+	if patch.Disabled != nil {
+		if err = set("disabled", *patch.Disabled); err != nil {
+			return Account{}, err
+		}
+		if *patch.Disabled {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=?", targetID); err != nil {
+				return Account{}, err
+			}
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return Account{}, err
 	}
 	return s.Account(ctx, targetID)
+}
+
+// selfProtected 是"不能对自己这样做"。不用 403：后台把 403 当作"这个账户已经不是管理员了"来处理。
+func selfProtected() error { return failure(409, "self_protected") }
+
+// 管理操作的保护规则在事务里复查，避免两名管理员并发移除最后一个管理员。
+func protect(ctx context.Context, tx *db.WriteTx, actorID, targetID int64, losesAdmin bool) error {
+	if actorID == targetID {
+		return selfProtected()
+	}
+	var role string
+	var disabled bool
+	if err := tx.QueryRowContext(ctx, "SELECT role,disabled FROM users WHERE id=?", targetID).Scan(&role, &disabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return failure(404, "not_found")
+		}
+		return err
+	}
+	if losesAdmin && role == "admin" && !disabled {
+		var admins int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&admins); err != nil {
+			return err
+		}
+		if admins <= 1 {
+			return failure(409, "last_admin")
+		}
+	}
+	return nil
+}
+
+// DeleteUser 依靠外键同时清除进度、收藏、历史与会话。
+func (s *Service) DeleteUser(ctx context.Context, actorID, targetID int64) error {
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = protect(ctx, tx, actorID, targetID, true); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM users WHERE id=?", targetID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ResetAccountPassword 给另一个账户生成临时密码：它的全部登录立即失效，下次登录必须改密。

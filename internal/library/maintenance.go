@@ -83,8 +83,8 @@ func (s *Service) PurgeMissing(ctx context.Context, before time.Time) (Purged, e
 
 	// 生成物的清理放在同一个写事务里：事务没结束前不会有新条目占用刚腾出来的编号，
 	// 不会把新条目的图片当成没人要的删掉。
-	for _, group := range []struct{ dir, table string }{{"items", "items"}, {"subtitles", "media_files"}} {
-		count, err := s.removeOrphans(ctx, tx, group.dir, group.table)
+	for _, group := range []struct{ dir, query string }{{"items", "SELECT id FROM items"}, {"subtitles", "SELECT id FROM media_files"}} {
+		count, err := s.removeOrphans(ctx, tx, group.dir, group.query)
 		purged.Artifacts += count
 		if err != nil {
 			return purged, err
@@ -100,9 +100,9 @@ func (s *Service) PurgeMissing(ctx context.Context, before time.Time) (Purged, e
 	return purged, tx.Commit()
 }
 
-// removeOrphans 删除 root 下名字是编号、而 table 里已经没有这个编号的文件夹。
+// removeOrphans 删除 root 下名字是编号、而数据库里已经没有这个编号的文件夹。
 // 名字不是编号的东西不是本程序生成的，一律不动。
-func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, group, table string) (int, error) {
+func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, group, idQuery string) (int, error) {
 	root, err := s.generatedDir(group)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -119,8 +119,7 @@ func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, group, tabl
 		return 0, nil
 	}
 	alive := map[int64]bool{}
-	// table 只会是上面写死的两个表名。
-	rows, err := tx.QueryContext(ctx, "SELECT id FROM "+table)
+	rows, err := tx.QueryContext(ctx, idQuery)
 	if err != nil {
 		return 0, err
 	}
@@ -143,8 +142,11 @@ func (s *Service) removeOrphans(ctx context.Context, tx *db.WriteTx, group, tabl
 		if err = ctx.Err(); err != nil {
 			return count, err
 		}
+		if !entry.IsDir() {
+			continue
+		}
 		id, parseErr := strconv.ParseInt(entry.Name(), 10, 64)
-		if parseErr != nil || id < 1 || itoa(id) != entry.Name() || !entry.IsDir() || alive[id] {
+		if parseErr != nil || id < 1 || itoa(id) != entry.Name() || alive[id] {
 			continue
 		}
 		if err = root.RemoveAll(entry.Name()); err != nil {

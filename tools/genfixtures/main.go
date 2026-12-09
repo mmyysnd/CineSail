@@ -107,16 +107,31 @@ func (g *generator) commandIn(dir string, args ...string) error {
 	}
 	return nil
 }
+func existsNonEmpty(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Size() > 0
+}
+
+func writeIfChanged(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	return os.WriteFile(path, data, 0600)
+}
+
 func (g *generator) output(name string, args ...string) error {
 	path := filepath.Join(g.mediaDir, name)
-	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+	if existsNonEmpty(path) {
 		return nil
 	}
 	fmt.Println("生成", name)
 	return g.command(append(args, path)...)
 }
 func (g *generator) filter() string {
-	font := strings.ReplaceAll(filepath.ToSlash(g.font), ":", `\:`)
+	font := escapeFilterPath(g.font)
 	return "drawtext=fontfile='" + font + "':text='CineSail %{pts\\:hms}  frame %{n}':fontcolor=white:fontsize=18:box=1:boxcolor=black@0.7:x=10:y=10"
 }
 func (g *generator) signal(duration, size, rate string) []string {
@@ -211,10 +226,10 @@ func (g *generator) art(relative, label, size string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+	if existsNonEmpty(path) {
 		return nil
 	}
-	font := strings.ReplaceAll(filepath.ToSlash(g.font), ":", `\:`)
+	font := escapeFilterPath(g.font)
 	return g.command("-f", "lavfi", "-i", "color=c=0x174959:s="+size, "-vf", "drawtext=fontfile='"+font+"':text='"+label+"':fontcolor=white:fontsize=36:x=(w-tw)/2:y=(h-th)/2", "-frames:v", "1", "-update", "1", path)
 }
 func (g *generator) library() error {

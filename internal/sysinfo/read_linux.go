@@ -53,7 +53,7 @@ func readMemory(c *counters) {
 		return
 	}
 	values := map[string]uint64{}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 {
 			if value, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
@@ -100,7 +100,7 @@ func readNetwork(c *counters) {
 	}
 	var physical, all uint64
 	var hasPhysical, found bool
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		name, rest, ok := strings.Cut(line, ":")
 		if !ok {
 			continue

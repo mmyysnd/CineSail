@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -256,6 +257,41 @@ func idList(ids []int64) string {
 	return strings.Join(parts, ",")
 }
 
+func (s *Service) queryIDs(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.Database.Read.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (s *Service) userStates(ctx context.Context, userID int64, in string) (map[int64]UserState, error) {
+	rows, err := s.Database.Read.QueryContext(ctx, `SELECT item_id,favorite,played,position_ms,duration_ms,coalesce(last_played_at,0) FROM user_data WHERE user_id=? AND item_id IN (`+in+`)`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := map[int64]UserState{}
+	for rows.Next() {
+		var id int64
+		var u UserState
+		if err = rows.Scan(&id, &u.Favorite, &u.Played, &u.PositionMs, &u.DurationMs, &u.LastPlayedAt); err != nil {
+			return nil, err
+		}
+		states[id] = u
+	}
+	return states, rows.Err()
+}
+
 // badgeSource 是算规格标签要用到的默认版本信息。
 type badgeSource struct {
 	hdr      string
@@ -427,26 +463,14 @@ func (s *Service) cardUserState(ctx context.Context, v Viewer, in string, series
 	for _, c := range found {
 		c.User = &UserState{}
 	}
-	rows, err := s.Database.Read.QueryContext(ctx, `SELECT item_id,favorite,played,position_ms,duration_ms,coalesce(last_played_at,0) FROM user_data WHERE user_id=? AND item_id IN (`+in+`)`, v.UserID)
+	states, err := s.userStates(ctx, v.UserID, in)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var id int64
-		var u UserState
-		if err = rows.Scan(&id, &u.Favorite, &u.Played, &u.PositionMs, &u.DurationMs, &u.LastPlayedAt); err != nil {
-			break
-		}
+	for id, u := range states {
 		if c := found[id]; c != nil {
 			*c.User = u
 		}
-	}
-	_ = rows.Close()
-	if err == nil {
-		err = rows.Err()
-	}
-	if err != nil {
-		return err
 	}
 	seasons := []int64{}
 	for id, c := range found {
@@ -593,7 +617,7 @@ func (s *Service) Home(ctx context.Context, v Viewer) (Home, error) {
 	if err != nil {
 		return Home{}, err
 	}
-	all := append(append(append(append([]int64{}, recentIDs...), topIDs...), heroIDs...), resumeIDs...)
+	all := slices.Concat(recentIDs, topIDs, heroIDs, resumeIDs)
 	for _, ids := range latest {
 		all = append(all, ids...)
 	}
@@ -744,22 +768,7 @@ func (s *Service) Items(ctx context.Context, v Viewer, id int64, q ItemsQuery) (
 	if page.Total == 0 || q.Offset >= page.Total {
 		return page, nil
 	}
-	rows, err := s.Database.Read.QueryContext(ctx, `SELECT i.id `+from+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, q.Limit, q.Offset)...)
-	if err != nil {
-		return Page{}, err
-	}
-	ids := []int64{}
-	for rows.Next() {
-		var itemID int64
-		if err = rows.Scan(&itemID); err != nil {
-			break
-		}
-		ids = append(ids, itemID)
-	}
-	_ = rows.Close()
-	if err == nil {
-		err = rows.Err()
-	}
+	ids, err := s.queryIDs(ctx, `SELECT i.id `+from+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return Page{}, err
 	}
@@ -973,29 +982,39 @@ func (s *Service) versions(ctx context.Context, itemID int64) ([]Version, error)
 	for i := range list {
 		versions[i] = list[i].version
 	}
-	for i := range versions {
-		external, err := s.Database.Read.QueryContext(ctx, `SELECT id,format,coalesce(language,''),coalesce(title,''),is_default,is_forced FROM subtitles WHERE media_file_id=? ORDER BY is_default DESC,id`, versions[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		for external.Next() {
-			var id int64
-			track := SubtitleTrack{Text: true, External: true}
-			if err = external.Scan(&id, &track.Format, &track.Language, &track.Title, &track.IsDefault, &track.Forced); err != nil {
-				break
-			}
-			track.Ref = "x:" + itoa(id)
-			versions[i].Subtitles = append(versions[i].Subtitles, track)
-		}
-		_ = external.Close()
-		if err == nil {
-			err = external.Err()
-		}
-		if err != nil {
-			return nil, err
-		}
+	if err = s.loadExternalSubtitles(ctx, versions); err != nil {
+		return nil, err
 	}
 	return versions, nil
+}
+
+func (s *Service) loadExternalSubtitles(ctx context.Context, versions []Version) error {
+	if len(versions) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(versions))
+	byID := make(map[int64]*Version, len(versions))
+	for i := range versions {
+		ids[i] = versions[i].ID
+		byID[versions[i].ID] = &versions[i]
+	}
+	rows, err := s.Database.Read.QueryContext(ctx, `SELECT media_file_id,id,format,coalesce(language,''),coalesce(title,''),is_default,is_forced FROM subtitles WHERE media_file_id IN (`+idList(ids)+`) ORDER BY is_default DESC,id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var fileID, id int64
+		track := SubtitleTrack{Text: true, External: true}
+		if err = rows.Scan(&fileID, &id, &track.Format, &track.Language, &track.Title, &track.IsDefault, &track.Forced); err != nil {
+			return err
+		}
+		track.Ref = "x:" + itoa(id)
+		if ver := byID[fileID]; ver != nil {
+			ver.Subtitles = append(ver.Subtitles, track)
+		}
+	}
+	return rows.Err()
 }
 
 // lastPlaybackChoice 取出登录用户上次播放该条目时记住的版本与字幕；版本或字幕已不存在时忽略无效部分。
@@ -1087,25 +1106,15 @@ func (s *Service) Episodes(ctx context.Context, v Viewer, seriesID int64, season
 	if err != nil || v.UserID == 0 || len(ids) == 0 {
 		return episodes, err
 	}
-	states := map[int64]UserState{}
-	userRows, err := s.Database.Read.QueryContext(ctx, `SELECT item_id,favorite,played,position_ms,duration_ms,coalesce(last_played_at,0) FROM user_data WHERE user_id=? AND item_id IN (`+idList(ids)+`)`, v.UserID)
+	states, err := s.userStates(ctx, v.UserID, idList(ids))
 	if err != nil {
 		return nil, err
-	}
-	defer userRows.Close()
-	for userRows.Next() {
-		var id int64
-		var u UserState
-		if err = userRows.Scan(&id, &u.Favorite, &u.Played, &u.PositionMs, &u.DurationMs, &u.LastPlayedAt); err != nil {
-			return nil, err
-		}
-		states[id] = u
 	}
 	for i := range episodes {
 		state := states[episodes[i].ID]
 		episodes[i].User = &state
 	}
-	return episodes, userRows.Err()
+	return episodes, nil
 }
 
 // versionOf 取图片地址里的版本参数。
@@ -1125,26 +1134,11 @@ func (s *Service) Related(ctx context.Context, v Viewer, id int64) ([]Card, erro
 	if card.Type != "movie" && card.Type != "series" && card.Type != "video" {
 		return []Card{}, nil
 	}
-	rows, err := s.Database.Read.QueryContext(ctx, `SELECT i.id FROM item_genres mine
+	ids, err := s.queryIDs(ctx, `SELECT i.id FROM item_genres mine
 		JOIN item_genres other ON other.genre_id=mine.genre_id AND other.item_id<>mine.item_id
 		JOIN items i ON i.id=other.item_id
 		WHERE mine.item_id=? AND i.type=? AND `+v.visible("i")+`
 		GROUP BY i.id ORDER BY count(*) DESC,i.rating DESC,i.added_at DESC,i.id DESC LIMIT ?`, id, card.Type, relatedSize)
-	if err != nil {
-		return nil, err
-	}
-	ids := []int64{}
-	for rows.Next() {
-		var itemID int64
-		if err = rows.Scan(&itemID); err != nil {
-			break
-		}
-		ids = append(ids, itemID)
-	}
-	_ = rows.Close()
-	if err == nil {
-		err = rows.Err()
-	}
 	if err != nil {
 		return nil, err
 	}

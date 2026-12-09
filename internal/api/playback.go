@@ -107,15 +107,6 @@ func (s *Server) playbackSwitch(w http.ResponseWriter, r *http.Request) {
 	respond(w, info, err)
 }
 
-// progressBody 是进度上报的请求体。
-type progressBody struct {
-	PositionMs int64  `json:"positionMs"`
-	Paused     bool   `json:"paused"`
-	Ended      bool   `json:"ended"`
-	DurationMs int64  `json:"durationMs"`
-	Subtitle   string `json:"subtitle"`
-}
-
 // decodeReport 读进度上报。离开页面时浏览器用 sendBeacon 发出，内容类型是 text/plain，内容同样是 JSON。
 func decodeReport(w http.ResponseWriter, r *http.Request) (playback.Report, bool) {
 	mediaType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
@@ -123,15 +114,15 @@ func decodeReport(w http.ResponseWriter, r *http.Request) (playback.Report, bool
 		httpx.WriteError(w, 400, "bad_request", "JSON content required")
 		return playback.Report{}, false
 	}
-	var body progressBody
-	if !decodeJSON(w, r, &body, true) {
+	var report playback.Report
+	if !decodeJSON(w, r, &report, true) {
 		return playback.Report{}, false
 	}
-	if body.PositionMs < 0 || body.DurationMs < 0 || len(body.Subtitle) > 64 {
+	if report.PositionMs < 0 || report.DurationMs < 0 || len(report.Subtitle) > 64 {
 		httpx.WriteError(w, 400, "bad_request", "invalid progress")
 		return playback.Report{}, false
 	}
-	return playback.Report{PositionMs: body.PositionMs, Paused: body.Paused, Ended: body.Ended, DurationMs: body.DurationMs, Subtitle: body.Subtitle}, true
+	return report, true
 }
 
 func (s *Server) playbackProgress(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +159,7 @@ func (s *Server) playbackStop(w http.ResponseWriter, r *http.Request) {
 	done(w, s.Playback.Stop(r.Context(), owner, r.PathValue("sid"), report))
 }
 
-// stream 包装三个流接口：认出请求者，交给播放服务；出错时输出统一的错误响应。
+// stream 包装流媒体与字幕接口：认出请求者，交给播放服务；出错时输出统一的错误响应。
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, serve func(playback.Owner, string) error) {
 	owner, err := s.playbackOwner(w, r, false)
 	if err == nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,7 +32,7 @@ type Config struct {
 
 // Addr 返回 HTTP 服务的监听地址。
 func (c Config) Addr() string {
-	return joinHostPort(c.Host, c.Port)
+	return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 }
 
 // LocalURL 返回从本机访问服务的地址，供 health 子命令使用。
@@ -44,14 +45,7 @@ func (c Config) LocalURL() string {
 	case "::":
 		host = "::1"
 	}
-	return "http://" + joinHostPort(host, c.Port)
-}
-
-func joinHostPort(host string, port int) string {
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	return host + ":" + strconv.Itoa(port)
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(c.Port))
 }
 
 // Load 按「命令行 > 环境变量 > 默认值」的优先级得到启动参数。

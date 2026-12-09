@@ -163,20 +163,13 @@ func (s *showcase) portraitPath(name string) string {
 }
 
 func (s *showcase) write(relative, text string) error {
-	path := filepath.Join(s.root, filepath.FromSlash(relative))
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	if old, err := os.ReadFile(path); err == nil && string(old) == text {
-		return nil
-	}
-	return os.WriteFile(path, []byte(text), 0600)
+	return writeIfChanged(filepath.Join(s.root, filepath.FromSlash(relative)), []byte(text))
 }
 
 // art 登记一张待画的图；已经存在的不重画。
 func (s *showcase) art(relative, size, name string, hue float64, seed int, title, sub string) {
 	path := filepath.Join(s.root, filepath.FromSlash(relative))
-	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+	if existsNonEmpty(path) {
 		return
 	}
 	draw := scenes[name](hue, seed)
@@ -208,7 +201,7 @@ func (s *showcase) textFile(text string) (string, error) {
 func (s *showcase) render() error {
 	todo := []artJob{}
 	for _, job := range s.jobs {
-		if info, err := os.Stat(job.path); err != nil || info.Size() == 0 {
+		if !existsNonEmpty(job.path) {
 			todo = append(todo, job)
 		}
 	}
@@ -291,7 +284,7 @@ func (s *showcase) target(spec string) (string, error) {
 	}
 	path := filepath.Join(s.g.mediaDir, "show-"+strings.Join(parts, "-")+extension)
 	s.samples[spec] = path
-	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+	if existsNonEmpty(path) {
 		return path, nil
 	}
 	master, err := s.master(tier)
@@ -332,7 +325,7 @@ func (s *showcase) target(spec string) (string, error) {
 // master 是某一档画面的无声长片，各种时长的样片都从它截取，不必重复编码。
 func (s *showcase) master(tier string) (string, error) {
 	path := filepath.Join(s.g.mediaDir, "show-master-"+tier+".mkv")
-	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+	if existsNonEmpty(path) {
 		return path, nil
 	}
 	still := filepath.Join(s.tmp, "still.jpg")
@@ -357,7 +350,7 @@ func (s *showcase) master(tier string) (string, error) {
 
 func (s *showcase) audio(name string) (string, error) {
 	path := filepath.Join(s.g.mediaDir, "show-audio-"+name+".mka")
-	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+	if existsNonEmpty(path) {
 		return path, nil
 	}
 	args := append([]string{"-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", "20", "-af", "volume=0.15"}, showAudio[name]...)
@@ -517,7 +510,7 @@ func (s *showcase) series(show showSeries) error {
 		}
 		if season.poster && show.scene != "" {
 			note := fmt.Sprintf("Season %d", season.number)
-			if s.cjk != "" {
+			if s.cjk != "" && season.number >= 0 && season.number < len(seasonNames) {
 				note = seasonNames[season.number]
 			}
 			s.poster(fmt.Sprintf("%sseason%02d-poster.jpg", folder, season.number), show.scene, show.hue+28*float64(season.number), seed+season.number, show.title, show.original, note)

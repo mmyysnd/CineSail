@@ -14,6 +14,7 @@ import (
 
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/media"
+	"github.com/mmyysnd/CineSail/internal/plaindir"
 	"github.com/mmyysnd/CineSail/internal/settings"
 	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
@@ -97,10 +98,7 @@ func New(cacheDir, ffmpegPath string, store *settings.Store, warn func(string)) 
 	if err = os.Mkdir(root, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	if err = plainDirectory(root); err != nil {
-		return nil, err
-	}
-	dir, err := os.OpenRoot(root)
+	dir, err := plaindir.Open(root)
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +176,12 @@ func validSID(id string) bool {
 	return true
 }
 
+func validMode(mode string) bool {
+	return mode == "video" || mode == "audio" || mode == "remux"
+}
+
 func (engine *Engine) Configure(ctx context.Context, sid string, spec Spec, startMs int64) (*Job, error) {
-	if !validSID(sid) || spec.Input == "" || spec.Mode != "video" && spec.Mode != "audio" && spec.Mode != "remux" {
+	if !validSID(sid) || spec.Input == "" || !validMode(spec.Mode) {
 		return nil, unavailable()
 	}
 	if engine.ffmpeg == "" {
@@ -278,6 +280,7 @@ func (engine *Engine) capacity(mode string, except *Job) error {
 
 func (engine *Engine) cacheFull() bool {
 	limit := engine.cacheLimit()
+	threshold := limit - limit/20
 	var size int64
 	err := filepath.WalkDir(engine.root, func(_ string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -292,13 +295,13 @@ func (engine *Engine) cacheFull() bool {
 		}
 		if err == nil {
 			size += info.Size()
-			if size >= limit-limit/20 {
+			if size >= threshold {
 				return fs.SkipAll
 			}
 		}
 		return err
 	})
-	return err != nil || size >= limit-limit/20
+	return err != nil || size >= threshold
 }
 
 func (engine *Engine) reserve(job *Job) error {

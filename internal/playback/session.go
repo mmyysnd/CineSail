@@ -206,7 +206,7 @@ func (s *Service) endWhere(match func(*session) bool) {
 	var jobs []string
 	for id, sess := range s.sessions {
 		if match(sess) {
-			if w, ok := s.progressOf(sess, true); ok {
+			if w, ok := s.progressOf(sess); ok {
 				writes = append(writes, w)
 			}
 			delete(s.sessions, id)
@@ -259,12 +259,12 @@ func sessionNotFound() error {
 	return &httpx.APIError{Status: 404, Code: "not_found", Message: "playback session not found"}
 }
 
-// owns 判断请求者是不是会话的所有者。别人的会话与不存在的会话表现相同。
-func (sess *session) owns(owner Owner) bool {
-	if sess.owner.UserID != 0 || owner.UserID != 0 {
-		return sess.owner.UserID == owner.UserID
+// same 判断两个请求者是不是同一个人。别人的会话与不存在的会话表现相同。
+func (o Owner) same(other Owner) bool {
+	if o.UserID != 0 || other.UserID != 0 {
+		return o.UserID == other.UserID
 	}
-	return sess.owner.Guest != "" && subtle.ConstantTimeCompare([]byte(sess.owner.Guest), []byte(owner.Guest)) == 1
+	return o.Guest != "" && subtle.ConstantTimeCompare([]byte(o.Guest), []byte(other.Guest)) == 1
 }
 
 // find 取出请求者自己的会话并记一次活动。调用时必须持有锁。
@@ -272,12 +272,12 @@ func (s *Service) find(owner Owner, id string) (*session, error) {
 	sess := s.sessions[id]
 	if sess == nil {
 		// 被管理员结束的会话：只告诉它原来的主人。
-		if ended, ok := s.terminated[id]; ok && (&session{owner: ended.owner}).owns(owner) {
+		if ended, ok := s.terminated[id]; ok && ended.owner.same(owner) {
 			return nil, sessionTerminated()
 		}
 		return nil, sessionNotFound()
 	}
-	if !sess.owns(owner) {
+	if !sess.owner.same(owner) {
 		return nil, sessionNotFound()
 	}
 	if s.now().Sub(sess.lastActive) > idleLifetime {
@@ -339,11 +339,11 @@ func choiceWriteOf(sess *session) (pendingWrite, bool) {
 }
 
 // progressOf 按进度规则算出这个会话此刻该写什么；第二个返回值为假表示什么都不该写。
-// 调用时必须持有锁。final 表示会话正在结束。
+// 调用时必须持有锁。
 //
 // 只对登录用户、非直播内容生效。播放到结尾或位置达到 90% 即算看完；
 // 否则位置不足 60 秒时不保存续播位置，本次累计观看也不足 60 秒时连观看历史都不记；其余情况保存位置。
-func (s *Service) progressOf(sess *session, final bool) (pendingWrite, bool) {
+func (s *Service) progressOf(sess *session) (pendingWrite, bool) {
 	if sess.owner.UserID == 0 || sess.live || !sess.dirty && !sess.remember {
 		return pendingWrite{}, false
 	}
@@ -377,13 +377,13 @@ func (s *Service) flush(ctx context.Context, writes []pendingWrite) {
 
 // Report 是一次进度上报。
 type Report struct {
-	PositionMs int64
-	Paused     bool
-	Ended      bool
+	PositionMs int64 `json:"positionMs"`
+	Paused     bool  `json:"paused"`
+	Ended      bool  `json:"ended"`
 	// DurationMs 由播放器给出，只在服务端还不知道时长时采用（远端片源首次播放前没有媒体信息）。
-	DurationMs int64
+	DurationMs int64 `json:"durationMs"`
 	// Subtitle 是此刻选着的字幕（ref 或 "off"）；为空表示没有变化。
-	Subtitle string
+	Subtitle string `json:"subtitle"`
 }
 
 // Progress 记录一次心跳：维持会话，并按规则保存进度。visible 用来复查条目此刻是否还看得到——
@@ -422,7 +422,7 @@ func (s *Service) Progress(ctx context.Context, owner Owner, id string, report R
 	// 写库做节流：同一会话最多每 10 秒一次；暂停、播完时立即写。
 	// 播放中刚切换字幕但尚未到进度写入时机时，先仅保存轨道选择，避免立刻返回详情页时读到旧选择。
 	if report.Paused || report.Ended || now.Sub(sess.lastWrite) >= writeInterval {
-		if w, ok := s.progressOf(sess, false); ok {
+		if w, ok := s.progressOf(sess); ok {
 			writes = append(writes, w)
 		}
 	} else if subChanged {
@@ -484,7 +484,7 @@ func (s *Service) Stop(ctx context.Context, owner Owner, id string, report Repor
 	report.Paused, report.Ended = sess.paused, sess.ended || report.Ended
 	s.apply(sess, report, s.now())
 	var writes []pendingWrite
-	if w, ok := s.progressOf(sess, true); ok {
+	if w, ok := s.progressOf(sess); ok {
 		writes = append(writes, w)
 	}
 	delete(s.sessions, id)

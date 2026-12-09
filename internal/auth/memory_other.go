@@ -2,4 +2,4 @@
 
 package auth
 
-func lowMemory() bool { return false }
+func detectLowMemory() bool { return false }

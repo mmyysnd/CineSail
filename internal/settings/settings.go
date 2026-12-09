@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,7 +83,11 @@ func (s *Store) Has(key string) bool {
 }
 
 // GetBool reads a boolean setting.
-func (s *Store) GetBool(key string) bool { var v bool; _ = json.Unmarshal(s.Get(key), &v); return v }
+func (s *Store) GetBool(key string) bool {
+	var v bool
+	_ = json.Unmarshal(s.Get(key), &v)
+	return v
+}
 
 // GetString reads a string setting.
 func (s *Store) GetString(key string) string {
@@ -92,7 +97,11 @@ func (s *Store) GetString(key string) string {
 }
 
 // GetInt reads an integer setting.
-func (s *Store) GetInt(key string) int { var v int; _ = json.Unmarshal(s.Get(key), &v); return v }
+func (s *Store) GetInt(key string) int {
+	var v int
+	_ = json.Unmarshal(s.Get(key), &v)
+	return v
+}
 
 // GetStrings reads an independent array of strings.
 func (s *Store) GetStrings(key string) []string {
@@ -117,40 +126,43 @@ func Validate(key string, value any) (json.RawMessage, error) {
 	return d.validate(raw)
 }
 
+const upsertSettingSQL = "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at"
+
 // Set commits before publishing a change to subscribers.
 func (s *Store) Set(ctx context.Context, key string, value any) error {
 	raw, err := Validate(key, value)
 	if err != nil {
 		return fmt.Errorf("invalid setting %s: %w", key, err)
 	}
+	callbacks, err := s.setLocked(ctx, key, raw)
+	if err != nil {
+		return err
+	}
+	notify(callbacks, key)
+	return nil
+}
+
+func (s *Store) setLocked(ctx context.Context, key string, raw json.RawMessage) ([]func(string), error) {
 	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if key == "setup.completed_at" {
 		var count int
-		if err = s.database.Read.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key=?", key).Scan(&count); err != nil {
-			s.writeMu.Unlock()
-			return err
+		if err := s.database.Read.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key=?", key).Scan(&count); err != nil {
+			return nil, err
 		}
 		if count > 0 {
-			s.writeMu.Unlock()
-			return ErrImmutable
+			return nil, ErrImmutable
 		}
 	}
-	_, err = s.database.Write.ExecContext(ctx, "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", key, string(raw), time.Now().UTC().Unix())
-	if err != nil {
-		s.writeMu.Unlock()
-		return fmt.Errorf("save setting: %w", err)
+	if _, err := s.database.Write.ExecContext(ctx, upsertSettingSQL, key, string(raw), time.Now().UTC().Unix()); err != nil {
+		return nil, fmt.Errorf("save setting: %w", err)
 	}
 	s.mu.Lock()
 	s.values[key] = append(json.RawMessage(nil), raw...)
 	s.mu.Unlock()
-	// Callbacks run after the mutation lock is released, allowing subscribers to
-	// read or write settings without deadlocking. Snapshot listeners first.
-	callbacks := s.callbacks()
-	s.writeMu.Unlock()
-	for _, callback := range callbacks {
-		callback(key)
-	}
-	return nil
+	// Snapshot listeners while holding writeMu; callers invoke them after unlocking
+	// so subscribers can read or write settings without deadlocking.
+	return s.callbacks(), nil
 }
 
 // InvalidError 列出一次批量修改里没有通过校验的键。
@@ -175,7 +187,17 @@ func (s *Store) Update(ctx context.Context, values map[string]any) ([]string, er
 		sort.Strings(invalid)
 		return nil, &InvalidError{Keys: invalid}
 	}
+	changed, callbacks, err := s.updateLocked(ctx, normalized)
+	if err != nil || len(changed) == 0 {
+		return changed, err
+	}
+	notify(callbacks, changed...)
+	return changed, nil
+}
+
+func (s *Store) updateLocked(ctx context.Context, normalized map[string]json.RawMessage) ([]string, []func(string), error) {
 	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	var changed []string
 	s.mu.RLock()
 	for key, raw := range normalized {
@@ -186,48 +208,44 @@ func (s *Store) Update(ctx context.Context, values map[string]any) ([]string, er
 	s.mu.RUnlock()
 	sort.Strings(changed)
 	if len(changed) == 0 {
-		s.writeMu.Unlock()
-		return nil, nil
+		return nil, nil, nil
 	}
 	tx, err := s.database.Write.BeginTx(ctx, nil)
 	if err != nil {
-		s.writeMu.Unlock()
-		return nil, fmt.Errorf("save settings: %w", err)
+		return nil, nil, fmt.Errorf("save settings: %w", err)
 	}
 	now := time.Now().UTC().Unix()
 	for _, key := range changed {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", key, string(normalized[key]), now); err != nil {
-			break
+		if _, err = tx.ExecContext(ctx, upsertSettingSQL, key, string(normalized[key]), now); err != nil {
+			_ = tx.Rollback()
+			return nil, nil, fmt.Errorf("save settings: %w", err)
 		}
 	}
-	if err == nil {
-		err = tx.Commit()
-	} else {
-		_ = tx.Rollback()
-	}
-	if err != nil {
-		s.writeMu.Unlock()
-		return nil, fmt.Errorf("save settings: %w", err)
+	if err = tx.Commit(); err != nil {
+		return nil, nil, fmt.Errorf("save settings: %w", err)
 	}
 	s.mu.Lock()
 	for _, key := range changed {
 		s.values[key] = normalized[key]
 	}
 	s.mu.Unlock()
-	callbacks := s.callbacks()
-	s.writeMu.Unlock()
-	for _, key := range changed {
-		for _, callback := range callbacks {
-			callback(key)
-		}
-	}
-	return changed, nil
+	return changed, s.callbacks(), nil
 }
 
 // Reload publishes changes made by a shared transaction such as initialization.
 func (s *Store) Reload(ctx context.Context) error {
+	changed, callbacks, err := s.reloadLocked(ctx)
+	if err != nil {
+		return err
+	}
+	notify(callbacks, changed...)
+	return nil
+}
+
+func (s *Store) reloadLocked(ctx context.Context) ([]string, []func(string), error) {
 	s.writeMu.Lock()
-	values := make(map[string]json.RawMessage)
+	defer s.writeMu.Unlock()
+	values := make(map[string]json.RawMessage, len(definitions))
 	for key, d := range definitions {
 		if d.Default != nil {
 			raw, _ := json.Marshal(d.Default)
@@ -236,45 +254,44 @@ func (s *Store) Reload(ctx context.Context) error {
 	}
 	rows, err := s.database.Read.QueryContext(ctx, "SELECT key,value FROM settings")
 	if err != nil {
-		s.writeMu.Unlock()
-		return fmt.Errorf("load settings: %w", err)
+		return nil, nil, fmt.Errorf("load settings: %w", err)
 	}
+	defer rows.Close()
 	for rows.Next() {
-		var key string
-		var raw string
+		var key, raw string
 		if err = rows.Scan(&key, &raw); err != nil {
-			break
+			return nil, nil, fmt.Errorf("load settings: %w", err)
 		}
 		if _, known := definitions[key]; !known {
 			continue
 		}
 		values[key], err = Validate(key, json.RawMessage(raw))
 		if err != nil {
-			break
+			return nil, nil, fmt.Errorf("load settings: %w", err)
 		}
 	}
-	if err == nil {
-		err = rows.Err()
-	}
-	_ = rows.Close()
-	if err != nil {
-		s.writeMu.Unlock()
-		return fmt.Errorf("load settings: %w", err)
+	if err = rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("load settings: %w", err)
 	}
 	s.mu.Lock()
 	old := s.values
 	s.values = values
 	s.mu.Unlock()
-	callbacks := s.callbacks()
-	s.writeMu.Unlock()
+	var changed []string
 	for key, value := range values {
 		if string(old[key]) != string(value) {
-			for _, callback := range callbacks {
-				callback(key)
-			}
+			changed = append(changed, key)
 		}
 	}
-	return nil
+	return changed, s.callbacks(), nil
+}
+
+func notify(callbacks []func(string), keys ...string) {
+	for _, key := range keys {
+		for _, callback := range callbacks {
+			callback(key)
+		}
+	}
 }
 
 // Subscribe receives keys after successful writes; unsubscribe removes it.
@@ -309,10 +326,8 @@ func enum(options ...string) func(json.RawMessage) (json.RawMessage, error) {
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return nil, err
 		}
-		for _, allowed := range options {
-			if v == allowed {
-				return json.Marshal(v)
-			}
+		if slices.Contains(options, v) {
+			return json.Marshal(v)
 		}
 		return nil, errors.New("unsupported value")
 	}

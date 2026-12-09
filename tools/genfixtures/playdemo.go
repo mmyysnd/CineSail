@@ -18,7 +18,7 @@ func (g *generator) playdemo(remoteBase string) error {
 	root := filepath.Join(g.root, "playdemo")
 	clip := func(relative, duration, tone string, encode ...string) error {
 		path := filepath.Join(root, filepath.FromSlash(relative))
-		if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		if existsNonEmpty(path) {
 			return nil
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -58,13 +58,7 @@ func (g *generator) playdemo(remoteBase string) error {
 	}
 	for relative, text := range files {
 		path := filepath.Join(root, filepath.FromSlash(relative))
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return err
-		}
-		if old, err := os.ReadFile(path); err == nil && string(old) == text {
-			continue
-		}
-		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+		if err := writeIfChanged(path, []byte(text)); err != nil {
 			return err
 		}
 	}

@@ -60,7 +60,7 @@ func run(args []string) int {
 	}
 
 	switch cmd {
-	case "help", "-h", "--help":
+	case "help":
 		fmt.Print(usage)
 		return 0
 	case "plugin":
@@ -77,9 +77,9 @@ func run(args []string) int {
 		}
 	}
 
-	positionals := []string{}
+	var target string
 	if cmd == "reset-password" || cmd == "backup" || cmd == "restore" {
-		var options []string
+		var options, positionals []string
 		for i := 0; i < len(args); i++ {
 			arg := args[i]
 			if strings.HasPrefix(arg, "-") {
@@ -97,6 +97,9 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "cinesail: command requires exactly one argument (backup accepts an optional target)")
 			return 2
 		}
+		if len(positionals) == 1 {
+			target = positionals[0]
+		}
 	}
 	cfg, err := config.Load(args, os.Getenv)
 	if err != nil {
@@ -110,11 +113,11 @@ func run(args []string) int {
 	case "health":
 		return runHealth(cfg)
 	case "reset-password", "backup", "restore":
-		target := ""
-		if len(positionals) > 0 {
-			target = positionals[0]
+		if err := runMaintenance(cmd, target, cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
+			return 1
 		}
-		return runMaintenance(cmd, target, cfg)
+		return 0
 	default:
 		return runServe(cfg)
 	}
@@ -146,58 +149,50 @@ func runPlugin(args []string) int {
 	return 0
 }
 
-func runMaintenance(command, target string, cfg config.Config) int {
+func runMaintenance(command, target string, cfg config.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if command == "restore" {
 		if err := db.Restore(ctx, cfg.DataDir, target); err != nil {
-			fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
-			return 1
+			return err
 		}
 		fmt.Println("Database restored. Start CineSail to use it.")
-		return 0
+		return nil
 	}
 	if _, err := os.Stat(filepath.Join(cfg.DataDir, "cinesail.db")); err != nil {
-		fmt.Fprintln(os.Stderr, "cinesail: database not found in the selected data directory")
-		return 1
+		return fmt.Errorf("database not found in the selected data directory")
 	}
 	maintenance, err := db.AcquireMaintenanceLock(cfg.DataDir, false)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
-		return 1
+		return err
 	}
 	defer maintenance.Close()
 	database, err := db.Open(ctx, cfg.DataDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
-		return 1
+		return err
 	}
 	defer database.Close()
 	if command == "backup" {
 		path, err := database.Backup(ctx, target, "manual")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
-			return 1
+			return err
 		}
 		fmt.Println(path)
-		return 0
+		return nil
 	}
 	store, err := settings.New(ctx, database)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
-		return 1
+		return err
 	}
 	password, err := readPassword()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
-		return 1
+		return err
 	}
-	if err := auth.New(database, store).ResetPassword(ctx, strings.TrimSpace(target), password, false); err != nil {
-		fmt.Fprintf(os.Stderr, "cinesail: %v\n", err)
-		return 1
+	if err := auth.New(database, store).ResetPassword(ctx, target, password, false); err != nil {
+		return err
 	}
 	fmt.Println("Password changed. All previous sessions have ended.")
-	return 0
+	return nil
 }
 
 func readPassword() (string, error) {

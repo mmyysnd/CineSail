@@ -47,35 +47,39 @@ func TestSaturatedResizeQueueIsBoundedAndCacheHitsBypassIt(t *testing.T) {
 	}
 }
 
+func writeTestPNG(t *testing.T, name string, width, height int, transparent bool) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			a := uint8(255)
+			if transparent && x == 0 {
+				a = 64
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 80, B: 30, A: a})
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, img)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatalf("write test png: %v, %v", err, closeErr)
+	}
+	return path
+}
+
 func TestServeResizeTransparencyAndCache(t *testing.T) {
 	for _, transparent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "opaque", true: "transparent"}[transparent], func(t *testing.T) {
-			source := filepath.Join(t.TempDir(), "poster.png")
-			img := image.NewNRGBA(image.Rect(0, 0, 800, 400))
-			for y := 0; y < 400; y++ {
-				for x := 0; x < 800; x++ {
-					a := uint8(255)
-					if transparent && x < 100 {
-						a = 64
-					}
-					img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 80, B: 30, A: a})
-				}
-			}
-			f, err := os.Create(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = png.Encode(f, img); err != nil {
-				t.Fatal(err)
-			}
-			if err = f.Close(); err != nil {
-				t.Fatal(err)
-			}
+			source := writeTestPNG(t, "poster.png", 800, 400, transparent)
 			cache := t.TempDir()
 			s := New(cache)
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest("GET", "/api/images/items/1/poster?w=161", nil)
-			if err = s.Serve(context.Background(), w, r, source, 4, true); err != nil {
+			if err := s.Serve(context.Background(), w, r, source, 4, true); err != nil {
 				t.Fatal(err)
 			}
 			cfg, format, err := image.DecodeConfig(w.Body)
@@ -175,30 +179,10 @@ func TestOriginalSizePNGStillUsesOutputFormat(t *testing.T) {
 	for _, transparent := range []bool{false, true} {
 		for _, width := range []string{"", "?w=2000"} {
 			t.Run(map[bool]string{false: "opaque", true: "transparent"}[transparent]+width, func(t *testing.T) {
-				source := filepath.Join(t.TempDir(), "source.png")
-				img := image.NewNRGBA(image.Rect(0, 0, 100, 50))
-				for y := 0; y < 50; y++ {
-					for x := 0; x < 100; x++ {
-						alpha := uint8(255)
-						if transparent && x == 0 {
-							alpha = 80
-						}
-						img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 100, B: 50, A: alpha})
-					}
-				}
-				f, err := os.Create(source)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err = png.Encode(f, img); err != nil {
-					t.Fatal(err)
-				}
-				if err = f.Close(); err != nil {
-					t.Fatal(err)
-				}
+				source := writeTestPNG(t, "source.png", 100, 50, transparent)
 				w := httptest.NewRecorder()
 				r := httptest.NewRequest("GET", "/image"+width, nil)
-				if err = New(t.TempDir()).Serve(context.Background(), w, r, source, 1, true); err != nil {
+				if err := New(t.TempDir()).Serve(context.Background(), w, r, source, 1, true); err != nil {
 					t.Fatal(err)
 				}
 				cfg, format, err := image.DecodeConfig(w.Body)

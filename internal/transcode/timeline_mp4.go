@@ -192,13 +192,18 @@ func decodeMP4Cues(ctx context.Context, scale int64, sync, delta, offsets []byte
 		}
 		timeline = append(timeline, int64(math.Round(float64(pts)*1000/float64(scale))))
 	}
-	if len(timeline) > 0 {
-		origin := timeline[0]
-		for index := range timeline {
-			timeline[index] -= origin
-		}
+	return rebaseCues(timeline)
+}
+
+func rebaseCues(times []int64) []int64 {
+	if len(times) == 0 {
+		return times
 	}
-	return timeline
+	origin := times[0]
+	for index := range times {
+		times[index] -= origin
+	}
+	return times
 }
 
 func localMP4Cues(ctx context.Context, input string, ordinal int) []int64 {
@@ -260,11 +265,5 @@ func (engine *Engine) packetCues(ctx context.Context, spec Spec) []int64 {
 	if err := cmd.Wait(); err != nil || ctx.Err() != nil {
 		return nil
 	}
-	if len(times) > 0 {
-		origin := times[0]
-		for index := range times {
-			times[index] -= origin
-		}
-	}
-	return times
+	return rebaseCues(times)
 }

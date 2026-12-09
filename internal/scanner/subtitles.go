@@ -70,14 +70,10 @@ func NormalizeLanguage(input string) string {
 	}
 	return ""
 }
-func isBilingual(s string) bool {
-	for _, v := range []string{"chs&eng", "chs-eng", "zh+en", "简英", "中英", "双语"} {
-		if s == v {
-			return true
-		}
-	}
-	return false
-}
+
+var bilingualTags = wordSet("chs&eng chs-eng zh+en 简英 中英 双语")
+
+func isBilingual(s string) bool { return bilingualTags[s] }
 
 // MatchSubtitle checks exact video stems and dot-separated annotation suffixes.
 func MatchSubtitle(videoPath, subtitlePath string) (Subtitle, bool) {

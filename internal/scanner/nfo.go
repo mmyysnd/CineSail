@@ -15,6 +15,12 @@ import (
 
 const maxNFOBytes = 2 << 20
 
+var (
+	imdbIDRE  = regexp.MustCompile(`(?i)(tt[0-9]+)`)
+	tmdbURLRE = regexp.MustCompile(`(?i)themoviedb\.org/(?:movie|tv)/([0-9]+)`)
+	tvdbURLRE = regexp.MustCompile(`(?i)(?:thetvdb\.com/.*[?&]id=|thetvdb\.com/dereferrer/series/)([0-9]+)`)
+)
+
 func nfoLocalPath(dir, path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -25,15 +31,9 @@ func nfoLocalPath(dir, path string) string {
 		if err != nil || !strings.EqualFold(u.Scheme, "file") {
 			return ""
 		}
-		path = u.Path
-		if u.Host != "" && u.Host != "localhost" {
-			path = "//" + u.Host + path
-		}
-		if len(path) > 3 && path[0] == '/' && path[2] == ':' {
-			path = path[1:]
-		}
+		path = fileURLPath(u)
 	}
-	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "/") && !windowsAbsoluteRE.MatchString(path) && !strings.HasPrefix(path, `\\`) {
+	if !isAbsolutePath(path) {
 		path = filepath.Join(dir, filepath.FromSlash(path))
 	}
 	return filepath.Clean(path)
@@ -117,16 +117,80 @@ func textList(nodes []xmlNode, split bool) []string {
 }
 func externalFromURL(s string) map[string]string {
 	ids := map[string]string{}
-	if m := regexp.MustCompile(`(?i)(tt[0-9]+)`).FindString(s); m != "" {
+	if m := imdbIDRE.FindString(s); m != "" {
 		ids["imdb"] = strings.ToLower(m)
 	}
-	if m := regexp.MustCompile(`(?i)themoviedb\.org/(?:movie|tv)/([0-9]+)`).FindStringSubmatch(s); m != nil {
+	if m := tmdbURLRE.FindStringSubmatch(s); m != nil {
 		ids["tmdb"] = m[1]
 	}
-	if m := regexp.MustCompile(`(?i)(?:thetvdb\.com/.*[?&]id=|thetvdb\.com/dereferrer/series/)([0-9]+)`).FindStringSubmatch(s); m != nil {
+	if m := tvdbURLRE.FindStringSubmatch(s); m != nil {
 		ids["tvdb"] = m[1]
 	}
 	return ids
+}
+
+func decodeNFORoots(text string) ([]xmlNode, error) {
+	dec := xml.NewDecoder(strings.NewReader(text))
+	var roots []xmlNode
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return roots, nil
+		}
+		if err != nil {
+			if len(roots) > 0 {
+				return roots, nil
+			}
+			return nil, fmt.Errorf("parse NFO: %w", err)
+		}
+		switch token := tok.(type) {
+		case xml.StartElement:
+			var root xmlNode
+			if err := dec.DecodeElement(&root, &token); err != nil {
+				return nil, fmt.Errorf("decode NFO: %w", err)
+			}
+			switch strings.ToLower(root.XMLName.Local) {
+			case "movie", "tvshow", "season", "episodedetails":
+				roots = append(roots, root)
+			default:
+				return nil, fmt.Errorf("unknown NFO root")
+			}
+		case xml.CharData:
+			if strings.TrimSpace(string(token)) != "" && len(roots) > 0 {
+				return roots, nil
+			}
+		}
+	}
+}
+
+func parseNFORating(n xmlNode) float64 {
+	rating, _ := strconv.ParseFloat(n.value("rating"), 64)
+	best := -1
+	for _, r := range n.child("ratings").all("rating") {
+		priority := 0
+		switch strings.ToLower(r.attr("name")) {
+		case "imdb":
+			priority = 1
+		case "themoviedb":
+			priority = 2
+		}
+		if strings.EqualFold(r.attr("default"), "true") {
+			priority = 3
+		}
+		if priority > best {
+			value, _ := strconv.ParseFloat(r.value("value"), 64)
+			maxVal, _ := strconv.ParseFloat(r.attr("max"), 64)
+			if maxVal > 0 {
+				value = value / maxVal * 10
+			}
+			rating = value
+			best = priority
+		}
+	}
+	if math.IsNaN(rating) || math.IsInf(rating, 0) || rating < 0 {
+		return 0
+	}
+	return min(rating, 10)
 }
 
 // ParseNFO accepts one Kodi root, multiple episode roots, or an external ID URL.
@@ -140,38 +204,10 @@ func ParseNFO(data []byte) (Metadata, error) {
 		m.ExternalIDs = externalFromURL(text)
 		return m, nil
 	}
-	dec := xml.NewDecoder(strings.NewReader(text))
-	var roots []xmlNode
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			if len(roots) > 0 {
-				break
-			}
-			return Metadata{}, fmt.Errorf("parse NFO: %w", err)
-		}
-		switch token := tok.(type) {
-		case xml.StartElement:
-			var root xmlNode
-			if err := dec.DecodeElement(&root, &token); err != nil {
-				return Metadata{}, fmt.Errorf("decode NFO: %w", err)
-			}
-			switch strings.ToLower(root.XMLName.Local) {
-			case "movie", "tvshow", "season", "episodedetails":
-				roots = append(roots, root)
-			default:
-				return Metadata{}, fmt.Errorf("unknown NFO root")
-			}
-		case xml.CharData:
-			if strings.TrimSpace(string(token)) != "" && len(roots) > 0 {
-				goto parsed
-			}
-		}
+	roots, err := decodeNFORoots(text)
+	if err != nil {
+		return Metadata{}, err
 	}
-parsed:
 	if len(roots) == 0 {
 		return Metadata{}, fmt.Errorf("no NFO root")
 	}
@@ -208,38 +244,7 @@ parsed:
 	if m.Collection == "" {
 		m.Collection = n.value("set")
 	}
-	m.Rating, _ = strconv.ParseFloat(n.value("rating"), 64)
-	best := -1
-	for _, r := range n.child("ratings").all("rating") {
-		priority := 0
-		switch strings.ToLower(r.attr("name")) {
-		case "imdb":
-			priority = 1
-		case "themoviedb":
-			priority = 2
-		}
-		if strings.EqualFold(r.attr("default"), "true") {
-			priority = 3
-		}
-		if priority > best {
-			value, _ := strconv.ParseFloat(r.value("value"), 64)
-			max, _ := strconv.ParseFloat(r.attr("max"), 64)
-			if max > 0 {
-				value = value / max * 10
-			}
-			m.Rating = value
-			best = priority
-		}
-	}
-	if math.IsNaN(m.Rating) || math.IsInf(m.Rating, 0) {
-		m.Rating = 0
-	}
-	if m.Rating < 0 {
-		m.Rating = 0
-	}
-	if m.Rating > 10 {
-		m.Rating = 10
-	}
+	m.Rating = parseNFORating(n)
 	for _, a := range n.all("actor") {
 		name := a.value("name")
 		if name == "" {

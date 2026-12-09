@@ -185,7 +185,7 @@ func TestGeneratedTwelveMinuteTimelines(t *testing.T) {
 			if gop == 10 {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, path) }))
 				defer server.Close()
-				if local, remote := readCues(t.Context(), path, 0), remoteCues(t.Context(), server.URL+"/movie.mkv", 0); len(local) == 0 || !slices.Equal(local, remote) {
+				if local, remote := readCues(t.Context(), path, 0), remoteCues(t.Context(), server.URL+"/movie.mkv", "", 0); len(local) == 0 || !slices.Equal(local, remote) {
 					t.Fatalf("remote byte-range cue lookup differs: %d local, %d remote", len(local), len(remote))
 				}
 			}
@@ -276,7 +276,7 @@ func TestLongGOPMP4Timeline(t *testing.T) {
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, output) }))
 	defer server.Close()
-	if remote := remoteCues(t.Context(), server.URL+"/media.mp4", 0); !slices.Equal(cues, remote) {
+	if remote := remoteCues(t.Context(), server.URL+"/media.mp4", "", 0); !slices.Equal(cues, remote) {
 		t.Fatalf("remote MP4 index: %v", remote)
 	}
 	testMux(t, output, "remux", 68000, 10)

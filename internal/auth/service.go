@@ -188,7 +188,7 @@ func (s *Service) Register(ctx context.Context, username, display, password, ip,
 	username = strings.TrimSpace(username)
 	display = strings.TrimSpace(display)
 	fields := ValidateCredentials(username, password)
-	if n := utf8.RuneCountInString(display); n < 1 || n > 40 {
+	if displayError(display) {
 		fields["displayName"] = "length"
 	}
 	if len(fields) > 0 {
@@ -208,10 +208,10 @@ func (s *Service) Register(ctx context.Context, username, display, password, ip,
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, "INSERT INTO users(username,display_name,password_hash,role,policy,created_at) VALUES(?,?,?,'user',?,?)", username, display, hash, string(policy), s.now().Unix())
+	if uniqueViolation(err) {
+		return nil, nil, failure(409, "username_taken")
+	}
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return nil, nil, failure(409, "username_taken")
-		}
 		return nil, nil, err
 	}
 	id, err := result.LastInsertId()
@@ -327,7 +327,7 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// EnsureGuestCookie 只在未来的播放入口调用，匿名令牌不代表账户身份。
+// EnsureGuestCookie 在播放入口为匿名访客分配临时标识，不代表账户身份。
 func EnsureGuestCookie(w http.ResponseWriter, r *http.Request) (string, error) {
 	if cookie, err := r.Cookie("cs_guest"); err == nil && len(cookie.Value) == 32 {
 		if _, err := hex.DecodeString(cookie.Value); err == nil {
