@@ -290,6 +290,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 		oldByID[old.ID] = old
 	}
 	seenIDs := map[int64]bool{}
+	seenFiles := map[int64]bool{}
 	newCount, newTitle := 0, ""
 	addedIDs := []int64{}
 	now := time.Now().UTC().Unix()
@@ -333,6 +334,13 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 						}
 					}
 				}
+				restoreItem := len(item.Versions) == 0
+				for _, v := range item.Versions {
+					if !v.IsStrm || v.TargetKind != "local" {
+						restoreItem = true
+						break
+					}
+				}
 				if itemID == 0 || old.Signature != signature || full {
 					source := item.Metadata.Source
 					if source == "" {
@@ -365,12 +373,13 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 							newTitle = item.Title
 						}
 					} else {
-						if _, err := tx.ExecContext(ctx, `UPDATE items SET library_id=?,parent_id=?,series_id=?,type=?,path=?,title=?,sort_title=?,original_title=?,year=?,premiered=?,overview=?,tagline=?,rating=?,content_rating=?,runtime_ms=?,season_number=?,episode_number=?,episode_end=?,status=?,studios=?,countries=?,collection=?,external_ids=?,poster=?,backdrop=?,thumb=?,meta_source=?,added_at=?,updated_at=?,scan_signature=?,art_signature=?,missing_since=NULL WHERE id=? AND meta_locked=0`, append(values, itemID)...); err != nil {
+						if _, err := tx.ExecContext(ctx, `UPDATE items SET library_id=?,parent_id=?,series_id=?,type=?,path=?,title=?,sort_title=?,original_title=?,year=?,premiered=?,overview=?,tagline=?,rating=?,content_rating=?,runtime_ms=?,season_number=?,episode_number=?,episode_end=?,status=?,studios=?,countries=?,collection=?,external_ids=?,poster=?,backdrop=?,thumb=?,meta_source=?,added_at=?,updated_at=?,scan_signature=?,art_signature=? WHERE id=? AND meta_locked=0`, append(values, itemID)...); err != nil {
 							return err
 						}
 						report.Updated++
 					}
-				} else if old.Missing {
+				}
+				if old.Missing && restoreItem {
 					if _, err := tx.ExecContext(ctx, "UPDATE items SET missing_since=NULL WHERE id=?", itemID); err != nil {
 						return err
 					}
@@ -395,6 +404,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 					oldFile, exists := matched[version.Path]
 					entry := allEntries[version.Path]
 					changed := full || !exists || oldFile.Size != version.Size || oldFile.Mtime != version.Mtime
+					localSTRM := version.IsStrm && version.TargetKind == "local"
 					fileID := oldFile.ID
 					explicitVersion := version.VersionLabel != "" || version.PartNumber > 0
 					if !exists {
@@ -406,11 +416,19 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 						if err != nil {
 							return err
 						}
-					} else if changed || oldFile.Missing || oldFile.ItemID != itemID || oldFile.Path != version.Path || old.Signature != signature {
-						if _, err := tx.ExecContext(ctx, `UPDATE media_files SET item_id=?,path=?,size=?,mtime=?,mtime_ns=?,fingerprint=?,is_strm=?,target=?,target_kind=?,version_label=?,version_explicit=?,part_number=?,missing_since=NULL WHERE id=?`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), explicitVersion, optionalNumber(version.PartNumber), fileID); err != nil {
+					} else if changed || oldFile.ItemID != itemID || oldFile.Path != version.Path || old.Signature != signature {
+						if _, err := tx.ExecContext(ctx, `UPDATE media_files SET item_id=?,path=?,size=?,mtime=?,mtime_ns=?,fingerprint=?,is_strm=?,target=?,target_kind=?,version_label=?,version_explicit=?,part_number=? WHERE id=?`, itemID, version.Path, version.Size, version.Mtime/int64(time.Second), version.Mtime, entry.Fingerprint, version.IsStrm, optionalString(version.Target), optionalString(version.TargetKind), optionalString(version.VersionLabel), explicitVersion, optionalNumber(version.PartNumber), fileID); err != nil {
 							return err
 						}
 					}
+					// Local STRM availability depends on its target file, verified in probeFiles.
+					// Preserve missing_since here so offline targets keep their original 30-day countdown.
+					if exists && oldFile.Missing && !localSTRM {
+						if _, err := tx.ExecContext(ctx, "UPDATE media_files SET missing_since=NULL WHERE id=?", fileID); err != nil {
+							return err
+						}
+					}
+					seenFiles[fileID] = true
 					if changed {
 						if _, err := tx.ExecContext(ctx, resetProbeSQL, fileID); err != nil {
 							return err
@@ -471,7 +489,7 @@ func (e *Engine) scan(ctx context.Context, id int64, full bool, scopes []string)
 	if e.options.Changed != nil {
 		e.options.Changed(id)
 	}
-	if err = e.probeFiles(ctx, id, protected, &report); err != nil {
+	if err = e.probeFiles(ctx, id, seenFiles, protected, &report); err != nil {
 		return report, err
 	}
 	if err = e.refreshVersions(ctx, id, items, desired); err != nil {

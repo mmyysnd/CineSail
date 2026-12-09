@@ -13,10 +13,12 @@ import (
 
 const resetProbeSQL = "UPDATE media_files SET container=NULL,duration_ms=NULL,bitrate=NULL,width=NULL,height=NULL,video_codec=NULL,video_profile=NULL,video_level=NULL,bit_depth=NULL,fps=NULL,hdr='',audio_codec=NULL,audio_channels=NULL,audio_atmos=0,streams=NULL,chapters=NULL,keyframes=NULL,probed_at=NULL,probe_error=NULL WHERE id=?"
 
-func (e *Engine) probeFiles(ctx context.Context, libraryID int64, protected []string, report *Report) error {
+func (e *Engine) probeFiles(ctx context.Context, libraryID int64, seenFiles map[int64]bool, protected []string, report *Report) error {
 	// Local STRM targets can disappear independently of the STRM text itself.
-	// Only active (non-missing) STRM files are checked so deleted .strm entries stay missing.
-	rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.path,coalesce(f.target,''),f.probed_at IS NULL,f.target_size,f.target_mtime_ns,coalesce(f.probe_error='file_unavailable',0) FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? AND f.missing_since IS NULL AND f.is_strm=1 AND f.target_kind='local'`, libraryID)
+	// Check every local STRM still present in this scan (including ones previously
+	// marked missing when their target went offline) so offline countdowns are not
+	// reset and recovered targets can be restored, while deleted .strm entries stay missing.
+	rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.path,coalesce(f.target,''),f.probed_at IS NULL,f.target_size,f.target_mtime_ns,coalesce(f.probe_error='file_unavailable',0),f.missing_since IS NOT NULL FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? AND f.is_strm=1 AND f.target_kind='local'`, libraryID)
 	if err != nil {
 		return err
 	}
@@ -26,11 +28,12 @@ func (e *Engine) probeFiles(ctx context.Context, libraryID int64, protected []st
 		unprobed     bool
 		size, mtime  int64
 		unavailable  bool
+		missing      bool
 	}
 	var locals []local
 	for rows.Next() {
 		var f local
-		if err = rows.Scan(&f.id, &f.path, &f.target, &f.unprobed, &f.size, &f.mtime, &f.unavailable); err != nil {
+		if err = rows.Scan(&f.id, &f.path, &f.target, &f.unprobed, &f.size, &f.mtime, &f.unavailable, &f.missing); err != nil {
 			break
 		}
 		locals = append(locals, f)
@@ -43,7 +46,7 @@ func (e *Engine) probeFiles(ctx context.Context, libraryID int64, protected []st
 		return err
 	}
 	for _, f := range locals {
-		if insideAny(protected, f.path) {
+		if (seenFiles != nil && !seenFiles[f.id]) || (seenFiles == nil && f.missing) || insideAny(protected, f.path) {
 			continue
 		}
 		if err := e.waitForSpace(ctx, libraryID); err != nil {
@@ -59,7 +62,11 @@ func (e *Engine) probeFiles(ctx context.Context, libraryID int64, protected []st
 			if _, err = e.database.Write.ExecContext(ctx, resetProbeSQL, f.id); err != nil {
 				return err
 			}
-			if _, err = e.database.Write.ExecContext(ctx, "UPDATE media_files SET target_size=?,target_mtime_ns=? WHERE id=?", info.Size(), info.ModTime().UnixNano(), f.id); err != nil {
+			if _, err = e.database.Write.ExecContext(ctx, "UPDATE media_files SET target_size=?,target_mtime_ns=?,missing_since=NULL WHERE id=?", info.Size(), info.ModTime().UnixNano(), f.id); err != nil {
+				return err
+			}
+		} else if f.missing {
+			if _, err = e.database.Write.ExecContext(ctx, "UPDATE media_files SET missing_since=NULL WHERE id=?", f.id); err != nil {
 				return err
 			}
 		}
@@ -296,7 +303,11 @@ func (e *Engine) refreshVersions(ctx context.Context, libraryID int64, items []I
 			return err
 		}
 	}
-	// Missing local targets and deleted final versions also hide their item.
+	// Restore items whose local STRM targets came back, and hide items whose
+	// local targets are unavailable or whose final versions were deleted.
+	if _, err := e.database.Write.ExecContext(ctx, `UPDATE items SET missing_since=NULL WHERE library_id=? AND type IN ('movie','episode','video') AND missing_since IS NOT NULL AND EXISTS(SELECT 1 FROM media_files f WHERE f.item_id=items.id AND f.missing_since IS NULL)`, libraryID); err != nil {
+		return err
+	}
 	_, err := e.database.Write.ExecContext(ctx, `UPDATE items SET missing_since=coalesce(missing_since,?) WHERE library_id=? AND type IN ('movie','episode','video') AND NOT EXISTS(SELECT 1 FROM media_files f WHERE f.item_id=items.id AND f.missing_since IS NULL)`, time.Now().UTC().Unix(), libraryID)
 	return err
 }
