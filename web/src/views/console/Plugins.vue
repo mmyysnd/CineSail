@@ -338,12 +338,7 @@ function gripCancel() {
 }
 
 async function gripKey(event: KeyboardEvent, index: number) {
-  const step =
-    event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-      ? -1
-      : event.key === 'ArrowRight' || event.key === 'ArrowDown'
-        ? 1
-        : 0
+  const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key] ?? 0
   const to = index + step
   if (!step || to < 0 || to >= items.value.length || ordering.value) return
   event.preventDefault()

@@ -7,7 +7,6 @@ const messages: Messages<typeof base> = {
   'pl.audioMode': 'Audio transcode',
   'pl.videoMode': 'Video transcode',
   'pl.live': 'Live',
-  'pl.transcode': 'Transcoding',
   'pl.errT': 'This video cannot be played',
   'pl.err.source_missing':
     'The media file cannot be read. Check that the drive is connected and the file is still in place. Stay on this page to resume when it is available.',
@@ -20,7 +19,6 @@ const messages: Messages<typeof base> = {
   'pl.episodes': 'Episodes',
   'pl.subs': 'Subtitles',
   'pl.off': 'Off',
-  'pl.dual': 'Bilingual',
   'pl.audio': 'Audio',
   'pl.quality': 'Quality',
   'pl.original': 'Original',
@@ -39,7 +37,6 @@ const messages: Messages<typeof base> = {
   'pl.transcoding': 'Switching quality',
   'pl.resumed': 'Resumed from {t}',
   'pl.restart': 'Start over',
-  'pl.upNext': 'Next episode coming up',
   'pl.playing': 'Now playing',
   'pl.upNextIn': 'Next episode in {n} s',
   'pl.playNow': 'Play now',

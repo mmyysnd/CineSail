@@ -12,17 +12,22 @@ export const useAuthStore = defineStore('auth', () => {
   const isAdmin = computed(() => user.value?.role === 'admin')
   const signingOut = ref(false)
 
+  /** 清掉本地的用户状态与可见分类，退回访客权限。 */
+  function clearSession() {
+    user.value = null
+    const site = useSiteStore()
+    site.canBrowse = site.access.guest
+    site.libraries = []
+  }
+
   /** 退出登录：清掉界面上的用户状态并给出提示。 */
   async function signOut(): Promise<boolean> {
     if (signingOut.value) return false
     signingOut.value = true
     try {
       await post<void>('/api/auth/logout', {})
-      user.value = null
-      const site = useSiteStore()
-      site.canBrowse = site.access.guest
-      site.libraries = []
-      await site.load(true)
+      clearSession()
+      await useSiteStore().load(true)
       toast(t('toast.bye'))
       return true
     } catch (error) {
@@ -33,5 +38,5 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { user, isAdmin, signingOut, signOut }
+  return { user, isAdmin, signingOut, clearSession, signOut }
 })

@@ -42,7 +42,7 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
           {{ t('nav.home') }}
         </RouterLink>
         <RouterLink
-          v-for="(l, i) in site.features.library ? site.libraries : []"
+          v-for="(l, i) in site.libraries"
           :key="l.id"
           :to="`/lib/${l.id}`"
           :style="{ '--i': i + 1 }"
@@ -54,12 +54,8 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
         </RouterLink>
       </nav>
       <div v-if="user" class="msheet-links">
-        <RouterLink v-if="site.features.personal" to="/me/favorites"
-          ><Icon name="heart" :size="20" />{{ t('me.favs') }}</RouterLink
-        >
-        <RouterLink v-if="site.features.personal" to="/me/history"
-          ><Icon name="clock" :size="20" />{{ t('me.history') }}</RouterLink
-        >
+        <RouterLink to="/me/favorites"><Icon name="heart" :size="20" />{{ t('me.favs') }}</RouterLink>
+        <RouterLink to="/me/history"><Icon name="clock" :size="20" />{{ t('me.history') }}</RouterLink>
         <RouterLink to="/me/password"><Icon name="key" :size="20" />{{ t('nav.changePassword') }}</RouterLink>
       </div>
       <div class="msheet-foot">
@@ -71,17 +67,15 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
           <span>{{ t('nav.appearance') }}</span>
           <Seg :options="themeOptions" :label="t('nav.appearance')" :model-value="theme" @pick="pickTheme" />
         </div>
-        <template v-if="site.features.account">
-          <div v-if="user" class="msheet-user">
-            <span class="avatar" aria-hidden="true">{{ initial(user.displayName) }}</span>
-            <div>
-              <b>{{ user.displayName }}</b>
-              <small>{{ handle(user.username) }}</small>
-            </div>
-            <Btn size="sm" :busy="auth.signingOut" @click="signOut">{{ t('nav.logout') }}</Btn>
+        <div v-if="user" class="msheet-user">
+          <span class="avatar" aria-hidden="true">{{ initial(user.displayName) }}</span>
+          <div>
+            <b>{{ user.displayName }}</b>
+            <small>{{ handle(user.username) }}</small>
           </div>
-          <Btn v-else variant="solid" block to="/login">{{ t('nav.login') }}</Btn>
-        </template>
+          <Btn size="sm" :busy="auth.signingOut" @click="signOut">{{ t('nav.logout') }}</Btn>
+        </div>
+        <Btn v-else variant="solid" block to="/login">{{ t('nav.login') }}</Btn>
       </div>
     </div>
   </div>

@@ -28,6 +28,7 @@ const ready = reactive(new Set<number>())
 
 function place() {
   const count = props.items.length
+  if (!count) return
   for (const i of [index.value, (index.value + 1) % count]) {
     const item = props.items[i]
     if (item) placed.add(item.id)

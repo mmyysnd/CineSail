@@ -179,7 +179,8 @@ function who(session: PlaybackSession): string {
 
 function picture(video: PlaybackPicture | undefined): string {
   if (!video?.codec) return ''
-  const size = video.width >= 3800 || video.height >= 2100 ? '4K' : video.height ? `${video.height}p` : ''
+  let size = video.height ? `${video.height}p` : ''
+  if (video.width >= 3800 || video.height >= 2100) size = '4K'
   const range = video.hdr ? hdrLabel(video.hdr) : ''
   return [codecLabel(video.codec), size, range === 'SDR' ? '' : range].filter(Boolean).join(' ')
 }
@@ -271,6 +272,9 @@ const gauges = computed<Gauge[]>(() => {
   const upload = samples.map((sample) => sample.uploadBps)
   // 上行没有固定的上限：按这段时间里的最大值定刻度，起码 1 Mbps，免得一点点流量画成满格。
   const peak = Math.max(1_000_000, ...upload.map((value) => value ?? 0))
+  let uploadValue = '—'
+  if (last?.uploadBps !== undefined)
+    uploadValue = last.uploadBps < 500 ? '0 kbps' : formatBitrate(last.uploadBps)
   return [
     {
       label: t('c.srv.cpu'),
@@ -290,8 +294,7 @@ const gauges = computed<Gauge[]>(() => {
     },
     {
       label: t('c.srv.upload'),
-      value:
-        last?.uploadBps === undefined ? '—' : last.uploadBps < 500 ? '0 kbps' : formatBitrate(last.uploadBps),
+      value: uploadValue,
       ...spark(upload, peak),
     },
   ]
@@ -321,18 +324,21 @@ const jobs = computed(() => {
 interface ScanRow {
   library: Library
   scan: Pick<LibraryScanState, 'state' | 'progress' | 'lastScanAt'>
+  percent: number | null | undefined
 }
 
 const scans = computed<ScanRow[]>(() => {
   const current = new Map((live.value?.scans ?? []).map((scan) => [scan.libraryId, scan]))
   return (overview.value?.libraries ?? []).map((library) => {
-    const scan = current.get(library.id)
-    return {
-      library,
-      scan: scan
-        ? { state: scan.state, progress: scan.progress, lastScanAt: scan.lastScanAt ?? library.lastScanAt }
-        : { state: library.scanState, progress: library.progress, lastScanAt: library.lastScanAt },
-    }
+    const liveScan = current.get(library.id)
+    const scan = liveScan
+      ? {
+          state: liveScan.state,
+          progress: liveScan.progress,
+          lastScanAt: liveScan.lastScanAt ?? library.lastScanAt,
+        }
+      : { state: library.scanState, progress: library.progress, lastScanAt: library.lastScanAt }
+    return { library, scan, percent: scanPercent(scan) }
   })
 })
 const anyScanning = computed(() => scans.value.some((row) => row.scan.state !== 'idle'))
@@ -509,13 +515,11 @@ async function run(task: TaskState) {
               @click="startScan(row)"
             />
             <div
-              v-if="scanPercent(row.scan) !== undefined"
+              v-if="row.percent !== undefined"
               class="bar scanbar"
-              :class="{ unknown: scanPercent(row.scan) === null }"
+              :class="{ unknown: row.percent === null }"
             >
-              <i
-                :style="scanPercent(row.scan) === null ? undefined : { width: scanPercent(row.scan) + '%' }"
-              />
+              <i :style="row.percent === null ? undefined : { width: row.percent + '%' }" />
             </div>
           </div>
         </div>

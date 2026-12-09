@@ -2,7 +2,6 @@
 // 中文是基准语言：这里的键集合就是其他语言必须实现的键集合。
 const messages = {
   'nav.home': '首页',
-  'nav.library': '片库',
   'nav.search': '搜索',
   'nav.me': '我的',
   'nav.language': '语言',

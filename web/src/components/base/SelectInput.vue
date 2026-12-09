@@ -155,8 +155,15 @@ function onKeydown(event: KeyboardEvent) {
   }
   if (MOVE_KEYS.includes(event.key)) {
     event.preventDefault()
-    if (open.value) point(moveActive(event.key, active.value, count))
-    else show(event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : undefined)
+    if (open.value) {
+      point(moveActive(event.key, active.value, count))
+    } else if (event.key === 'Home') {
+      show(0)
+    } else if (event.key === 'End') {
+      show(count - 1)
+    } else {
+      show()
+    }
     return
   }
   if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) type(event.key)

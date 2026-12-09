@@ -1,19 +1,13 @@
 <script setup lang="ts">
+import Icon from './Icon.vue'
+
 withDefaults(defineProps<{ size?: number }>(), { size: 22 })
 </script>
 
 <template>
   <span class="logo">
     <span class="logo-mark">
-      <svg :width="size" :height="size" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path
-          transform="scale(.75)"
-          d="M8.5 4.2C15.6 5.1 23 9.7 26.6 15.6C20.6 16.4 14.3 20.1 8.5 27.8Z"
-          stroke="currentColor"
-          stroke-width="2.4"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <Icon name="sail" :size="size" />
     </span>
     <span class="logo-word">CineSail<i>影帆</i></span>
   </span>

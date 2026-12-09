@@ -3,7 +3,6 @@ import type base from '../zh-CN/common'
 
 const messages: Messages<typeof base> = {
   'nav.home': 'Home',
-  'nav.library': 'Library',
   'nav.search': 'Search',
   'nav.me': 'Me',
   'nav.language': 'Language',

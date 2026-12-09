@@ -211,8 +211,11 @@ export function syncSettings(
     info.audio.index,
     'audioIndex',
   )
-  const qualityLabel = (id: string) =>
-    id === 'auto' ? t('pl.auto') : id === 'original' ? t('pl.original') : id
+  const qualityLabel = (id: string) => {
+    if (id === 'auto') return t('pl.auto')
+    if (id === 'original') return t('pl.original')
+    return id
+  }
   const qualities = info.qualities.filter((quality) => quality.available)
   menu(
     'cs-quality',

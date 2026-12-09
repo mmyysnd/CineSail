@@ -15,6 +15,7 @@ import Switch from '@/components/base/Switch.vue'
 import TextInput from '@/components/base/TextInput.vue'
 import { toast } from '@/components/base/toast'
 import { t } from '@/i18n'
+import { passwordError, usernameError } from '@/utils/account'
 import { validNumber } from '@/utils/number'
 import PresetNumber from './PresetNumber.vue'
 import SecretDialog from './SecretDialog.vue'
@@ -248,9 +249,8 @@ function validate(): boolean {
     const display = [...form.displayName.trim()].length
     // 新建时显示名称可以留空，留空就用用户名。
     if (display > 40 || (shown.value === 'edit' && display < 1)) errors.displayName = t('fields.displayName')
-    if (!/^[A-Za-z0-9._-]{3,32}$/.test(form.username.trim())) errors.username = t('fields.username')
-    if (shown.value === 'new' && (form.password.length < 8 || form.password.length > 128))
-      errors.password = t('fields.password')
+    errors.username = usernameError(form.username)
+    if (shown.value === 'new') errors.password = passwordError(form.password)
   }
   if (limited.value && form.scope === 'some' && !form.libraries.length)
     errors.libraries = t('c.user.libsNone')

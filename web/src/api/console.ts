@@ -8,7 +8,6 @@ import type {
   BackupList,
   ConsoleLive,
   ConsoleOverview,
-  DirectoryListing,
   GuestState,
   Library,
   LibraryInput,
@@ -27,6 +26,14 @@ import type {
 } from './types'
 import { ApiError, post, request } from './client'
 
+function put<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+}
+
+function del(path: string): Promise<void> {
+  return request<void>(path, { method: 'DELETE' })
+}
+
 export function fetchOverview(signal?: AbortSignal): Promise<ConsoleOverview> {
   return request<ConsoleOverview>('/api/console/overview', { signal })
 }
@@ -37,7 +44,7 @@ export function fetchLive(signal?: AbortSignal): Promise<ConsoleLive> {
 }
 
 export function endPlayback(sessionId: string): Promise<void> {
-  return request<void>(`/api/console/playback/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+  return del(`/api/console/playback/${encodeURIComponent(sessionId)}`)
 }
 
 export function runTask(name: TaskName): Promise<TaskState> {
@@ -53,15 +60,15 @@ export function createLibrary(input: LibraryInput): Promise<Library> {
 }
 
 export function updateLibrary(id: number, input: LibraryInput): Promise<Library> {
-  return request<Library>(`/api/console/libraries/${id}`, { method: 'PUT', body: JSON.stringify(input) })
+  return put<Library>(`/api/console/libraries/${id}`, input)
 }
 
 export function removeLibrary(id: number): Promise<void> {
-  return request<void>(`/api/console/libraries/${id}`, { method: 'DELETE' })
+  return del(`/api/console/libraries/${id}`)
 }
 
 export function orderLibraries(ids: number[]): Promise<void> {
-  return request<void>('/api/console/libraries/order', { method: 'PUT', body: JSON.stringify({ ids }) })
+  return put<void>('/api/console/libraries/order', { ids })
 }
 
 /**
@@ -72,17 +79,8 @@ export function scanLibrary(id: number, full = false): Promise<LibraryScanState>
   return post<LibraryScanState>(`/api/console/libraries/${id}/scan`, { full })
 }
 
-export function fetchScanState(id: number, signal?: AbortSignal): Promise<LibraryScanState> {
-  return request<LibraryScanState>(`/api/console/libraries/${id}/scan`, { signal })
-}
-
 export function scanAll(): Promise<void> {
   return post<void>('/api/console/scan', {})
-}
-
-/** 浏览服务器上的文件夹（只列出子文件夹）。 */
-export function browseFolders(path: string, signal?: AbortSignal): Promise<DirectoryListing> {
-  return request<DirectoryListing>(`/api/console/fs?path=${encodeURIComponent(path)}`, { signal })
 }
 
 export function checkFolder(path: string): Promise<PathCheck> {
@@ -100,11 +98,11 @@ export function createUser(input: AccountInput): Promise<Account> {
 }
 
 export function updateUser(id: number, patch: AccountPatch): Promise<Account> {
-  return request<Account>(`/api/console/users/${id}`, { method: 'PUT', body: JSON.stringify(patch) })
+  return put<Account>(`/api/console/users/${id}`, patch)
 }
 
 export function removeUser(id: number): Promise<void> {
-  return request<void>(`/api/console/users/${id}`, { method: 'DELETE' })
+  return del(`/api/console/users/${id}`)
 }
 
 /** 生成临时密码。密码只在这一次响应里出现，服务器不会再给第二次。 */
@@ -117,7 +115,7 @@ export function fetchGuest(signal?: AbortSignal): Promise<GuestState> {
 }
 
 export function updateGuest(patch: Partial<GuestState>): Promise<GuestState> {
-  return request<GuestState>('/api/console/guest', { method: 'PUT', body: JSON.stringify(patch) })
+  return put<GuestState>('/api/console/guest', patch)
 }
 
 // ── 设置
@@ -199,7 +197,7 @@ export async function uploadPlugin(file: File, replace = false): Promise<PluginI
 }
 
 export function setPluginEnabled(id: string, enabled: boolean): Promise<PluginInfo> {
-  return request<PluginInfo>(pluginPath(id, '/enabled'), { method: 'PUT', body: JSON.stringify({ enabled }) })
+  return put<PluginInfo>(pluginPath(id, '/enabled'), { enabled })
 }
 
 /** 保存配置。机密项传 null 表示不修改，传空字符串表示清除。校验没通过时不保存。 */
@@ -207,7 +205,7 @@ export function savePluginConfig(
   id: string,
   values: Record<string, unknown>,
 ): Promise<{ result: PluginValidation; plugin?: PluginFull }> {
-  return request(pluginPath(id, '/config'), { method: 'PUT', body: JSON.stringify({ values }) })
+  return put(pluginPath(id, '/config'), { values })
 }
 
 /** 用还没保存的值试一次。 */
@@ -220,9 +218,9 @@ export function runPluginTask(id: string, task: string): Promise<void> {
 }
 
 export function orderPlugins(ids: string[]): Promise<PluginList> {
-  return request<PluginList>('/api/console/plugins/order', { method: 'PUT', body: JSON.stringify({ ids }) })
+  return put<PluginList>('/api/console/plugins/order', { ids })
 }
 
 export function removePlugin(id: string): Promise<void> {
-  return request<void>(pluginPath(id), { method: 'DELETE' })
+  return del(pluginPath(id))
 }

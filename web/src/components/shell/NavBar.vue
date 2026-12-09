@@ -41,7 +41,7 @@ useHotkeys({
       <nav class="nav-tabs" :aria-label="t('nav.main')">
         <RouterLink to="/" active-class="" exact-active-class="on">{{ t('nav.home') }}</RouterLink>
         <RouterLink
-          v-for="l in site.features.library ? site.libraries : []"
+          v-for="l in site.libraries"
           :key="l.id"
           :to="`/lib/${l.id}`"
           :class="{ on: activeLibrary === l.id }"
@@ -52,13 +52,11 @@ useHotkeys({
         </RouterLink>
       </nav>
       <div class="nav-tools">
-        <template v-if="site.features.search">
-          <SearchBox />
-          <IconBtn class="m-only" icon="search" :label="t('nav.search')" @click="openSearch" />
-        </template>
+        <SearchBox />
+        <IconBtn class="m-only" icon="search" :label="t('nav.search')" @click="openSearch" />
         <LangMenu />
         <ThemeToggle />
-        <UserMenu v-if="site.features.account" />
+        <UserMenu />
         <button
           ref="menuBtn"
           type="button"

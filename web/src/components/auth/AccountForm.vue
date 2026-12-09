@@ -36,24 +36,23 @@ const form = ref<HTMLFormElement | null>(null)
 const busy = ref(false)
 const error = ref('')
 const operationDone = ref(false)
+const locked = computed(() => busy.value || operationDone.value)
 const controller = new AbortController()
 onBeforeUnmount(() => controller.abort())
-const title = computed(() =>
-  props.mode === 'login'
-    ? t('login.title')
-    : props.mode === 'register'
-      ? t('register.title')
-      : t('nav.changePassword'),
-)
-const subtitle = computed(() =>
-  props.mode === 'login'
-    ? t('login.sub')
-    : props.mode === 'register'
-      ? t('register.sub')
-      : auth.user?.mustChangePassword
-        ? t('password.required')
-        : t('password.sub'),
-)
+const title = computed(() => {
+  if (props.mode === 'login') return t('login.title')
+  if (props.mode === 'register') return t('register.title')
+  return t('nav.changePassword')
+})
+const subtitle = computed(() => {
+  if (props.mode === 'login') return t('login.sub')
+  if (props.mode === 'register') return t('register.sub')
+  return auth.user?.mustChangePassword ? t('password.required') : t('password.sub')
+})
+const submitLabel = computed(() => {
+  if (operationDone.value) return t('act.retry')
+  return props.mode === 'password' ? t('act.save') : title.value
+})
 
 /** 某一项当前的出错原因；没有问题时为空。 */
 function fieldError(name: FieldName): string {
@@ -65,13 +64,16 @@ function fieldError(name: FieldName): string {
     return usernameError(values.username)
   }
   if (name === 'displayName') {
+    if (mode !== 'register') return ''
     const length = [...values.displayName.trim()].length
-    return mode !== 'register' || (length >= 1 && length <= 40) ? '' : t('fields.displayName')
+    return length >= 1 && length <= 40 ? '' : t('fields.displayName')
   }
-  if (name === 'current') return mode !== 'password' || values.current ? '' : t('fields.required')
-  if (name === 'password')
-    return mode === 'login' ? (values.password ? '' : t('fields.required')) : passwordError(values.password)
-  return mode === 'login' || values.confirm === values.password ? '' : t('fields.mismatch')
+  if (name === 'current') return mode === 'password' && !values.current ? t('fields.required') : ''
+  if (name === 'password') {
+    if (mode === 'login') return values.password ? '' : t('fields.required')
+    return passwordError(values.password)
+  }
+  return mode !== 'login' && values.confirm !== values.password ? t('fields.mismatch') : ''
 }
 
 /** 离开一项时就地检查；还没填的留到提交时再提示。 */
@@ -108,33 +110,37 @@ async function submit() {
   error.value = ''
   busy.value = true
   try {
-    if (!operationDone.value && props.mode === 'password') {
-      await post<void>(
-        '/api/auth/password',
-        { current: values.current, next: values.password },
-        controller.signal,
-      )
-      if (auth.user) auth.user.mustChangePassword = false
-      toast(t('password.saved'))
-    } else if (!operationDone.value) {
-      const result = await post<{ user: SessionUser }>(
-        `/api/auth/${props.mode}`,
-        props.mode === 'login'
-          ? { username: values.username.trim(), password: values.password, remember: values.remember }
-          : {
-              username: values.username.trim(),
-              displayName: values.displayName.trim(),
-              password: values.password,
-            },
-        controller.signal,
-      )
-      auth.user = result.user
-      toast(t('toast.welcome', { n: result.user.displayName }))
+    if (!operationDone.value) {
+      if (props.mode === 'password') {
+        await post<void>(
+          '/api/auth/password',
+          { current: values.current, next: values.password },
+          controller.signal,
+        )
+        if (auth.user) auth.user.mustChangePassword = false
+        toast(t('password.saved'))
+      } else {
+        const payload =
+          props.mode === 'login'
+            ? { username: values.username.trim(), password: values.password, remember: values.remember }
+            : {
+                username: values.username.trim(),
+                displayName: values.displayName.trim(),
+                password: values.password,
+              }
+        const result = await post<{ user: SessionUser }>(
+          `/api/auth/${props.mode}`,
+          payload,
+          controller.signal,
+        )
+        auth.user = result.user
+        toast(t('toast.welcome', { n: result.user.displayName }))
+      }
+      operationDone.value = true
+      values.password = ''
+      values.confirm = ''
+      values.current = ''
     }
-    operationDone.value = true
-    values.password = ''
-    values.confirm = ''
-    values.current = ''
     // 刷新可见分类与访客开关，登录后的状态完全来自服务端。
     if (!(await site.load(true))) {
       error.value = t('account.refreshFailed')
@@ -188,7 +194,7 @@ async function signOut() {
             autocomplete="username"
             autocapitalize="none"
             maxlength="32"
-            :disabled="busy || operationDone"
+            :disabled="locked"
             @blur="touch('username')"
           />
         </Field>
@@ -203,7 +209,7 @@ async function signOut() {
             v-bind="attrs"
             autocomplete="nickname"
             maxlength="40"
-            :disabled="busy || operationDone"
+            :disabled="locked"
             @blur="touch('displayName')"
           />
         </Field>
@@ -215,7 +221,7 @@ async function signOut() {
           type="password"
           autocomplete="current-password"
           maxlength="256"
-          :disabled="busy || operationDone"
+          :disabled="locked"
         />
       </Field>
       <Field v-if="mode === 'login'" v-slot="attrs" :label="t('f.password')" :error="fields.password">
@@ -225,7 +231,7 @@ async function signOut() {
           type="password"
           autocomplete="current-password"
           maxlength="256"
-          :disabled="busy || operationDone"
+          :disabled="locked"
         />
       </Field>
       <template v-else>
@@ -233,7 +239,7 @@ async function signOut() {
           v-model="values.password"
           :label="mode === 'password' ? t('f.newPassword') : t('f.password')"
           :error="fields.password"
-          :disabled="busy || operationDone"
+          :disabled="locked"
           @blur="touch('password')"
         />
         <Field v-slot="attrs" :label="t('f.password2')" :error="fields.confirm">
@@ -244,19 +250,17 @@ async function signOut() {
             autocomplete="new-password"
             :placeholder="t('setup.pw2Ph')"
             maxlength="256"
-            :disabled="busy || operationDone"
+            :disabled="locked"
             @blur="touch('confirm')"
           />
         </Field>
       </template>
       <label v-if="mode === 'login'" class="check">
-        <input v-model="values.remember" type="checkbox" :disabled="busy || operationDone" /><i
+        <input v-model="values.remember" type="checkbox" :disabled="locked" /><i
           ><Icon name="check" :size="13" /></i
         >{{ t('login.keep') }}
       </label>
-      <Btn type="submit" variant="solid" size="lg" block :busy="busy">{{
-        operationDone ? t('act.retry') : mode === 'password' ? t('act.save') : title
-      }}</Btn>
+      <Btn type="submit" variant="solid" size="lg" block :busy="busy">{{ submitLabel }}</Btn>
       <template v-if="mode === 'login'">
         <RouterLink v-if="site.access.guest" class="auth-alt" :to="safeNext(route.query.next)"
           >{{ t('login.guest') }}<Icon name="chevR" :size="15"
@@ -273,7 +277,7 @@ async function signOut() {
         v-else-if="auth.user?.mustChangePassword"
         type="button"
         class="auth-alt"
-        :disabled="busy || operationDone || auth.signingOut"
+        :disabled="locked || auth.signingOut"
         @click="signOut"
       >
         {{ t('nav.logout') }}

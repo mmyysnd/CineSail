@@ -1,15 +1,10 @@
-import type { PluginInfo, PluginNetworkRule, PluginStatus, PluginTask, PluginText } from '@/api/types'
+import type { PluginInfo, PluginNetworkRule, PluginStatus, PluginTask } from '@/api/types'
 import type { IconName } from '@/components/base/icons'
-import { lang, t, translate, type MessageKey } from '@/i18n'
+import { t, translate, type MessageKey } from '@/i18n'
+import { pluginText } from '@/utils/format'
 import { futureLabel, pastLabel } from './text'
 
-/** 插件清单里的文字按当前界面语言取：没有这种语言时退回英文。 */
-export function pluginText(text: PluginText | undefined): string {
-  if (!text) return ''
-  if (typeof text === 'string') return text
-  const id = lang.value
-  return text[id] ?? text[id.split('-')[0] ?? ''] ?? text.en ?? Object.values(text)[0] ?? ''
-}
+export { pluginText }
 
 const tones: Record<PluginStatus, 'good' | 'warn' | 'bad' | undefined> = {
   running: 'good',

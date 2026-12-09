@@ -155,7 +155,7 @@ function gripCancel() {
 }
 
 async function gripKey(event: KeyboardEvent, plugin: ScraperPlugin) {
-  const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+  const step = { ArrowUp: -1, ArrowDown: 1 }[event.key] ?? 0
   const from = order.value.indexOf(plugin.id)
   const to = from + step
   if (!step || props.disabled || from < 0 || to < 0 || to >= order.value.length) return

@@ -21,12 +21,9 @@ function choose(value: T, event?: MouseEvent) {
 
 // 单选组的键盘操作：方向键在选项间移动并直接选中。
 function onKey(e: KeyboardEvent, index: number) {
-  const step =
-    e.key === 'ArrowRight' || e.key === 'ArrowDown'
-      ? 1
-      : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
-        ? -1
-        : 0
+  let step = 0
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') step = 1
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') step = -1
   if (!step) return
   e.preventDefault()
   const count = props.options.length

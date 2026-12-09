@@ -3,6 +3,7 @@ import type {
   Badge,
   Episode,
   ItemCard,
+  PluginText,
   SubtitleTrack,
   UserState,
   Version,
@@ -10,7 +11,15 @@ import type {
 } from '@/api/types'
 import { lang, t, tn } from '@/i18n'
 
-// 面向人看的文字格式都集中在这里，随当前语言变化。
+/** 插件清单里的文字按当前界面语言取：没有这种语言时退回英文。 */
+export function pluginText(text: PluginText | undefined): string {
+  if (!text) return ''
+  if (typeof text === 'string') return text
+  const id = lang.value
+  return text[id] ?? text[id.split('-')[0] ?? ''] ?? text.en ?? Object.values(text)[0] ?? ''
+}
+
+/** 面向人看的文字格式都集中在这里，随当前语言变化。 */
 
 const MINUTE = 60_000
 /** 同一行里并列信息之间的间隔（全角空格，与设计一致）。 */
@@ -216,12 +225,15 @@ export function languageName(tag: string | undefined): string {
   }
 }
 
-/** 一条音轨的写法：语言（没有语言时用轨道自己的名字）+ 编码 + 声道。 */
-export function audioLabel(track: AudioTrack): string {
-  const codec = [codecLabel(track.codec), track.atmos ? 'Atmos' : '', channelLabel(track.channels)]
+function audioCodec(track: AudioTrack): string {
+  return [codecLabel(track.codec), track.atmos ? 'Atmos' : '', channelLabel(track.channels)]
     .filter(Boolean)
     .join(' ')
-  return join([languageName(track.language) || track.title, codec])
+}
+
+/** 一条音轨的写法：语言（没有语言时用轨道自己的名字）+ 编码 + 声道。 */
+export function audioLabel(track: AudioTrack): string {
+  return join([languageName(track.language) || track.title, audioCodec(track)])
 }
 
 /** 一条字幕的写法：语言（没有语言时用轨道自己的名字）+ 格式；强制字幕另外注明。 */
@@ -238,12 +250,10 @@ export function shouldShowVersionCards(versions: readonly Version[]): boolean {
 /** 版本卡片的第二行：视频编码 + 主音轨。 */
 export function versionCodecs(version: Version): string {
   const audio = version.audio.find((a) => a.isDefault) ?? version.audio[0]
-  const sound = audio
-    ? [codecLabel(audio.codec), audio.atmos ? 'Atmos' : '', channelLabel(audio.channels)]
-        .filter(Boolean)
-        .join(' ')
-    : undefined
-  return join([version.video ? codecLabel(version.video.codec) : undefined, sound])
+  return join([
+    version.video ? codecLabel(version.video.codec) : undefined,
+    audio ? audioCodec(audio) : undefined,
+  ])
 }
 
 /** 版本卡片的第三行：体积 + 码率 + 容器。 */

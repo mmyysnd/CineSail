@@ -272,13 +272,15 @@
 }
 
 /* 进度条 */
-.console .bar {
+.console .bar,
+.dr-g .scan-note .bar {
   height: 5px;
   border-radius: 5px;
   background: var(--fill-hover);
   overflow: hidden;
 }
-.console .bar i {
+.console .bar i,
+.dr-g .scan-note .bar i {
   display: block;
   height: 100%;
   border-radius: 5px;
@@ -679,8 +681,9 @@
 .console .grip:hover {
   color: var(--text);
 }
-/* 拖动中：被拖的卡片跟着手指走，其余卡片让位。 */
-.console .libcard.dragging {
+/* 拖动中：被拖的卡片跟着手指走，其余卡片让位（分类与插件卡片共用）。 */
+.console .libcard.dragging,
+.console .plug.dragging {
   z-index: 30;
   cursor: grabbing;
   transition: box-shadow var(--t-mid);
@@ -688,20 +691,24 @@
     0 0 0 0.5px var(--hairline-strong),
     var(--shadow-pop);
 }
-.console .libcard.dragging .grip {
+.console .libcard.dragging .grip,
+.console .plug.dragging .grip {
   cursor: grabbing;
 }
-.console .board.sorting .libcard:not(.dragging) {
+.console .board.sorting .libcard:not(.dragging),
+.console .board.sorting .plug:not(.dragging) {
   transition: transform var(--t-mid) var(--ease-out);
 }
-.console .board.sorting .libcard:hover {
+.console .board.sorting .libcard:hover,
+.console .board.sorting .plug:hover {
   transform: none;
 }
 .console .board.sorting {
   user-select: none;
 }
 /* 松手的那一刻不要过渡：卡片先原地换好位置。 */
-.console .board.settling .libcard {
+.console .board.settling .libcard,
+.console .board.settling .plug {
   transition: none;
 }
 .console .libcard.add {
@@ -1004,19 +1011,6 @@
   display: grid;
   gap: 8px;
 }
-.dr-g .scan-note .bar {
-  height: 5px;
-  border-radius: 5px;
-  background: var(--fill-hover);
-  overflow: hidden;
-}
-.dr-g .scan-note .bar i {
-  display: block;
-  height: 100%;
-  border-radius: 5px;
-  background: var(--accent);
-  transition: width 0.6s var(--ease);
-}
 .dr-g .scan-note .bar.unknown i {
   width: 28%;
   animation: c-sweep 1.4s var(--ease) infinite alternate;
@@ -1089,8 +1083,6 @@
   font-weight: 550;
   color: var(--text-2);
 }
-
-/* ───────── 平板 ───────── */
 
 /* ───────── 用户 ───────── */
 .console .guestmod {
@@ -1409,6 +1401,7 @@
   color: var(--text-3);
 }
 
+/* ───────── 平板 ───────── */
 @media (max-width: 1180px) {
   .console {
     grid-template-columns: 76px minmax(0, 1fr);
@@ -1761,27 +1754,6 @@
 .plug-msg.bad {
   color: var(--bad);
   background: color-mix(in srgb, var(--bad) 13%, transparent);
-}
-/* 拖动调整顺序：与分类卡片同一套手感。 */
-.console .plug.dragging {
-  z-index: 30;
-  cursor: grabbing;
-  transition: box-shadow var(--t-mid);
-  box-shadow:
-    0 0 0 0.5px var(--hairline-strong),
-    var(--shadow-pop);
-}
-.console .plug.dragging .grip {
-  cursor: grabbing;
-}
-.console .board.sorting .plug:not(.dragging) {
-  transition: transform var(--t-mid) var(--ease-out);
-}
-.console .board.sorting .plug:hover {
-  transform: none;
-}
-.console .board.settling .plug {
-  transition: none;
 }
 /* 上传区 */
 .console .drop {

@@ -6,7 +6,6 @@ const messages = {
   'pl.audioMode': '音频转码',
   'pl.videoMode': '视频转码',
   'pl.live': '直播',
-  'pl.transcode': '转码播放',
   'pl.errT': '无法播放这个视频',
   'pl.err.source_missing':
     '暂时读不到影片文件。请确认媒体磁盘已连接、文件仍在原处。留在此页，恢复后会自动继续。',
@@ -18,7 +17,6 @@ const messages = {
   'pl.episodes': '选集',
   'pl.subs': '字幕',
   'pl.off': '关闭',
-  'pl.dual': '中英双语',
   'pl.audio': '音轨',
   'pl.quality': '画质',
   'pl.original': '原画',
@@ -37,7 +35,6 @@ const messages = {
   'pl.transcoding': '正在切换画质',
   'pl.resumed': '已从 {t} 继续播放',
   'pl.restart': '从头播放',
-  'pl.upNext': '即将播放下一集',
   'pl.playing': '正在播放',
   'pl.upNextIn': '{n} 秒后播放下一集',
   'pl.playNow': '立即播放',

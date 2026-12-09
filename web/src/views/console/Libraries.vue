@@ -22,6 +22,7 @@ import { useSiteStore } from '@/stores/site'
 import { sized } from '@/utils/image'
 import ConsolePage from './ConsolePage.vue'
 import LibraryDrawer from './LibraryDrawer.vue'
+import { moved } from './scrapers'
 import { kindIcons, pastLabel, scanBusy, scanPercent, scanText } from './text'
 
 /** 多久刷新一次。有扫描或插件刮削在进行时每次都取；都空闲时每 5 次取一次，只为发现后台自己开始的扫描。 */
@@ -131,7 +132,7 @@ async function changed() {
   void site.load(true)
 }
 
-function scanText2(library: Library): string {
+function libraryScanText(library: Library): string {
   if (scanBusy(library)) return scanText(library, now.value)
   return library.lastScanAt
     ? t('c.lib.lastScan', { time: pastLabel(library.lastScanAt, now.value) })
@@ -171,13 +172,6 @@ function cardStyle(id: number, index: number) {
     '--i': index,
     transform: offset ? `translate(${offset.x}px, ${offset.y}px)` : undefined,
   }
-}
-
-function moved<T>(list: readonly T[], from: number, to: number): T[] {
-  const next = [...list]
-  const [item] = next.splice(from, 1)
-  if (item !== undefined) next.splice(to, 0, item)
-  return next
 }
 
 function gripDown(event: PointerEvent, library: Library) {
@@ -255,12 +249,7 @@ function gripCancel() {
 }
 
 async function gripKey(event: KeyboardEvent, index: number) {
-  const step =
-    event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-      ? -1
-      : event.key === 'ArrowRight' || event.key === 'ArrowDown'
-        ? 1
-        : 0
+  const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key] ?? 0
   const to = index + step
   if (!step || to < 0 || to >= items.value.length || ordering.value) return
   event.preventDefault()
@@ -352,7 +341,7 @@ async function saveOrder(previous: Library[]) {
             </button>
           </div>
           <p>{{ tn('c.lib.count', library.itemCount) }}　{{ tn('c.lib.folders', library.folders.length) }}</p>
-          <p class="dim">{{ scanText2(library) }}</p>
+          <p class="dim">{{ libraryScanText(library) }}</p>
           <p v-if="library.progress?.watchUnavailable">{{ t('c.lib.watchUnavailable') }}</p>
         </div>
       </div>

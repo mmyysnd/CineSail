@@ -2,7 +2,7 @@
 import { ref, useId } from 'vue'
 import { useModal } from '@/composables/useModal'
 import { t } from '@/i18n'
-import Icon from './Icon.vue'
+import IconBtn from './IconBtn.vue'
 
 defineProps<{
   title: string
@@ -40,9 +40,7 @@ useModal(open, panel, close)
           <h2 :id="titleId">{{ title }}</h2>
           <p v-if="subtitle">{{ subtitle }}</p>
         </div>
-        <button type="button" class="ibtn filled" :aria-label="t('act.close')" @click="close">
-          <Icon name="x" :size="20" />
-        </button>
+        <IconBtn icon="x" filled :label="t('act.close')" @click="close" />
       </header>
       <div class="dr-b"><slot /></div>
       <footer v-if="$slots.footer" class="dr-f"><slot name="footer" :close="close" /></footer>

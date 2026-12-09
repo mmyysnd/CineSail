@@ -91,7 +91,9 @@ export function canFallback(mode: PlayMode, attempts: number): boolean {
 /** 播放方式胶囊里的规格：4K　HEVC。还不知道画面规格时为空。 */
 export function pictureTag(video: PlaybackPicture | undefined): string {
   if (!video?.codec) return ''
-  const size = video.width >= 3800 || video.height >= 2100 ? '4K' : video.height ? `${video.height}p` : ''
+  let size = ''
+  if (video.width >= 3800 || video.height >= 2100) size = '4K'
+  else if (video.height) size = `${video.height}p`
   return [size, codecLabel(video.codec)].filter(Boolean).join('　')
 }
 

@@ -3,7 +3,7 @@ import type { ItemCard } from '@/api/types'
 /** 图片接口的宽度档位，与服务端一致。 */
 const WIDTHS = [160, 320, 480, 780, 1280, 1920] as const
 
-/** 只有本站图片接口的地址才能按宽度取图；其他地址（开发时的模拟图）原样使用。 */
+/** 只有本站图片接口的地址才能按宽度取图；其他地址原样使用。 */
 function resizable(url: string): boolean {
   return url.startsWith('/api/images/')
 }

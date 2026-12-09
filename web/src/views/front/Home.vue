@@ -60,7 +60,7 @@ function rowTitle(row: HomeRow): string {
 
 function rowLink(row: HomeRow): string | undefined {
   if (row.kind === 'library' && row.library) return `/lib/${row.library.id}`
-  if (row.kind === 'resume' && site.features.personal) return '/me/history'
+  if (row.kind === 'resume') return '/me/history'
   return undefined
 }
 

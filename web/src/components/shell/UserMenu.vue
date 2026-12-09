@@ -36,8 +36,8 @@ async function signOut() {
       <span>{{ handle(user.username) }}</span>
     </div>
     <div class="menu-sep" role="separator" />
-    <MenuItem v-if="site.features.personal" icon="heart" to="/me/favorites">{{ t('me.favs') }}</MenuItem>
-    <MenuItem v-if="site.features.personal" icon="clock" to="/me/history">{{ t('me.history') }}</MenuItem>
+    <MenuItem icon="heart" to="/me/favorites">{{ t('me.favs') }}</MenuItem>
+    <MenuItem icon="clock" to="/me/history">{{ t('me.history') }}</MenuItem>
     <MenuItem icon="key" to="/me/password">{{ t('nav.changePassword') }}</MenuItem>
     <div class="menu-sep" role="separator" />
     <MenuItem icon="logout" :disabled="auth.signingOut" @click="signOut">{{ t('nav.logout') }}</MenuItem>

@@ -6,13 +6,11 @@ import Banner from '@/components/base/Banner.vue'
 import { useOnline } from '@/composables/useOnline'
 import { t } from '@/i18n'
 import { useShellStore } from '@/stores/shell'
-import { useSiteStore } from '@/stores/site'
 import MobileSheet from './MobileSheet.vue'
 import NavBar from './NavBar.vue'
 import SearchLayer from './SearchLayer.vue'
 
 const route = useRoute()
-const site = useSiteStore()
 const { menuOpen, searchOpen } = storeToRefs(useShellStore())
 const online = useOnline()
 
@@ -47,7 +45,7 @@ onBeforeUnmount(() => {
 <template>
   <NavBar />
   <MobileSheet />
-  <SearchLayer v-if="site.features.search" />
+  <SearchLayer />
   <Transition name="banner-pop">
     <Banner v-if="!online" float tone="warn">{{ t('state.offline') }}</Banner>
   </Transition>

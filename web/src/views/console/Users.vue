@@ -106,12 +106,13 @@ function effective(user: Account): PlaybackPolicy {
   return { ...user.policy, libraries: 'all' }
 }
 
+const knownLibraries = computed(() => new Set(libraries.value.map((library) => library.id)))
+
 function librariesText(user: Account): string {
   const visible = effective(user).libraries
   if (visible === 'all') return t('c.user.libsAll')
   // 只数还存在的分类：分类被移除后，名单里可能还留着它的编号。
-  const known = new Set(libraries.value.map((library) => library.id))
-  return tn('c.user.libsCount', visible.filter((id) => known.has(id)).length)
+  return tn('c.user.libsCount', visible.filter((id) => knownLibraries.value.has(id)).length)
 }
 
 function seenText(user: Account): string {
@@ -189,7 +190,7 @@ function guestSaved(state: GuestState) {
     <ErrorState v-if="error && !loaded" :busy="loading" @retry="load" />
 
     <div v-else-if="loaded && guest" class="board reveal">
-      <section class="mod s12 guestmod" :style="{ '--i': 0 }">
+      <section class="mod guestmod" :style="{ '--i': 0 }">
         <div class="guest">
           <span class="guest-ic"><Icon name="eye" :size="24" /></span>
           <div class="guest-tx">
@@ -217,7 +218,7 @@ function guestSaved(state: GuestState) {
         </div>
       </section>
 
-      <section class="mod s12" :style="{ '--i': 1 }">
+      <section class="mod" :style="{ '--i': 1 }">
         <header class="mod-h">
           <h2>{{ t('c.user.all') }}</h2>
           <span class="mod-note">{{ tn('c.user.count', users.length) }}</span>
@@ -277,11 +278,11 @@ function guestSaved(state: GuestState) {
     </div>
 
     <div v-else class="board" aria-busy="true">
-      <div class="mod s12">
+      <div class="mod">
         <div class="sk sk-line short" />
         <div class="sk sk-line" />
       </div>
-      <div class="mod s12">
+      <div class="mod">
         <div class="sk sk-line short" />
         <div class="sk sk-line" />
         <div class="sk sk-line" />

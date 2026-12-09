@@ -5,7 +5,7 @@ import { downloadSubtitle, searchSubtitles } from '@/api/playback'
 import type { PlaybackSubtitle, SubtitleHit } from '@/api/types'
 import IconBtn from '@/components/base/IconBtn.vue'
 import { t } from '@/i18n'
-import { languageName } from '@/utils/format'
+import { languageName, pluginText } from '@/utils/format'
 
 /** 在线搜索字幕：候选由字幕插件给出，选中后由服务器下载并保存，之后和本地字幕一样可以选。 */
 const props = defineProps<{
@@ -24,11 +24,6 @@ const fetching = ref('')
 const failedKey = ref('')
 let request: AbortController | undefined
 let searched = ''
-
-function pluginName(name: SubtitleHit['plugin']): string {
-  if (typeof name === 'string') return name
-  return name.en ?? Object.values(name)[0] ?? ''
-}
 
 async function search() {
   request?.abort()
@@ -102,7 +97,7 @@ onBeforeUnmount(() => request?.abort())
       >
         <span>
           {{ languageName(hit.language) || t('pl.subUnknownLang') }}　{{ hit.format.toUpperCase() }}　{{
-            pluginName(hit.plugin)
+            pluginText(hit.plugin)
           }}
         </span>
         <b>{{ hit.title }}</b>

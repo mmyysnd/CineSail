@@ -71,7 +71,7 @@ onBeforeUnmount(() => controller.abort())
     <ErrorState v-if="error && !loaded" :busy="loading" @retry="load" />
 
     <div v-else-if="loaded" class="board reveal">
-      <section class="mod s12" :style="{ '--i': 0 }">
+      <section class="mod" :style="{ '--i': 0 }">
         <header class="mod-h">
           <h2>{{ t('c.act.all') }}</h2>
           <span class="mod-note">{{ tn('c.act.count', total) }}</span>
@@ -94,7 +94,7 @@ onBeforeUnmount(() => controller.abort())
     </div>
 
     <div v-else class="board" aria-busy="true">
-      <div class="mod s12">
+      <div class="mod">
         <div class="sk sk-line short" />
         <div class="sk sk-line" />
         <div class="sk sk-line" />

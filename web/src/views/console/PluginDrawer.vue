@@ -447,7 +447,7 @@ function dateText(unixSeconds: number): string {
                 :model-value="text(field.key)"
                 v-bind="attrs"
                 :class="{ mono: field.type === 'password' }"
-                :type="field.type === 'number' ? 'number' : field.type === 'password' ? 'password' : 'text'"
+                :type="field.type === 'number' || field.type === 'password' ? field.type : 'text'"
                 :placeholder="pluginText(field.placeholder)"
                 :maxlength="field.maxLength || undefined"
                 :min="field.min"
