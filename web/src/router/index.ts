@@ -11,11 +11,6 @@ import { useAuthStore } from '@/stores/auth'
 import { safeNext } from '@/utils/account'
 import type { Bootstrap } from '@/api/types'
 
-// 只在开发时存在的页面。正式构建里这个条件恒为假，整段连同页面代码都会被去掉。
-const devRoutes: RouteRecordRaw[] = import.meta.env.DEV
-  ? [{ path: '/dev/gallery', name: 'dev-gallery', component: () => import('@/dev/Gallery.vue') }]
-  : []
-
 /** 管理后台的页面。代码与文案都在第一次进入 /console 时才加载：前台访问者不会下载后台的任何东西。 */
 function consolePage(
   name:
@@ -98,9 +93,12 @@ export const routes: RouteRecordRaw[] = [
       { path: ':rest(.*)*', redirect: '/console' },
     ],
   },
-  ...devRoutes,
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/front/NotFound.vue') },
 ]
+
+export function isConsolePath(path: string): boolean {
+  return path === '/console' || path.startsWith('/console/')
+}
 
 /** 控制台登录后去哪里：只接受后台内的地址，其余一律进概览。 */
 export function consoleNext(raw: unknown): string {
@@ -119,7 +117,7 @@ export function routeRedirect(
   if (state.user?.mustChangePassword) return path === '/me/password' ? undefined : '/me/password'
   if (path === '/setup') return '/'
   // 管理后台：只有管理员进得去；其他人（没登录的、普通用户）都停在控制台登录。
-  if (path === '/console' || path.startsWith('/console/')) {
+  if (isConsolePath(path)) {
     const admin = state.user?.role === 'admin'
     if (path === '/console/login') return admin ? consoleNext(next) : undefined
     return admin ? undefined : `/console/login?next=${encodeURIComponent(fullPath)}`
@@ -146,8 +144,6 @@ export function createAppRouter(history: RouterHistory = createWebHistory(), gua
   })
   if (guarded)
     router.beforeEach(async (to) => {
-      // 陈列页只在开发构建存在，保持未初始化时也能独立检查基础组件。
-      if (import.meta.env.DEV && to.name === 'dev-gallery') return
       const site = useSiteStore()
       if (!(await site.load())) return false
       return routeRedirect(

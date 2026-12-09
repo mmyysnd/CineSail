@@ -13,8 +13,7 @@ const BASE = 'zh-CN'
 const PLURAL = /\.(zero|one|two|few|many)$/
 const web = fileURLToPath(new URL('..', import.meta.url))
 
-// 正式语言包，以及只在开发期使用的陈列页文案（同样要求中英文齐全）。
-const roots = ['src/i18n/locales', 'src/dev/locales']
+const localesRel = 'src/i18n/locales'
 const registry = 'src/i18n/index.ts'
 
 const problems = []
@@ -22,6 +21,17 @@ const say = (where, what) => problems.push(`  ${where}：${what}`)
 
 const params = (text) => new Set([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))
 const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x))
+const subdirs = (dir) =>
+  readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+
+function resolveBaseKey(base, key) {
+  if (key in base) return { ref: key, isPluralVariant: false }
+  if (!PLURAL.test(key)) return null
+  const fallback = key.replace(PLURAL, '.other')
+  return fallback in base ? { ref: fallback, isPluralVariant: true } : null
+}
 
 async function readDict(file) {
   const mod = await import(pathToFileURL(file).href)
@@ -29,19 +39,12 @@ async function readDict(file) {
 }
 
 let total = 0
-const seenLangs = new Set()
+const root = join(web, localesRel)
+const langs = existsSync(root) ? subdirs(root) : []
 
-for (const rel of roots) {
-  const root = join(web, rel)
-  if (!existsSync(root)) continue
-  const langs = readdirSync(root, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-  if (!langs.includes(BASE)) {
-    say(rel, `缺少基准语言目录 ${BASE}`)
-    continue
-  }
-  langs.forEach((l) => seenLangs.add(l))
+if (!langs.includes(BASE)) {
+  say(localesRel, `缺少基准语言目录 ${BASE}`)
+} else {
   const files = (lang) =>
     readdirSync(join(root, lang))
       .filter((f) => f.endsWith('.ts'))
@@ -50,21 +53,22 @@ for (const rel of roots) {
 
   for (const lang of langs) {
     const own = files(lang)
-    for (const f of baseFiles) if (!own.includes(f)) say(`${rel}/${lang}`, `缺少文件 ${f}`)
-    for (const f of own) if (!baseFiles.includes(f)) say(`${rel}/${lang}`, `多出文件 ${f}（基准语言里没有）`)
+    for (const f of baseFiles) if (!own.includes(f)) say(`${localesRel}/${lang}`, `缺少文件 ${f}`)
+    for (const f of own)
+      if (!baseFiles.includes(f)) say(`${localesRel}/${lang}`, `多出文件 ${f}（基准语言里没有）`)
   }
 
   for (const file of baseFiles) {
     const base = await readDict(join(root, BASE, file))
     total += Object.keys(base).length
     for (const [key, value] of Object.entries(base)) {
-      if (typeof value !== 'string' || !value.trim()) say(`${rel}/${BASE}/${file}`, `"${key}" 是空的`)
+      if (typeof value !== 'string' || !value.trim()) say(`${localesRel}/${BASE}/${file}`, `"${key}" 是空的`)
       if (PLURAL.test(key) && !(key.replace(PLURAL, '.other') in base))
-        say(`${rel}/${BASE}/${file}`, `"${key}" 缺少对应的 .other 形式`)
+        say(`${localesRel}/${BASE}/${file}`, `"${key}" 缺少对应的 .other 形式`)
     }
     for (const lang of langs) {
       if (lang === BASE || !existsSync(join(root, lang, file))) continue
-      const where = `${rel}/${lang}/${file}`
+      const where = `${localesRel}/${lang}/${file}`
       const dict = await readDict(join(root, lang, file))
       for (const key of Object.keys(base)) if (!(key in dict)) say(where, `缺少 "${key}"`)
       for (const [key, value] of Object.entries(dict)) {
@@ -72,16 +76,15 @@ for (const rel of roots) {
           say(where, `"${key}" 是空的`)
           continue
         }
-        const variantOf = PLURAL.test(key) ? key.replace(PLURAL, '.other') : null
-        const ref = key in base ? key : variantOf && variantOf in base ? variantOf : null
-        if (!ref) {
+        const match = resolveBaseKey(base, key)
+        if (!match) {
           say(where, `多出 "${key}"（基准语言里没有）`)
           continue
         }
-        const want = params(base[ref])
+        const want = params(base[match.ref])
         const got = params(value)
         // 复数的单数形式可以不写数量（如 "1 season" 写成 "a season"），其余参数必须一致。
-        if (variantOf && ref === variantOf) {
+        if (match.isPluralVariant) {
           got.add('n')
           want.add('n')
         }
@@ -100,15 +103,12 @@ const source = readFileSync(join(web, registry), 'utf8')
 const block = source.match(/export const languages = \[([\s\S]*?)\]/)
 const registered = new Set([...(block?.[1] ?? '').matchAll(/id:\s*'([^']+)'/g)].map((m) => m[1]))
 if (!registered.size) say(registry, '没有找到语言注册表')
-const official = readdirSync(join(web, roots[0]), { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name)
-for (const l of official) if (!registered.has(l)) say(registry, `语言目录 ${l} 没有在注册表登记`)
-for (const l of registered) if (!official.includes(l)) say(registry, `注册表里的 ${l} 没有对应的语言目录`)
+for (const l of langs) if (!registered.has(l)) say(registry, `语言目录 ${l} 没有在注册表登记`)
+for (const l of registered) if (!langs.includes(l)) say(registry, `注册表里的 ${l} 没有对应的语言目录`)
 
 if (problems.length) {
   console.error(`文案检查没有通过，共 ${problems.length} 处：`)
   console.error(problems.join('\n'))
   process.exit(1)
 }
-console.log(`文案检查通过：${seenLangs.size} 种语言，${total} 条文案，键与参数一致。`)
+console.log(`文案检查通过：${langs.length} 种语言，${total} 条文案，键与参数一致。`)

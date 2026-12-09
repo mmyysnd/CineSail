@@ -47,7 +47,6 @@ async function load(id: LangId, ns: Namespace): Promise<void> {
   if (!loader) return
   const mod = await loader()
   loaded.add(tag)
-  // 内置文案优先：后来合并进来的（开发工具、插件）不能改写它。
   dicts[id] = { ...dicts[id], ...mod.default }
 }
 
@@ -108,11 +107,6 @@ export async function ensureNamespace(ns: Namespace): Promise<void> {
   wanted.add(ns)
   await load(lang.value, ns)
   if (lang.value !== baseLang) void load(baseLang, ns)
-}
-
-/** 合并额外文案（开发工具、插件）。已有的键不会被覆盖。 */
-export function addMessages(id: string, extra: Dict): void {
-  dicts[id] = { ...extra, ...dicts[id] }
 }
 
 function fill(text: string, params?: Params): string {

@@ -1,16 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  addMessages,
-  baseLang,
-  lang,
-  languages,
-  matchLanguage,
-  pickLanguage,
-  setLang,
-  t,
-  tn,
-  translate,
-} from '@/i18n'
+import { baseLang, lang, languages, matchLanguage, pickLanguage, setLang, t, tn, translate } from '@/i18n'
 
 describe('choosing a language', () => {
   it('matches a browser tag to a registered language', () => {
@@ -76,17 +65,5 @@ describe('reading messages', () => {
 
   it('returns the key itself when nothing matches', () => {
     expect(translate('no.such.key')).toBe('no.such.key')
-  })
-
-  it('falls back to the base language for a key the current language lacks', async () => {
-    addMessages('zh-CN', { 'test.onlyBase': '只有中文' })
-    await setLang('en', false)
-    expect(translate('test.onlyBase')).toBe('只有中文')
-  })
-
-  it('never lets added messages overwrite built-in ones', () => {
-    addMessages('zh-CN', { 'nav.home': '被改写', 'test.extra': '额外文案' })
-    expect(t('nav.home')).toBe('首页')
-    expect(translate('test.extra')).toBe('额外文案')
   })
 })

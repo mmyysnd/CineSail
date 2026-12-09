@@ -51,8 +51,6 @@ showcase_root="$here/testdata/showcase"
 play_root="$here/testdata/playdemo"
 cookies="$(mktemp)"
 remote_dir="$play_root/remote"
-extra_movies=""
-if [ "$stage" = 11 ]; then source scripts/stage11-prepare.sh; fi
 
 # 临时文件服务：扮演 .strm 指向的"远端地址"。先编译成程序再运行，停止时才能干净地结束它。
 remote_program="$data_dir/demoremote"
@@ -92,24 +90,16 @@ fi
 api -X POST "$base/api/setup" --data-binary @- >/dev/null <<JSON
 {"language":"zh-CN","theme":"auto","guest":$guest,
  "admin":{"username":"$username","password":"$password"},
- "library":{"name":"电影","kind":"movie","folders":["$showcase_root/movies","$play_root/movies"$extra_movies]}}
+ "library":{"name":"电影","kind":"movie","folders":["$showcase_root/movies","$play_root/movies"]}}
 JSON
 add_library() {
   printf '{"name":"%s","kind":"%s","folders":[%s]}' "$1" "$2" "$3" |
     api -X POST "$base/api/console/libraries" --data-binary @- >/dev/null
 }
 add_library "剧集" series "\"$showcase_root/series\",\"$play_root/series\""
-# 阶段 8 把"纪录片"留给主人在后台亲手新建，好看一遍新建、扫描、出现在前台导航的全过程。
-if [ "$stage" != 8 ]; then add_library "纪录片" movie "\"$showcase_root/docs\""; fi
+add_library "纪录片" movie "\"$showcase_root/docs\""
 add_library "影像" video "\"$showcase_root/videos\""
 if [ "$stage" = 7 ]; then add_library "播放实验" video "\"$play_root/matrix\""; fi
-if [ "$stage" = 10 ]; then
-  demo_root="$(mktemp -d "$here/data/stage10-media-XXXXXX")"
-  mkdir "$demo_root/online"
-  cp "$play_root/movies/长夜航行 (2024)/长夜航行 (2024).mp4" "$demo_root/online/归航.mp4"
-  printf '{"name":"恢复演练","kind":"video","folders":["%s/online"],"watch":false}' "$demo_root" |
-    api -X POST "$base/api/console/libraries" --data-binary @- >/dev/null
-fi
 
 echo "正在扫描演示片库……"
 for _ in $(seq 1 300); do
@@ -121,16 +111,9 @@ for _ in $(seq 1 300); do
 done
 rm -f "$cookies"
 
-# 阶段 8：再备一个普通用户，用来试"普通用户进不了管理后台"（用户管理页要到下一个阶段才有）。
-viewer="viewer"
-if [ "$stage" = 8 ]; then
-  go run ./tools/demodata --data "$data_dir" --add-user "$viewer" --display "Viewer" --password "$password" >/dev/null
-fi
-
 echo
 echo "验证地址：http://localhost:$port"
 echo "管理员账户：$username    密码：$password"
-if [ "$stage" = 8 ]; then echo "普通用户：  $viewer   密码：$password"; fi
 if [ "$guest" = true ]; then
   echo "访客观看：已开启（不登录也能播放；访客不记进度，也没有“继续观看”）"
 else
@@ -154,62 +137,7 @@ if [ "$stage" = 7 ]; then
   echo "  HEVC 和 AC-3 的方式取决于浏览器支持；remote-HLS 是远端播放列表，管理员使用站内代理。"
   echo "  用手机验证：将 HOST=0.0.0.0 和 REMOTE_HOST=这台电脑的局域网IP 加在启动命令前。"
 fi
-if [ "$stage" = 8 ]; then
-  echo
-  echo "管理后台怎么试："
-  echo "  1. 在地址栏打开 http://localhost:$port/console ：没登录时出现的是后台自己的登录页，用管理员账户登录。"
-  echo "     （前台任何地方都没有去后台的入口，只能自己输入这个地址。）"
-  echo "  2. 概览页：片库统计、服务器状态（CPU、内存、上行，每 3 秒更新一次）、媒体扫描、自动维护、最近活动、最近入库。"
-  echo "  3. 另开一个浏览器窗口播放影片（搜“长夜航行”；搜“旧胶片”会用到视频转码），回到概览看“正在播放”。"
-  echo "     点会话右边的 × 可以终止这次播放：另一个窗口里的播放器会在十秒内停下，并说明是管理员结束的。"
-  echo "  4. “自动维护”每一行右边的三角按钮是立即执行，执行完会在这一行显示结果。"
-  echo "  5. 媒体分类页：点“新建分类”，名称填“纪录片”，内容形态选“电影”，文件夹填下面这一行（也可以点“浏览”逐层找到它）："
-  echo "       $showcase_root/docs"
-  echo "     点“添加并扫描”后卡片上会出现扫描进度；完成后回到前台，导航里多出“纪录片”。"
-  echo "  6. 拖动卡片右上角的把手调整顺序，再看前台导航的顺序是否跟着变。"
-  echo "  7. 点一张分类卡片：可以改名、增减文件夹、开关扫描选项、立即扫描、移除分类（只删记录，不动磁盘上的文件）。"
-  echo "  8. 普通用户进不了后台：先退出，用 $viewer 登录前台，再打开 /console，会停在后台登录页并提示没有管理权限。"
-  echo "  9. 把浏览器窗口拉窄看平板和手机上的布局；用手机看时把 HOST=0.0.0.0 加在启动命令前，"
-  echo "     再用手机打开 http://这台电脑的局域网IP:$port/console 。"
-fi
-if [ "$stage" = 9 ]; then
-  echo
-  echo "用户与设置怎么试（先在地址栏打开 http://localhost:$port/console ，用管理员账户登录）："
-  echo "  1. 左侧导航多了“用户”和“设置”。先进“用户”，点右上角“新建用户”："
-  echo "     用户名填 lin，初始密码填 lin-password；“播放设置”保持默认——“视频转码”和“远端媒体代理转发”是关着的，"
-  echo "     所以码率上限是灰色的（可以点开“视频转码”看上面两项跟着打开，再把它关掉）；"
-  echo "     “可见分类”选“指定分类”，只勾“电影”；点“创建用户”。"
-  echo "  2. 开一个无痕窗口，打开 http://localhost:$port ，用 lin 登录：导航里只有“电影”，搜不到剧集里的“短途”。"
-  echo "     搜“旧胶片”并播放：这部片需要视频转码，会看到“当前账户没有这项权限”的说明（普通用户看不到排查提示）。"
-  echo "     回到管理员的窗口播放同一部片：管理员的播放设置默认全部开启，可以正常播放。"
-  echo "  3. 回到后台的“用户”，点 lin 这一行：把“视频转码”打开并保存，无痕窗口里点“重试”就能播放了；"
-  echo "     再把可见分类改成“全部分类”，无痕窗口刷新后导航里出现其余分类。"
-  echo "  4. 还是 lin 的抽屉：点“重置密码”，会出现一个只显示一次的临时密码；无痕窗口会立刻被登出，"
-  echo "     用临时密码登录后必须先设置新密码。再试“停用账户”（保存后对方登不上）和“删除用户”。"
-  echo "  5. 点管理员自己这一行：角色不能改，也没有停用、删除、重置密码——系统至少要留一位可用的管理员。"
-  echo "  6. 用户页最上面的“访客观看”：打开后，在没有登录的窗口里刷新，不登录也能浏览和播放；"
-  echo "     关掉（会先问一句）之后再刷新，又回到登录页。“访客播放设置”决定访客能用哪些播放方式、看哪些分类。"
-  echo "  7. 进“设置”：五个模块各管各的，改了哪个模块，哪个模块底部才出现“撤销 / 保存更改”；“转码”模块已独立到“播放设置”页。"
-  echo "     把站点名称改掉并保存，浏览器标签页上的标题立刻跟着变，不用重启。"
-  echo "     端口、缓存目录是灰色的只读项；“网络”里的“当前连接识别为”写着这次访问被识别成的地址和协议。"
-  echo "     下拉框点开是圆角的浮层；“登录有效期”“观看历史保留”选“自定义”后可以直接填天数，"
-  echo "     “远端代理并发”“保留份数”直接填数字；“播放设置”页的“同时转码上限”同样有“自定义”。"
-  echo "  8. “备份与维护”里点“开始备份”，几秒后显示“上次备份 刚刚”，“查看全部”里能看到备份文件。"
-  echo "  9. “关于”里点“检查更新”：只有这一下会联网（访问 GitHub）。仓库还没有发布正式版本时会如实这样写；"
-  echo "     断网时点它，会提示无法连接到更新服务器。"
-  echo " 10. 回到“概览”的最近活动：能看到新建用户、重置密码、访客观看开关、设置已更新这些记录（里面没有密码）。"
-  echo " 11. 把浏览器窗口拉窄看平板和手机上的布局；用手机看时把 HOST=0.0.0.0 加在启动命令前，"
-  echo "     再用手机打开 http://这台电脑的局域网IP:$port/console 。"
-fi
-if [ "$stage" = 11 ]; then source scripts/stage11-howto.sh; fi
 echo
 echo "本次数据目录：$data_dir"
-if [ "$stage" = 10 ]; then
-  echo "掉盘演练只动演示副本，不用拔真实硬盘："
-  echo "  1. 打开 http://localhost:$port ，在“恢复演练”里播放《归航》，记一下位置。"
-  echo "  2. 在文件管理器里打开 $demo_root ，把 online 改名为 offline。"
-  echo "  3. 留在播放页，等它提示‘暂时读不到影片文件’，再把 offline 改回 online。"
-  echo "     播放页最多约半分钟会自动接着放，无需重扫；/console 的最近活动能看到这次故障。"
-fi
 echo "看完后按 Ctrl+C 停止。再次运行会使用另一个全新的数据目录。"
 wait "$server"
