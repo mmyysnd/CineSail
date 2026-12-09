@@ -46,16 +46,18 @@ locales/
   zh-CN.json           插件自己的文案（可选）
   en.json
 icon.png               图标（可选；PNG 或 SVG，建议 256×256）
-README.md              说明（可选，显示在插件详情里的"说明"链接）
+README.md              说明（可选；宿主会读取前 20000 字符随详情接口返回，当前管理后台未直接渲染，对外说明建议同时填写 homepage）
 LICENSE                许可证（可选）
 ```
 
 安装时的校验（任一不通过则拒绝安装并说明原因）：
 
 - 是合法的 ZIP；不含绝对路径、`..`、符号链接；文件名为合法 UTF-8。
-- `plugin.json` 存在且符合第 4 节；`id` 合法；`apiVersion` 受当前程序支持；`minAppVersion` 不高于当前程序版本。
+- `plugin.json` 存在且符合第 4 节；`id` 与版本号格式合法。
 - 清单引用的文件（`main`、`web.entry`、`icon`）都存在。
 - `main.js` 能通过语法检查。
+
+若 `apiVersion` 不在当前程序支持范围内，或 `minAppVersion` 高于当前程序版本，插件仍可完成安装，但状态置为"不兼容"（`incompatible`）且无法启用（CLI 校验 `cinesail plugin validate` 对不支持的 `apiVersion` 报错、对较高的 `minAppVersion` 给出警告）。
 
 安装后文件解压到 `<数据目录>/plugins/<id>/`，运行时只读。
 
@@ -150,7 +152,7 @@ if (cs.host.has('subtitles.hash')) { /* 使用较新的能力 */ }
 | `permissions.network` | 允许访问的主机列表，见第 5 节。省略 = 不能联网 |
 | `permissions.library` | `true` 时可以使用 `cs.library`（只读查询与请求刷新） |
 | `resolver` | `provides` 含 `resolver` 时必需，三个子字段至少一个 |
-| `tasks[].schedule` | `{ "every": "30m" | "6h" | "1d" }`（最短 15 分钟），或 `{ "daily": "03:40" }`，或 `{ "weekly": "sun 03:40" }` |
+| `tasks[].schedule` | 最多 20 个定时任务。`{ "every": "30m" \| "6h" \| "1d" }`（范围 `15m`–`30d`），或 `{ "daily": "03:40" }`，或 `{ "weekly": "sun 03:40" }` |
 | `events` | 第 8.8 节的事件名 |
 
 清单中未定义的字段被忽略。
@@ -169,7 +171,7 @@ if (cs.host.has('subtitles.hash')) { /* 使用较新的能力 */ }
 |---|---|
 | `api.example.com` | 该主机（任意端口，`http` 与 `https`） |
 | `*.example.com` | 任意一级或多级子域名（不含 `example.com` 本身） |
-| `config:<配置项 key>` | 管理员在该配置项里填写的地址所对应的主机。用于"服务器地址由使用者填写"的场景，如自建的网盘服务 |
+| `config:<配置项 key>` | 管理员在该配置项里填写的地址所对应的主机（该配置项必须为 `type: "text"`）。用于"服务器地址由使用者填写"的场景，如自建的网盘服务 |
 | `*` | 任意公网主机。安装时会被特别标出，仅在确有必要时使用 |
 
 限制：
@@ -211,7 +213,7 @@ module.exports = {
 }
 ```
 
-全局对象 `cs` 是宿主接口（第 7 节）。另有 `console.log` / `warn` / `error`，等同于 `cs.log`。
+全局对象 `cs` 是宿主接口（第 7 节）。另有 `console.debug` / `log` / `info` / `warn` / `error`，等同于 `cs.log`。
 
 ### 6.2 同步模型
 
@@ -312,7 +314,7 @@ cs.cache.set(key: string, value: any, ttlSeconds: number): void
 cs.cache.delete(key: string): void
 ```
 
-键长度不超过 128 个字符。超出配额时 `set` 抛出错误（`cs.cache` 会先自动清掉最早过期的数据再判断）。
+键长度不超过 128 个字符；`cs.cache.set` 的 `ttlSeconds` 须大于 0 且不超过 10 年（`315360000` 秒）。超出配额时 `set` 抛出错误（`cs.cache` 会先自动清掉最早过期的数据再判断）。
 
 典型用法：把登录令牌放在 `cs.storage`；把接口查询结果放在 `cs.cache`，避免每次扫描都重复请求。
 
@@ -325,7 +327,7 @@ cs.util.hash(algorithm: 'md5' | 'sha1' | 'sha256' | 'sha512', data: string, enco
 cs.util.hmac(algorithm: 'sha1' | 'sha256' | 'sha512', key: string, data: string, encoding?: 'hex' | 'base64'): string
 cs.util.base64Encode(text: string): string
 cs.util.base64Decode(data: string): string
-cs.util.randomHex(bytes: number): string                // 密码学安全的随机数
+cs.util.randomHex(bytes: number): string                // 密码学安全的随机数（1–1024 字节）
 cs.util.uuid(): string
 cs.util.now(): number                                   // Unix 毫秒
 cs.util.sleep(ms: number): void                         // 计入调用时限
@@ -447,12 +449,12 @@ interface Metadata {
 }
 ```
 
-- 调用时机：扫描结束后在后台进行，对**缺少资料**的条目调用；管理员"重新读取全部信息"（完全重新扫描）时，宿主先清掉此前刮削的资料、图片与询问记录，再对全部条目重新调用；插件调用 `cs.library.refresh` 时。只调用这个分类选用的插件（第 12 节）。普通视频分类不调用。
+- 调用时机：扫描结束后在后台进行，对**缺少简介（`overview`）**的条目调用；管理员"重新读取全部信息"（完全重新扫描）时，宿主先清掉此前刮削的资料、图片与询问记录，再对全部条目重新调用；插件调用 `cs.library.refresh` 时。只调用这个分类选用的插件（第 12 节）。普通视频分类不调用。
 - 调用顺序：先剧集，再季，再分集，使 `series.externalIds` 可用。
-- 合并规则：**只填补空缺**。已由 NFO 或排在前面的插件提供的字段不会被覆盖；`externalIds` 按键合并。
+- 合并规则：**只填补空缺**。已由 NFO 或排在前面的插件提供的字段不会被覆盖；`externalIds` 按键合并。宿主会对列表字段做上限截断：`genres` / `studios` / `countries` / `externalIds` 各最多 20 项，`people` 最多 60 人（头像下载前 30 人）；`rating` 为 `0` 视为未提供；`images.logo` 当前保留暂不使用。
 - 没有找到匹配时返回 `null`。宿主会记住这次"没找到"，7 天内不再为同一条目询问同一插件（完全重新扫描除外）。
 - `people[].image` 与 `images` 里的地址由宿主下载保存，其主机必须在 `permissions.network` 之内。
-- 宿主对同一插件的 `metadata` 调用串行执行并自动限速（默认每秒最多 4 次），插件不必自己做节流；收到 `429` 时可以 `cs.util.sleep` 后重试一次。
+- 宿主对同一插件的 `metadata.lookup` 串行执行并自动限速（默认每秒最多 4 次），插件不必自己做节流；收到 `429` 时可以 `cs.util.sleep` 后重试一次。
 
 ### 8.3 海报 `artwork`
 
@@ -463,8 +465,8 @@ artwork.lookup(req: MetadataRequest & { need: ('poster' | 'backdrop' | 'thumb' |
 interface Image { url: string; language?: string; width?: number; height?: number; score?: number }
 ```
 
-- 调用时机：元数据步骤之后，对仍然缺少图片的条目调用；`need` 列出缺少的种类。
-- 每个种类按返回顺序取第一张能成功下载的（应把最合适的放在最前）。图片保存到数据目录的 `metadata/items/<条目 id>/`，**不写入媒体文件夹**。管理员"重新读取全部信息"时，此前下载的这些图片会被删除，再重新获取。
+- 调用时机：元数据步骤之后，对仍然缺少图片（`poster` / `backdrop` / `thumb`；`logo` 当前保留暂不请求）的条目调用；`need` 列出缺少的种类。
+- 每个种类按返回顺序最多尝试前 5 个候选地址，取第一张能成功下载的（应把最合适的放在最前）。图片保存到数据目录的 `metadata/items/<条目 id>/`，**不写入媒体文件夹**。管理员"重新读取全部信息"时，此前下载的这些图片会被删除，再重新获取。
 - 本地已有的图片永远优先，不会被插件图片替换。
 - 单张图片上限 15 MB；地址的主机必须在 `permissions.network` 之内。
 
@@ -488,7 +490,7 @@ resolver.resolve(req: {
 
 - **认领**：只有 `.strm` 的内容匹配清单 `resolver` 字段（协议、主机或正则任一命中）时才会调用。这一步由宿主完成，不执行插件代码。
 - 调用时机：开始播放时；缓存的结果过期时；访问解析出的地址得到 `401`、`403`、`404`、`410` 时（重新解析一次）。
-- 返回了 `headers` 的地址只能由服务器去访问（代理或经 FFmpeg），浏览器无法直连；此时若该用户没有代理权限，播放会报"需要经由服务器转发"。
+- 返回了 `headers` 的地址只能由服务器去访问（代理或经 FFmpeg），浏览器无法直连；此时若该用户没有代理权限，播放会报"需要经由服务器转发"。`headers` 最多 20 项（键长 ≤ 64、值长 ≤ 4096），且禁止覆盖 `host`、`content-length`、`transfer-encoding`、`connection`、`range`、`if-range`、`accept-encoding`。
 - 许多直链与请求者的 IP 或 User-Agent 绑定：`proxied` 为 `false` 时浏览器将自己去连接，请用 `req.userAgent` 申请地址；确实只能由服务器访问时，返回 `headers`（哪怕只有 `User-Agent`）以强制经由服务器。
 - 返回 `null` 表示不认识这个地址，宿主继续询问下一个认领的插件；抛出错误同样会继续询问，全部失败后播放报 `resolver_failed`。
 - 解析出的地址被视为"服务端已知的地址"，可以被代理转发；它不受 `permissions.network` 约束（那只约束插件自己发出的请求）。
@@ -519,7 +521,7 @@ interface SubtitleCandidate {
 subtitles.download(candidate: SubtitleCandidate): { content: string; format?: string } | { url: string }
 ```
 
-- 调用时机：已登录用户在播放器的字幕面板里选择"在线搜索字幕"时调用 `search`（所有已启用的字幕插件的结果合并展示）；用户选中某一条时调用 `download`。访客不能使用。
+- 调用时机：已登录用户在播放器设置面板里选择"在线搜索字幕"时调用 `search`（每个用户每分钟限速 20 次；单插件最多取 100 条、合并后最多保留 200 条、候选缓存 30 分钟）；用户选中某一条时调用 `download`。访客不能使用。`hearingImpaired` 与 `forced` 字段当前保留，暂不展示或写入数据库。
 - 下载的字幕保存到数据目录的 `metadata/subtitles/<文件 id>/`，登记为该视频的外挂字幕（来源标注为插件），之后所有用户都可以选择它。单个字幕上限 10 MB。
 - `download` 返回 `{ url }` 时由宿主去下载，主机必须在 `permissions.network` 之内。内容可以是压缩包以外的纯文本字幕；压缩包需要插件自己处理。
 
@@ -670,7 +672,7 @@ interface PlayerHandle {
 interface Disposable { dispose(): void }
 ```
 
-- 上面列出的成员是**稳定接口**，受第 3 节的版本规则保护。
+- 上面列出的成员是**稳定接口**，受第 3 节的版本规则保护。`on` 监听中仅 `fullscreen` 与 `controls` 会传入布尔状态值，其余事件的 `value` 为 `undefined`。
 - `player.art` 是底层的 Artplayer 实例，作为高级用法的出口提供，**不受版本规则保护**：主程序升级 Artplayer 或更换播放器内核时它可能变化。能用稳定接口完成的事不要用它。
 - 插件添加的所有界面元素在播放器销毁时由宿主自动移除。
 
@@ -678,7 +680,7 @@ interface Disposable { dispose(): void }
 
 插件添加的界面必须与网站保持一致：
 
-- 颜色、圆角、间距、动效一律使用网站的 CSS 变量（`var(--accent)`、`var(--r-md)`、`var(--t-fast)` 等，见[主题变量表](../web/src/styles/tokens.css)），不写死数值。
+- 颜色、圆角、间距、动效一律使用网站的 CSS 变量（`var(--accent)`、`var(--r-m)`、`var(--t-fast)` 等，见[主题变量表](../web/src/styles/tokens.css)），不写死数值。
 - 样式类名加上插件标识前缀，避免冲突；不修改网站已有元素的样式。
 - 所有可见文字通过 `ctx.t` 提供中英文。
 - 支持键盘操作与触屏；按钮的可点击区域不小于 40×40。
@@ -718,7 +720,7 @@ interface Disposable { dispose(): void }
 | `required` | 是否必填。存在未填写的必填项时，插件状态为"需要配置"，不会被调用 |
 | `options` | `select` 的选项：`{ value, label }` |
 | `min` / `max` / `step` | `number` 的范围与步长 |
-| `maxLength` | 文本长度上限（默认 `text` 500，`textarea` 5000） |
+| `maxLength` | 文本长度上限（默认 `text` 500，`textarea` 5000，上限 20000） |
 | `public` | `true` 时该项的值会提供给浏览器端（`ctx.config`）。**机密项不能标记为 public** |
 | `group` | 分组标题；连续的同组项显示在同一张卡片里 |
 
@@ -758,7 +760,7 @@ interface Disposable { dispose(): void }
 - **卸载**：删除插件文件、配置与全部存储数据。由该插件取得并已写入片库的资料与图片、已下载的字幕**保留**（它们已经是片库的一部分）。
 - **自动停用**：10 分钟内连续失败 20 次（中间没有任何一次成功）→ 状态变为"运行异常"，记录一条错误活动。管理员处理后可手动重新启用。调用方中途取消的调用（比如这个分类的刮削被叫停、程序正在退出）不算失败。
 - 没有安装、启用、停用、卸载的回调函数。需要初始化的数据，在第一次被调用时按需准备。
-- 启用、停用、修改配置都**立即生效**，不需要重启网站。浏览器端代码的变化在访问者下次打开播放器时生效。
+- 启用、停用、修改配置都**立即生效**，不需要重启网站。浏览器端模块地址按插件版本号缓存，因此同一标签页未刷新时修改仅影响 `public` 配置的内容需刷新页面后重新拉取。
 
 ## 12. 多个插件之间
 
@@ -769,7 +771,7 @@ interface Disposable { dispose(): void }
 | 扩展点 | 规则 |
 |---|---|
 | `analyzer` | 按顺序询问，采用第一个非 `null` 的结果 |
-| `metadata` | 按顺序询问，后者只填补前者留下的空缺；前面的插件得到的 `externalIds` 会传给后面的插件。主要字段（标题、简介、年份、评分、类型、演职员）都已齐全时停止询问 |
+| `metadata` | 按顺序询问所有选中的元数据插件，后者只填补前者留下的空缺；前面的插件得到的 `externalIds` 会传给后面的插件 |
 | `artwork` | 按顺序询问，直到 `need` 里的每一种图片都已取得 |
 | `resolver` | 在认领该地址的插件中按顺序询问，采用第一个成功的结果 |
 | `subtitles` | 全部询问，结果合并；按语言优先级、再按 `score` 排序 |
@@ -1005,6 +1007,6 @@ function get(path, query) {
 | 日期 | 接口版本 | 能力名 | 变化 |
 |---|---|---|---|
 | 2026-11 | 1 | — | 首次发布：扩展点 `analyzer`、`metadata`、`artwork`、`resolver`、`subtitles`、`task`、`player`；辅助能力 `events`、`rpc`、`validateConfig`；宿主接口 `cs.*`；浏览器端 `ctx` 与 `PlayerHandle` |
-| 2026-11-28 | 1 | — | 实现时的补充说明，接口本身没有变化：停用后已写入片库的资料保留（第 11 节）；机密配置项可以清除、保存前宿主先按清单检查、配置变化后重新询问元数据与海报（第 10 节）；重复上传同一个插件需要管理员确认才替换；宿主对每个插件的元数据与海报询问每秒最多 4 次；浏览器端插件只在播放页加载，控件、设置项、浮层的名称与本地存储按插件自动加前缀；打包可以用仓库里的 `tools/packplugin`（15.2） |
-| 2026-11-28 | 1 | — | 首发验收：日志、异常和配置校验说明共用机密过滤；扩展点与接口签名不变。 |
+| 2026-11-28 | 1 | — | 实现时的补充说明，接口本身没有变化：停用后已写入片库的资料保留（第 11 节）；机密配置项可以清除、保存前宿主先按清单检查、配置变化后重新询问元数据与海报（第 10 节）；重复上传同一个插件需要管理员确认才替换；宿主对每个插件的元数据询问每秒最多 4 次；浏览器端插件只在播放页加载，控件、设置项、浮层的名称与本地存储按插件自动加前缀；打包可以用仓库里的 `tools/packplugin`（15.2） |
+| 2026-11-28 | 1 | — | 安全加固补充：日志、异常和配置校验说明共用机密过滤；扩展点与接口签名不变。 |
 | 2026-12-03 | 1 | — | 宿主行为的补充，接口本身没有变化：刮削插件（`analyzer` / `metadata` / `artwork`）可以按分类选用并排先后（第 12 节）；管理员"重新读取全部信息"时，宿主清空选用插件的全部 `cs.cache`，删除此前刮削的资料与图片后对全部条目重新询问（7.5、8.1–8.3）；调用方中途取消的调用不算插件出错（第 11、13 节） |
