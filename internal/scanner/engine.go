@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -115,7 +117,13 @@ func NewEngine(database *db.DB, store *settings.Store, options Options) *Engine 
 	if options.StartupDelay <= 0 {
 		options.StartupDelay = 60 * time.Second
 	}
-	return &Engine{database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg), pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{}, active: map[int64]runningScan{}, progress: map[int64]Progress{}, wake: make(chan struct{}, 1), enrichWake: make(chan struct{}, 1), rescraping: map[int64]bool{}, watched: map[string]map[int64]bool{}, free: sysinfo.DiskFree, spaceRetry: 30 * time.Second}
+	return &Engine{
+		database: database, settings: store, options: options, prober: media.NewProber(options.FFmpeg),
+		pending: map[int64]bool{}, dirty: map[int64]map[string]bool{}, suspended: map[int64]bool{},
+		active: map[int64]runningScan{}, progress: map[int64]Progress{}, rescraping: map[int64]bool{},
+		wake: make(chan struct{}, 1), enrichWake: make(chan struct{}, 1),
+		watched: map[string]map[int64]bool{}, free: sysinfo.DiskFree, spaceRetry: 30 * time.Second,
+	}
 }
 
 // Start restores interrupted scans and watches before accepting file changes.
@@ -360,26 +368,74 @@ func (e *Engine) libraryIDs(ctx context.Context, condition string) ([]int64, err
 	}
 	return ids, rows.Err()
 }
+func (e *Engine) libraryFolders(ctx context.Context, id int64) ([]string, error) {
+	rows, err := e.database.Read.QueryContext(ctx, "SELECT path FROM library_folders WHERE library_id=? ORDER BY id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	roots := []string{}
+	for rows.Next() {
+		var root string
+		if err = rows.Scan(&root); err != nil {
+			return nil, err
+		}
+		roots = append(roots, root)
+	}
+	return roots, rows.Err()
+}
+
+func (e *Engine) waitWhileTranscoding(ctx context.Context) error {
+	for e.options.Transcoding != nil && e.options.Transcoding() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return ctx.Err()
+}
+
 func (e *Engine) worker(ctx context.Context) {
+	const maxBackoff = 30 * time.Second
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-e.wake:
 		}
+		backoff := time.Second
 		for {
+			e.mu.Lock()
+			empty := len(e.pending) == 0
+			e.mu.Unlock()
+			if empty {
+				break
+			}
 			ordered, orderErr := e.libraryIDs(ctx, "")
 			if orderErr != nil {
-				return
+				if ctx.Err() != nil || errors.Is(orderErr, sql.ErrConnDone) {
+					return
+				}
+				slog.Warn("load library order", "err", orderErr)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				backoff = min(backoff*2, maxBackoff)
+				continue
 			}
-			ranks := map[int64]int{}
+			backoff = time.Second
+			ranks := make(map[int64]int, len(ordered))
 			for rank, id := range ordered {
 				ranks[id] = rank
 			}
 			e.mu.Lock()
-			ids := make([]int64, 0, len(e.pending))
-			for id := range e.pending {
-				ids = append(ids, id)
+			ids := slices.Collect(maps.Keys(e.pending))
+			if len(ids) == 0 {
+				e.mu.Unlock()
+				break
 			}
 			sort.Slice(ids, func(i, j int) bool {
 				if ranks[ids[i]] != ranks[ids[j]] {
@@ -387,17 +443,9 @@ func (e *Engine) worker(ctx context.Context) {
 				}
 				return ids[i] < ids[j]
 			})
-			if len(ids) == 0 {
-				e.mu.Unlock()
-				break
-			}
 			id := ids[0]
 			full := e.pending[id]
-			scopes := []string{}
-			for dir := range e.dirty[id] {
-				scopes = append(scopes, dir)
-			}
-			sort.Strings(scopes)
+			scopes := slices.Sorted(maps.Keys(e.dirty[id]))
 			delete(e.pending, id)
 			delete(e.dirty, id)
 			scanCtx, cancel := context.WithCancel(ctx)

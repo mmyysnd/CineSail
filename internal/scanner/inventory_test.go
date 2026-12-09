@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/mmyysnd/CineSail/internal/media"
 )
 
 func TestNFOSizeBoundary(t *testing.T) {
@@ -121,5 +123,47 @@ func TestDailyScanUsesLocalCalendarAndNextDay(t *testing.T) {
 		if next.Day() != tc.day || next.Hour() != 3 || next.Minute() != 0 || next.Location() != zone {
 			t.Fatalf("next scan for %s: %s", now, next)
 		}
+	}
+}
+
+func TestProbeQueueFromDBStateHandlesSTRMAndProtectedRoots(t *testing.T) {
+	e, d, root, id := scanTest(t, "video")
+	ctx := context.Background()
+	target := filepath.Join(t.TempDir(), "source.mp4")
+	put(t, target, "local target")
+	strmPath := filepath.Join(root, "Film.strm")
+	put(t, strmPath, target)
+	put(t, filepath.Join(root, "Missing.strm"), filepath.Join(t.TempDir(), "gone.mp4"))
+	put(t, filepath.Join(root, "Remote.strm"), "https://example.invalid/video.mp4\n")
+	offlineDir := filepath.Join(root, "Offline")
+	put(t, filepath.Join(offlineDir, "KeepUnprobed.mp4"), "offline media")
+	if _, err := e.Scan(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	e.options.DisableMedia = false
+	e.prober = &media.Prober{FFmpeg: "unused", FFprobe: "not-a-real-ffprobe"}
+	report := Report{}
+	if err := e.probeFiles(ctx, id, []string{offlineDir}, &report); err != nil {
+		t.Fatal(err)
+	}
+	progress := e.Status(id).(Progress)
+	if progress.Phase != "probe" || progress.Completed != 1 || progress.Total != 1 {
+		t.Fatalf("probe progress = %+v, want completed=1 total=1", progress)
+	}
+	var offlineUnprobed bool
+	if err := d.Read.QueryRow("SELECT probed_at IS NULL FROM media_files WHERE path LIKE '%KeepUnprobed.mp4'").Scan(&offlineUnprobed); err != nil || !offlineUnprobed {
+		t.Fatalf("protected offline file was probed: %v %v", offlineUnprobed, err)
+	}
+
+	// Deleting a local .strm file while its target still exists must keep it marked missing, never resurrect it.
+	if err := os.Remove(strmPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Scan(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	var missing bool
+	if err := d.Read.QueryRow("SELECT missing_since IS NOT NULL FROM media_files WHERE path=?", strmPath).Scan(&missing); err != nil || !missing {
+		t.Fatalf("deleted local STRM was resurrected: missing=%v err=%v", missing, err)
 	}
 }

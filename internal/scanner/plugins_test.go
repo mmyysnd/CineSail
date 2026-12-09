@@ -284,6 +284,32 @@ func TestAnalyzerPluginOverridesFilenameGuessButNotNFO(t *testing.T) {
 	}
 }
 
+func TestSeriesAnalyzerKeepsTitleWhenLaterEpisodeFails(t *testing.T) {
+	e, d, root, id := scanTest(t, "series")
+	ctx := context.Background()
+	m := withPlugins(t, e, d)
+	put(t, filepath.Join(root, "[Group] Raw Show", "Ep01.mkv"), "ep1")
+	put(t, filepath.Join(root, "[Group] Raw Show", "Ep02.mkv"), "ep2")
+	installPlugin(t, m, map[string]string{
+		"plugin.json": `{"id":"t.partial","name":"Partial","version":"1.0.0","apiVersion":1,"provides":["analyzer"]}`,
+		"main.js": `module.exports = { analyzer: { identify(req) {
+			if (req.fileName === 'Ep01.mkv') return { title: 'Refined Show', year: 2021, season: 1, episode: 1 }
+			return null
+		} } }`,
+	}, nil)
+	if _, err := e.Scan(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	var title string
+	var year int
+	if err := d.Read.QueryRow("SELECT title,coalesce(year,0) FROM items WHERE type='series'").Scan(&title, &year); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Refined Show" || year != 2021 {
+		t.Fatalf("series title=%q year=%d, want Refined Show (2021)", title, year)
+	}
+}
+
 // 管理员常常先启用插件、后填设置：改了设置之后，之前"没找到"的答案不再作数，要重新问。
 func TestPluginIsAskedAgainAfterItsSettingsChange(t *testing.T) {
 	png, _ := base64.StdEncoding.DecodeString(tinyPNG)

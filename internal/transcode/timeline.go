@@ -79,6 +79,28 @@ func (line *timeline) atomAt(position int64) int {
 	return line.cuts[min(index, len(line.cuts)-2)]
 }
 
+const (
+	ebmlHeader            = 0x1a45dfa3
+	ebmlVoid              = 0xec
+	ebmlSegment           = 0x18538067
+	ebmlSeekHead          = 0x114d9b74
+	ebmlSeek              = 0x4dbb
+	ebmlSeekID            = 0x53ab
+	ebmlSeekPosition      = 0x53ac
+	ebmlInfo              = 0x1549a966
+	ebmlTimestampScale    = 0x2ad7b1
+	ebmlTracks            = 0x1654ae6b
+	ebmlTrackEntry        = 0xae
+	ebmlTrackType         = 0x83
+	ebmlTrackNumber       = 0xd7
+	ebmlCues              = 0x1c53bb6b
+	ebmlCluster           = 0x1f43b675
+	ebmlCuePoint          = 0xbb
+	ebmlCueTime           = 0xb3
+	ebmlCueTrackPositions = 0xb7
+	ebmlCueTrack          = 0xf7
+)
+
 type ebmlElement struct {
 	id         uint64
 	start, end int64
@@ -134,6 +156,17 @@ func elements(reader io.ReaderAt, parent ebmlElement, visit func(ebmlElement) bo
 	}
 }
 
+func decodeUint(data []byte) int64 {
+	if len(data) == 0 || len(data) > 8 {
+		return -1
+	}
+	var value int64
+	for _, octet := range data {
+		value = value<<8 | int64(octet)
+	}
+	return value
+}
+
 func number(reader io.ReaderAt, el ebmlElement) int64 {
 	var buf [8]byte
 	length := el.end - el.start
@@ -143,11 +176,7 @@ func number(reader io.ReaderAt, el ebmlElement) int64 {
 	if _, err := reader.ReadAt(buf[:length], el.start); err != nil {
 		return -1
 	}
-	var value int64
-	for _, octet := range buf[:length] {
-		value = value<<8 | int64(octet)
-	}
-	return value
+	return decodeUint(buf[:length])
 }
 
 func childNumber(reader io.ReaderAt, parent ebmlElement, id uint64) int64 {
@@ -178,11 +207,11 @@ func readCues(ctx context.Context, input string, ordinal int) []int64 {
 func parseCues(ctx context.Context, file io.ReaderAt, size int64, ordinal int) []int64 {
 	var root ebmlElement
 	elements(file, ebmlElement{end: size}, func(el ebmlElement) bool {
-		if el.id == 0x18538067 {
+		if el.id == ebmlSegment {
 			root = el
 			return false
 		}
-		return el.id == 0x1a45dfa3 || el.id == 0xec
+		return el.id == ebmlHeader || el.id == ebmlVoid
 	})
 	if root.id == 0 {
 		return nil
@@ -191,13 +220,13 @@ func parseCues(ctx context.Context, file io.ReaderAt, size int64, ordinal int) [
 	videoTrack, scale := int64(-1), int64(1_000_000)
 	elements(file, root, func(top ebmlElement) bool {
 		switch top.id {
-		case 0x114d9b74:
+		case ebmlSeekHead:
 			elements(file, top, func(seek ebmlElement) bool {
-				if seek.id == 0x4dbb && childNumber(file, seek, 0x53ab) == 0x1c53bb6b {
-					relative := childNumber(file, seek, 0x53ac)
+				if seek.id == ebmlSeek && childNumber(file, seek, ebmlSeekID) == ebmlCues {
+					relative := childNumber(file, seek, ebmlSeekPosition)
 					if relative >= 0 && relative < root.end-root.start {
 						elements(file, ebmlElement{start: root.start + relative, end: root.end}, func(el ebmlElement) bool {
-							if el.id == 0x1c53bb6b {
+							if el.id == ebmlCues {
 								cues = el
 							}
 							return false
@@ -206,24 +235,24 @@ func parseCues(ctx context.Context, file io.ReaderAt, size int64, ordinal int) [
 				}
 				return cues.id == 0
 			})
-		case 0x1549a966:
-			if value := childNumber(file, top, 0x2ad7b1); value > 0 {
+		case ebmlInfo:
+			if value := childNumber(file, top, ebmlTimestampScale); value > 0 {
 				scale = value
 			}
-		case 0x1654ae6b:
+		case ebmlTracks:
 			elements(file, top, func(track ebmlElement) bool {
-				if track.id == 0xae && childNumber(file, track, 0x83) == 1 {
+				if track.id == ebmlTrackEntry && childNumber(file, track, ebmlTrackType) == 1 {
 					if ordinal == 0 {
-						videoTrack = childNumber(file, track, 0xd7)
+						videoTrack = childNumber(file, track, ebmlTrackNumber)
 					}
 					ordinal--
 				}
 				return videoTrack < 0
 			})
-		case 0x1c53bb6b:
+		case ebmlCues:
 			cues = top
 		}
-		return (cues.id == 0 || videoTrack < 0 || top.id != 0x1f43b675) && ctx.Err() == nil
+		return (cues.id == 0 || videoTrack < 0 || top.id != ebmlCluster) && ctx.Err() == nil
 	})
 	if cues.end-cues.start > 32<<20 || cues.id == 0 || videoTrack < 0 || ctx.Err() != nil {
 		return nil
@@ -238,6 +267,7 @@ func parseCues(ctx context.Context, file io.ReaderAt, size int64, ordinal int) [
 type rangeReader struct {
 	ctx       context.Context
 	input     string
+	headers   string
 	client    *http.Client
 	size      int64
 	start     int64
@@ -245,9 +275,9 @@ type rangeReader struct {
 	remaining int
 }
 
-func remoteCues(ctx context.Context, input string, ordinal int) []int64 {
+func remoteCues(ctx context.Context, input, headers string, ordinal int) []int64 {
 	target, err := url.Parse(input)
-	if err != nil || target.Scheme != "http" && target.Scheme != "https" || target.Host == "" {
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
 		return nil
 	}
 	extension := strings.ToLower(path.Ext(target.Path))
@@ -259,12 +289,12 @@ func remoteCues(ctx context.Context, input string, ordinal int) []int64 {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > 5 || req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		if len(via) > 5 || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
 			return http.ErrUseLastResponse
 		}
 		return nil
 	}}
-	reader := &rangeReader{ctx: ctx, input: input, client: client, remaining: 24}
+	reader := &rangeReader{ctx: ctx, input: input, headers: headers, client: client, remaining: 24}
 	if err := reader.fetch(0, 32<<10); err != nil {
 		return nil
 	}
@@ -283,6 +313,13 @@ func (reader *rangeReader) fetch(offset int64, length int) error {
 	if err != nil {
 		return err
 	}
+	// 与启动 FFmpeg 时一致地带上解析插件要求的请求头（格式见 Spec.Headers，插件层已保证名称不含冒号、
+	// 值不含换行）；Range 与 Accept-Encoding 始终由这里决定。
+	for line := range strings.SplitSeq(reader.headers, "\r\n") {
+		if name, value, ok := strings.Cut(line, ": "); ok && name != "" {
+			req.Header.Set(name, value)
+		}
+	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+int64(length)-1))
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := reader.client.Do(req)
@@ -293,7 +330,7 @@ func (reader *rangeReader) fetch(offset int64, length int) error {
 	interval, total, ok := strings.Cut(strings.TrimPrefix(resp.Header.Get("Content-Range"), "bytes "), "/")
 	from, _, bounds := strings.Cut(interval, "-")
 	size, err := strconv.ParseInt(total, 10, 64)
-	if resp.StatusCode != http.StatusPartialContent || !ok || !bounds || from != strconv.FormatInt(offset, 10) || err != nil || size <= offset || reader.size != 0 && reader.size != size {
+	if resp.StatusCode != http.StatusPartialContent || !ok || !bounds || from != strconv.FormatInt(offset, 10) || err != nil || size <= offset || (reader.size != 0 && reader.size != size) {
 		return io.EOF
 	}
 	reader.size, reader.start = size, offset
@@ -335,28 +372,18 @@ func cueTimes(ctx context.Context, data []byte, scale, track int64) []int64 {
 			block = block[size:]
 		}
 	}
-	integer := func(data []byte) int64 {
-		if len(data) == 0 || len(data) > 8 {
-			return -1
-		}
-		var val int64
-		for _, octet := range data {
-			val = val<<8 | int64(octet)
-		}
-		return val
-	}
 	walk(data, func(id uint64, block []byte) {
-		if id != 0xbb || len(times) >= maxCueCount {
+		if id != ebmlCuePoint || len(times) >= maxCueCount {
 			return
 		}
 		video, ticks := false, int64(-1)
 		walk(block, func(id uint64, value []byte) {
 			switch id {
-			case 0xb3:
-				ticks = integer(value)
-			case 0xb7:
+			case ebmlCueTime:
+				ticks = decodeUint(value)
+			case ebmlCueTrackPositions:
 				walk(value, func(id uint64, value []byte) {
-					if id == 0xf7 && integer(value) == track {
+					if id == ebmlCueTrack && decodeUint(value) == track {
 						video = true
 					}
 				})

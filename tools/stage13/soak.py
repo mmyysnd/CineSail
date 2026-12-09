@@ -195,7 +195,8 @@ def exercise(mode, work, server, result):
             if index % 75 == 0:
                 print(f'{stamp()}  已完成 {index + 1} 次播放与重扫；当前常驻内存 {rss:.2f} MiB。', flush=True)
     require(set(plays) == set(MODES), '缺少播放方式')
-    result.update(elapsedSeconds=round(seconds, 2), sourceSeconds=sum(plays.values()) * CLIP_SECONDS,
+    elapsed = time.monotonic() - started
+    result.update(elapsedSeconds=round(elapsed, 2), sourceSeconds=sum(plays.values()) * CLIP_SECONDS,
                   plays=dict(plays), scans=sum(plays.values()),
                   rssRangeMiB=[round(min(rss for _, rss in samples), 2), round(max(rss for _, rss in samples), 2)])
     deadline = time.monotonic() + 20

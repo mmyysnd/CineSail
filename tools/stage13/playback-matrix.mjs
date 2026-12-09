@@ -13,8 +13,23 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(address) || !['chrome', 'fir
 }
 if (scenario === 'close' && !process.env.CINESAIL_MATRIX_CACHE) throw Error('请用 CINESAIL_MATRIX_CACHE 指定本次临时测试站的缓存目录')
 const playwright = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
-const browser = engine === 'chrome' ? await playwright.chromium.launch({ channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] }) :
-  await playwright[engine].launch(engine === 'firefox' ? { firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.suspend-bkgnd-video.enabled': false } } : {})
+function launchBrowser(name) {
+  if (name === 'chrome') {
+    return playwright.chromium.launch({ channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] })
+  }
+  const options = name === 'firefox'
+    ? { firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.suspend-bkgnd-video.enabled': false } }
+    : {}
+  return playwright[name].launch(options)
+}
+
+function titlesForScenario(name, guest) {
+  if (name === 'long') return ['gop2.mkv', 'gop10.mkv']
+  if (name !== 'formats') return ['h264-aac.mp4', 'h264-aac.mkv', 'h264-dts.mkv', 'mpeg4-mp3.avi']
+  return [...Object.keys(expectedTitles), ...(guest ? [] : ['4k-high.mkv', '双轨航线'])]
+}
+
+const browser = await launchBrowser(engine)
 const origin = new URL(address).origin
 const menuLabels = { audio: '音轨', quality: '画质', subtitle: '字幕', version: '版本' }
 const labels = { direct: '直接播放', remux: '重新封装', audio: '音频转码', video: '视频转码' }
@@ -169,6 +184,7 @@ async function testFilm({ context, id, title, guest, expected, pid }) {
   page.on('pageerror', error => pageErrors.push(error.message))
   const urls = new Set()
   page.on('request', request => urls.add(request.url()))
+  let failed = false
   try {
     if (scenario === 'startup') return await startup(page, id, expected)
     const [reply] = await Promise.all([page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/playback/start'), page.goto(`/play/${id}?t=0`)])
@@ -276,9 +292,12 @@ async function testFilm({ context, id, title, guest, expected, pid }) {
       assert.equal(switched.versionId, other.id)
     }
     return actualMode === data.mode ? actualMode : `${data.mode} → ${actualMode}`
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
     if (!page.isClosed()) await page.goto('about:blank').finally(() => page.close())
-    assert.deepEqual(pageErrors, [])
+    if (!failed) assert.deepEqual(pageErrors, [])
   }
 }
 
@@ -300,8 +319,7 @@ try {
         const { items } = await (await context.request.get(`/api/libraries/${id}/items?limit=100`)).json()
         for (const item of items) ids.set(item.title, item.id)
       }
-      const titles = scenario === 'long' ? ['gop2.mkv', 'gop10.mkv'] : scenario !== 'formats' ? ['h264-aac.mp4', 'h264-aac.mkv', 'h264-dts.mkv', 'mpeg4-mp3.avi'] :
-        [...Object.keys(expectedTitles), ...(guest ? [] : ['4k-high.mkv', '双轨航线'])]
+      const titles = titlesForScenario(scenario, guest)
       const run = async title => {
         try {
           assert.ok(ids.has(title), `找不到 ${title}`)

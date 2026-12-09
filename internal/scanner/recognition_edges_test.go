@@ -234,3 +234,34 @@ func TestDedicatedWildcardYearCannotMergeTwoKnownYears(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestChineseNumbersUpToHundreds(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  int
+	}{
+		{"第三十集.mkv", 30},
+		{"第四十五话.mkv", 45},
+		{"第九十九回.mkv", 99},
+		{"第一百集.mkv", 100},
+		{"第一百零一集.mkv", 101},
+		{"第一百一十集.mkv", 110},
+		{"第一百一集.mkv", 110},
+		{"第一百十五集.mkv", 115},
+		{"第二百二十三话.mkv", 223},
+		{"第两百集.mkv", 200},
+		{"第九百九十九回.mkv", 999},
+	} {
+		if ep := ParseEpisode(tc.input); ep.Number != tc.want {
+			t.Errorf("ParseEpisode(%q) = %d, want %d", tc.input, ep.Number, tc.want)
+		}
+	}
+	if got := ParseSeason("第三十季"); got != 30 {
+		t.Errorf("ParseSeason(第三十季) = %d, want 30", got)
+	}
+	for _, invalid := range []string{"", "百", "十百", "二十十", "一百百", "零一", "零十", "二十零", "一百零", "一百零十", "一百零零一", "一二"} {
+		if got := chineseNumber(invalid); got != -1 {
+			t.Errorf("chineseNumber(%q) = %d, want -1", invalid, got)
+		}
+	}
+}

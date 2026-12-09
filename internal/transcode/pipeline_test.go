@@ -21,19 +21,19 @@ func TestQualityRespectsSourceDeviceAndAccount(t *testing.T) {
 		width, height, maxW, maxH int
 		capKbps, wantW, wantH     int
 		sourceRate                int64
-		rate                      string
+		rate                      int64
 	}{
-		{"auto", 3840, 2160, 0, 0, 0, 1920, 1080, 55_000_000, "8000000"},
-		{"original", 7680, 4320, 0, 0, 0, 3840, 2160, 30_000_000, "20000000"},
-		{"auto", 1600, 900, 0, 0, 0, 1280, 720, 10_000_000, "4000000"},
-		{"1080p", 640, 360, 0, 0, 0, 640, 360, 900_000, "900000"},
-		{"720p", 3840, 2160, 800, 800, 1000, 800, 450, 8_500_000, "1000000"},
-		{"480p", 1919, 1080, 0, 0, 0, 852, 480, 0, "1500000"},
+		{"auto", 3840, 2160, 0, 0, 0, 1920, 1080, 55_000_000, 8_000_000},
+		{"original", 7680, 4320, 0, 0, 0, 3840, 2160, 30_000_000, 20_000_000},
+		{"auto", 1600, 900, 0, 0, 0, 1280, 720, 10_000_000, 4_000_000},
+		{"1080p", 640, 360, 0, 0, 0, 640, 360, 900_000, 900_000},
+		{"720p", 3840, 2160, 800, 800, 1000, 800, 450, 8_500_000, 1_000_000},
+		{"480p", 1919, 1080, 0, 0, 0, 852, 480, 0, 1_500_000},
 	} {
 		spec := Spec{Mode: "video", Quality: tc.quality, Width: tc.width, Height: tc.height, MaxWidth: tc.maxW, MaxHeight: tc.maxH, MaxBitrateKbps: tc.capKbps, Bitrate: tc.sourceRate}
 		width, height := OutputSize(spec)
-		if width != tc.wantW || height != tc.wantH || encodingRate(spec) != tc.rate {
-			t.Fatalf("quality %s, source %dx%d: %dx%d at %s", tc.quality, tc.width, tc.height, width, height, encodingRate(spec))
+		if width != tc.wantW || height != tc.wantH || videoBitrate(spec) != tc.rate {
+			t.Fatalf("quality %s, source %dx%d: %dx%d at %d", tc.quality, tc.width, tc.height, width, height, videoBitrate(spec))
 		}
 	}
 }
@@ -76,6 +76,26 @@ func TestTailRedactsAddressesAndBoundsMemory(t *testing.T) {
 	_, _ = io.WriteString(&tail, "\nhttp://username:password@example.invalid/path?key=secret missing\n/relative.ts?token=secret is unavailable\n")
 	if text := tail.text(); len(tail.data) > stderrLimit || !strings.Contains(text, "missing") || strings.Contains(text, "secret") || strings.Contains(text, "example.invalid") || strings.Contains(text, "private") {
 		t.Fatal("unexpected diagnostic", text)
+	}
+	var noNewline outputTail
+	suffix := " https://example.invalid/a?token=secret decoder failed"
+	_, _ = noNewline.Write(bytes.Repeat([]byte("x"), stderrLimit))
+	_, _ = io.WriteString(&noNewline, suffix)
+	if text := noNewline.text(); !noNewline.truncated || !strings.Contains(text, "decoder failed") || strings.Contains(text, "secret") {
+		t.Fatalf("truncated single-line tail lost diagnostic: %q", text)
+	}
+	var trailingNewline outputTail
+	_, _ = trailingNewline.Write(bytes.Repeat([]byte("x"), stderrLimit))
+	_, _ = io.WriteString(&trailingNewline, suffix+"\n")
+	if text := trailingNewline.text(); !trailingNewline.truncated || !strings.Contains(text, "decoder failed") || strings.Contains(text, "secret") {
+		t.Fatalf("truncated trailing-newline tail lost diagnostic: %q", text)
+	}
+	var exactLimit outputTail
+	firstLine := "first line kept\n"
+	_, _ = io.WriteString(&exactLimit, firstLine)
+	_, _ = exactLimit.Write(bytes.Repeat([]byte("y"), stderrLimit-len(firstLine)))
+	if text := exactLimit.text(); exactLimit.truncated || !strings.HasPrefix(text, "first line kept\n") {
+		t.Fatalf("untruncated exact-limit tail dropped first line: %q", text)
 	}
 }
 

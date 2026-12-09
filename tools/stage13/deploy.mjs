@@ -129,8 +129,17 @@ try {
   assert.equal(await digest(), before)
   console.log('备份、改动、停服恢复、原账号登录及片源只读校验通过。')
 } finally {
-  if (composed) compose('down', '--volumes')
-  for (const container of containers.reverse()) docker('rm', '-fv', container)
-  if (volume) docker('volume', 'rm', volume)
-  if (dirname(await realpath(work)) === temporary && basename(work).startsWith('cinesail-delivery-')) await rm(work, { recursive: true })
+  const cleanup = async (label, run) => {
+    try { await run() } catch (error) { console.error(`清理失败（${label}）：`, error.message) }
+  }
+  if (composed) await cleanup('compose down', () => compose('down', '--volumes'))
+  for (const container of containers.reverse()) {
+    await cleanup(`容器 ${container}`, () => docker('rm', '-fv', container))
+  }
+  if (volume) await cleanup(`数据卷 ${volume}`, () => docker('volume', 'rm', volume))
+  await cleanup('临时目录', async () => {
+    if (dirname(await realpath(work)) === temporary && basename(work).startsWith('cinesail-delivery-')) {
+      await rm(work, { recursive: true, force: true })
+    }
+  })
 }

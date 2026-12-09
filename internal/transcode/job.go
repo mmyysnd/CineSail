@@ -40,7 +40,7 @@ func (job *Job) timeline(ctx context.Context) {
 		}
 		if len(cues) == 0 {
 			if job.spec.Remote {
-				cues = remoteCues(ctx, job.spec.Input, job.spec.VideoOrdinal)
+				cues = remoteCues(ctx, job.spec.Input, job.spec.Headers, job.spec.VideoOrdinal)
 			} else {
 				cues = readCues(ctx, job.spec.Input, job.spec.VideoOrdinal)
 				if len(cues) == 0 {
@@ -76,9 +76,11 @@ func (job *Job) Serve(w http.ResponseWriter, r *http.Request, name string) error
 		if job.dead || ctx.Err() != nil {
 			err := unavailable()
 			if !job.dead && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				err = failure(503, "busy", "media segment is not ready")
-				if job.stalled() {
+				// 后台巡检可能刚在同一时刻判定卡死并记下失败：已有结论时照实返回，不报“繁忙”。
+				if job.stalled() || job.err != nil {
 					err = job.err
+				} else {
+					err = failure(503, "busy", "media segment is not ready")
 				}
 			}
 			job.mu.Unlock()
@@ -149,75 +151,80 @@ type asset struct {
 func (job *Job) asset(name string, first, end int) (asset, bool, error) {
 	switch name {
 	case "index.m3u8":
-		if job.proc == nil && !job.finished {
-			return asset{}, false, nil
-		}
-		playlist, err := os.ReadFile(filepath.Join(job.dir, "work.m3u8"))
-		if err != nil || !bytes.Contains(playlist, []byte("#EXTINF:")) {
-			return asset{}, false, nil
-		}
-		floor, edge := -1, -1
-		for line := range strings.SplitSeq(string(playlist), "\n") {
-			if index, ok := parseSegment(strings.TrimSpace(line)); ok {
-				if floor < 0 {
-					floor = index
-				}
-				edge = index + 1
-			}
-		}
-		if floor < 0 {
-			return asset{}, false, nil
-		}
-		if edge > job.liveEdge {
-			job.lastOutput = job.engine.now()
-		}
-		job.liveFloor, job.liveEdge = floor, max(edge, job.liveEdge)
-		if job.liveSerial > 0 {
-			serial := job.liveSerial
-			marker := ""
-			if floor == job.liveEpoch {
-				serial--
-				marker = "#EXT-X-DISCONTINUITY\n"
-			}
-			playlist = bytes.Replace(playlist, []byte("#EXT-X-MEDIA-SEQUENCE:"), []byte(fmt.Sprintf("#EXT-X-DISCONTINUITY-SEQUENCE:%d\n#EXT-X-MEDIA-SEQUENCE:", serial)), 1)
-			if marker != "" {
-				playlist = bytes.Replace(playlist, []byte("#EXTINF:"), []byte(marker+"#EXTINF:"), 1)
-			}
-		}
-		return asset{bytes.NewReader(playlist), "application/vnd.apple.mpegurl", func() {}}, true, nil
+		return job.livePlaylistAsset()
 	case "init.mp4":
-		if len(job.init) == 0 {
-			if _, err := os.Stat(filepath.Join(job.dir, "work.m3u8")); err != nil {
-				return asset{}, false, nil
-			}
-			data, err := os.ReadFile(filepath.Join(job.dir, name))
-			if err != nil || len(data) == 0 {
-				return asset{}, false, nil
-			}
-			job.init = data
-		}
-		return asset{bytes.NewReader(job.init), "video/mp4", func() {}}, true, nil
+		return job.initAsset(name)
+	default:
+		return job.segmentAsset(first, end)
 	}
+}
+
+func (job *Job) livePlaylistAsset() (asset, bool, error) {
+	if job.proc == nil && !job.finished {
+		return asset{}, false, nil
+	}
+	playlist, err := os.ReadFile(filepath.Join(job.dir, "work.m3u8"))
+	if err != nil || !bytes.Contains(playlist, []byte("#EXTINF:")) {
+		return asset{}, false, nil
+	}
+	floor, edge := scanPlaylistSegments(playlist)
+	if floor < 0 {
+		return asset{}, false, nil
+	}
+	if edge > job.liveEdge {
+		job.lastOutput = job.engine.now()
+	}
+	job.liveFloor, job.liveEdge = floor, max(edge, job.liveEdge)
+	if job.liveSerial > 0 {
+		serial := job.liveSerial
+		marker := ""
+		if floor == job.liveEpoch {
+			serial--
+			marker = "#EXT-X-DISCONTINUITY\n"
+		}
+		playlist = bytes.Replace(playlist, []byte("#EXT-X-MEDIA-SEQUENCE:"), []byte(fmt.Sprintf("#EXT-X-DISCONTINUITY-SEQUENCE:%d\n#EXT-X-MEDIA-SEQUENCE:", serial)), 1)
+		if marker != "" {
+			playlist = bytes.Replace(playlist, []byte("#EXTINF:"), []byte(marker+"#EXTINF:"), 1)
+		}
+	}
+	return asset{bytes.NewReader(playlist), "application/vnd.apple.mpegurl", func() {}}, true, nil
+}
+
+func (job *Job) initAsset(name string) (asset, bool, error) {
+	if len(job.init) == 0 {
+		if _, err := os.Stat(filepath.Join(job.dir, "work.m3u8")); err != nil {
+			return asset{}, false, nil
+		}
+		data, err := os.ReadFile(filepath.Join(job.dir, name))
+		if err != nil || len(data) == 0 {
+			return asset{}, false, nil
+		}
+		job.init = data
+	}
+	return asset{bytes.NewReader(job.init), "video/mp4", func() {}}, true, nil
+}
+
+func (job *Job) segmentAsset(first, end int) (asset, bool, error) {
 	if job.spec.Live && first < job.liveFloor {
 		return asset{}, false, unavailable()
 	}
-	var readers []io.Reader
-	var files []*os.File
 	if job.proc != nil {
 		job.readFrontier()
 	}
 	if (job.proc != nil || job.finished || job.err != nil) && end > job.first && end > job.frontier {
 		return asset{}, false, nil
 	}
+	if end-first > 1024 {
+		return asset{}, false, failure(422, "unsupported", "too many fragments in one segment")
+	}
+	var readers []io.Reader
+	var files []*os.File
 	closeAll := func() {
 		for _, file := range files {
 			_ = file.Close()
 		}
 	}
 	var size int64
-	if end-first > 1024 {
-		return asset{}, false, failure(422, "unsupported", "too many fragments in one segment")
-	}
 	for index := first; index < end; index++ {
 		file, err := openSegment(filepath.Join(job.dir, segmentName(index)))
 		if err != nil {
@@ -313,7 +320,7 @@ func (job *Job) ensure(first int, allowSeek, segment bool) error {
 	}
 	if job.proc != nil {
 		at := min(job.frontier, len(job.line.atoms)-1)
-		far := first < job.first || first < job.frontier && first < job.pruned
+		far := first < job.first || (first < job.frontier && first < job.pruned)
 		if !far && first > job.frontier {
 			boundary := job.line.atoms[at] + 4*segmentMs
 			if segment {
@@ -378,18 +385,26 @@ func (job *Job) start(first int) error {
 	return nil
 }
 
+func scanPlaylistSegments(playlist []byte) (floor, edge int) {
+	floor, edge = -1, -1
+	for line := range strings.SplitSeq(string(playlist), "\n") {
+		if index, ok := parseSegment(strings.TrimSpace(line)); ok {
+			if floor < 0 {
+				floor = index
+			}
+			edge = max(edge, index+1)
+		}
+	}
+	return floor, edge
+}
+
 func (job *Job) readFrontier() {
-	previous := job.frontier
 	playlist, err := os.ReadFile(filepath.Join(job.dir, "work.m3u8"))
 	if err != nil {
 		return
 	}
-	for line := range strings.SplitSeq(string(playlist), "\n") {
-		if index, ok := parseSegment(strings.TrimSpace(line)); ok {
-			job.frontier = max(job.frontier, index+1)
-		}
-	}
-	if job.frontier != previous {
+	if _, edge := scanPlaylistSegments(playlist); edge > job.frontier {
+		job.frontier = edge
 		job.lastOutput = job.engine.now()
 	}
 }
@@ -504,7 +519,7 @@ func (job *Job) adjust(now time.Time) {
 			high, low = 90_000, 30_000
 		}
 		lead := job.line.atoms[min(job.frontier, len(job.line.atoms)-1)] - position
-		if !job.throttled && lead > high || job.throttled && lead <= low {
+		if (!job.throttled && lead > high) || (job.throttled && lead <= low) {
 			job.throttled = !job.throttled
 			job.proc.Pause(job.throttled)
 			job.lastOutput = now

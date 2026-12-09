@@ -34,4 +34,10 @@ func TestProbeBudgetYieldsToVideo(t *testing.T) {
 	first()
 	third := acquire()
 	third()
+	third()
+	busy = false
+	a, b := acquire(), acquire()
+	blocked()
+	a()
+	b()
 }

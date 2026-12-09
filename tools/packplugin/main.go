@@ -60,5 +60,8 @@ func pack(dir, out string) error {
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
+	if err != nil {
+		_ = os.Remove(out)
+	}
 	return err
 }

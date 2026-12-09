@@ -2,7 +2,9 @@ package scanner
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -115,14 +117,7 @@ func newInventory(root string, files []File, localMeta bool) *recognitionInvento
 			}
 			continue
 		}
-		skip := false
-		for _, dir := range excluded {
-			rel, err := filepath.Rel(dir, f.Path)
-			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				skip = true
-				break
-			}
-		}
+		skip := insideAny(excluded, f.Path)
 		components := strings.Split(rel, string(filepath.Separator))
 		for _, part := range components[:len(components)-1] {
 			if IgnoreDirectory(part) {
@@ -307,29 +302,25 @@ func (inv *recognitionInventory) movies() []Item {
 			directories[filepath.Dir(f.Path)] = append(directories[filepath.Dir(f.Path)], f)
 		}
 	}
-	var dirs []string
-	for d := range directories {
-		dirs = append(dirs, d)
-	}
-	sort.Strings(dirs)
 	var items []Item
-	for _, dir := range dirs {
+	for _, dir := range slices.Sorted(maps.Keys(directories)) {
 		files := directories[dir]
+		folderName := filepath.Base(dir)
 		dedicated := pathKey(dir) != pathKey(inv.root)
 		if dedicated && len(files) > 1 {
-			same := true
-			prefix := true
+			same, prefix := true, true
 			first := inv.clean(files[0].Path)
-			knownYear := first.Year
+			firstTitle, knownYear := NormalizeTitle(first.Title), first.Year
+			folderPrefix := strings.ToLower(folderName)
 			for _, f := range files {
 				parsed := inv.clean(f.Path)
-				if NormalizeTitle(first.Title) != NormalizeTitle(parsed.Title) || (knownYear != 0 && parsed.Year != 0 && knownYear != parsed.Year) {
+				if firstTitle != NormalizeTitle(parsed.Title) || (knownYear != 0 && parsed.Year != 0 && knownYear != parsed.Year) {
 					same = false
 				}
 				if parsed.Year != 0 && knownYear == 0 {
 					knownYear = parsed.Year
 				}
-				if !strings.HasPrefix(strings.ToLower(filepath.Base(f.Path)), strings.ToLower(filepath.Base(dir))) {
+				if !strings.HasPrefix(strings.ToLower(filepath.Base(f.Path)), folderPrefix) {
 					prefix = false
 				}
 			}
@@ -368,7 +359,7 @@ func (inv *recognitionInventory) movies() []Item {
 			name := inv.clean(first.Path)
 			identity := first.Path
 			if dedicated {
-				name = CleanName(filepath.Base(dir))
+				name = CleanName(folderName)
 				identity = dir
 				for _, f := range group {
 					if g := inv.guess(f.Path); g != nil && (g.Title != "" || g.Year != 0) {
@@ -391,7 +382,6 @@ func (inv *recognitionInventory) movies() []Item {
 				}
 			}
 			item := Item{Type: "movie", Path: identity, Title: name.Title, Year: name.Year}
-			folderName := filepath.Base(dir)
 			for _, f := range group {
 				if v, ok := inv.version(f); ok {
 					if dedicated && v.VersionLabel == "" && v.PartNumber == 0 {
@@ -403,8 +393,7 @@ func (inv *recognitionInventory) movies() []Item {
 			if len(item.Versions) == 0 {
 				continue
 			}
-			var nfos []string
-			var posters, backdrops []string
+			var nfos, posters, backdrops []string
 			for _, f := range group {
 				base := stem(f.Path)
 				nfos = append(nfos, base+".nfo")
@@ -417,7 +406,7 @@ func (inv *recognitionInventory) movies() []Item {
 			if dedicated {
 				nfos = append(nfos, "movie.nfo")
 				posters = append([]string{"poster", "folder", "cover", "movie"}, posters...)
-				posters = append(posters, filepath.Base(dir)+"-poster")
+				posters = append(posters, folderName+"-poster")
 				backdrops = append([]string{"fanart", "backdrop", "background", "art"}, backdrops...)
 			}
 			item.Poster = inv.image(dir, posters...)
@@ -468,11 +457,17 @@ type episodeFile struct {
 	seasonDir string
 }
 
+type showGroup struct {
+	name        Name
+	dir         string
+	ids         map[string]string
+	episodes    []episodeFile
+	pluginTitle bool
+	pluginYear  bool
+}
+
 func (inv *recognitionInventory) series() []Item {
-	shows := map[string][]episodeFile{}
-	showNames := map[string]Name{}
-	showDirs := map[string]string{}
-	showIDs := map[string]map[string]string{}
+	shows := map[string]*showGroup{}
 	for _, f := range inv.files {
 		if !IsVideo(f.Path) {
 			continue
@@ -495,11 +490,9 @@ func (inv *recognitionInventory) series() []Item {
 				parsed.ShowTitle = guess.Title
 			}
 		}
-		showPath := ""
-		showDir := ""
-		seasonDir := ""
+		var showPath, showDir, seasonDir string
 		season := -1
-		name := Name{}
+		var name Name
 		if len(parts) == 1 {
 			if parsed.Season < 0 || parsed.Number == 0 || parsed.ShowTitle == "" {
 				inv.warnings = append(inv.warnings, Warning{Code: "episode_unrecognized", Path: f.Path})
@@ -523,18 +516,29 @@ func (inv *recognitionInventory) series() []Item {
 		if season < 0 {
 			season = 1
 		}
+		group, ok := shows[showPath]
+		if !ok {
+			group = &showGroup{name: name, dir: showDir}
+			shows[showPath] = group
+		} else if group.name.Year == 0 && name.Year != 0 {
+			group.name.Year = name.Year
+		}
 		if guess != nil {
-			if guess.Title != "" {
-				name.Title = guess.Title
+			if guess.Title != "" && !group.pluginTitle {
+				group.name.Title = guess.Title
+				group.pluginTitle = true
 			}
-			if guess.Year != 0 {
-				name.Year = guess.Year
+			if guess.Year != 0 && !group.pluginYear {
+				group.name.Year = guess.Year
+				group.pluginYear = true
 			}
 			for key, value := range guess.ExternalIDs {
-				if showIDs[showPath] == nil {
-					showIDs[showPath] = map[string]string{}
+				if group.ids == nil {
+					group.ids = map[string]string{}
 				}
-				showIDs[showPath][key] = value
+				if group.ids[key] == "" {
+					group.ids[key] = value
+				}
 			}
 		}
 		meta := inv.nfo(filepath.Dir(f.Path), stem(f.Path)+".nfo")
@@ -547,40 +551,26 @@ func (inv *recognitionInventory) series() []Item {
 		if meta.EpisodeEnd > 0 {
 			parsed.End = meta.EpisodeEnd
 		}
-		showNames[showPath] = name
-		showDirs[showPath] = showDir
-		shows[showPath] = append(shows[showPath], episodeFile{file: f, parsed: parsed, meta: meta, season: season, seasonDir: seasonDir})
+		group.episodes = append(group.episodes, episodeFile{file: f, parsed: parsed, meta: meta, season: season, seasonDir: seasonDir})
 	}
-	var paths []string
-	for p := range shows {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
 	var result []Item
-	for _, showPath := range paths {
-		records := shows[showPath]
-		showDir := showDirs[showPath]
-		name := showNames[showPath]
-		series := Item{Type: "series", Path: showPath, Title: name.Title, Year: name.Year}
-		if showDir != inv.root {
-			series.Poster = inv.image(showDir, "poster", "folder", "cover", "show")
-			series.Backdrop = inv.image(showDir, "fanart", "backdrop", "background", "art")
-			applyMetadata(&series, inv.nfo(showDir, "tvshow.nfo"))
+	for _, showPath := range slices.Sorted(maps.Keys(shows)) {
+		group := shows[showPath]
+		series := Item{Type: "series", Path: showPath, Title: group.name.Title, Year: group.name.Year}
+		if group.dir != inv.root {
+			series.Poster = inv.image(group.dir, "poster", "folder", "cover", "show")
+			series.Backdrop = inv.image(group.dir, "fanart", "backdrop", "background", "art")
+			applyMetadata(&series, inv.nfo(group.dir, "tvshow.nfo"))
 		} else {
 			series.Metadata.Source = "filename"
 		}
-		mergeIDs(&series, showIDs[showPath])
+		mergeIDs(&series, group.ids)
 		seasons := map[int][]episodeFile{}
-		for _, r := range records {
+		for _, r := range group.episodes {
 			seasons[r.season] = append(seasons[r.season], r)
 		}
-		var numbers []int
-		for n := range seasons {
-			numbers = append(numbers, n)
-		}
-		sort.Ints(numbers)
 		var children []Item
-		for _, number := range numbers {
+		for _, number := range slices.Sorted(maps.Keys(seasons)) {
 			rs := seasons[number]
 			sort.Slice(rs, func(i, j int) bool { return rs[i].file.Path < rs[j].file.Path })
 			seasonDir := ""
@@ -606,7 +596,7 @@ func (inv *recognitionInventory) series() []Item {
 				if number == 0 {
 					names = []string{"season-specials-poster", "season00-poster"}
 				}
-				season.Poster = inv.image(showDir, names...)
+				season.Poster = inv.image(group.dir, names...)
 			}
 			if season.Poster == "" {
 				season.Poster = series.Poster
@@ -624,17 +614,12 @@ func (inv *recognitionInventory) series() []Item {
 				}
 				groups[n] = append(groups[n], r)
 			}
-			var episodes []int
-			for n := range groups {
-				episodes = append(episodes, n)
-			}
-			sort.Ints(episodes)
 			var episodeItems []Item
-			for _, n := range episodes {
-				group := groups[n]
-				first := group[0]
+			for _, n := range slices.Sorted(maps.Keys(groups)) {
+				epGroup := groups[n]
+				first := epGroup[0]
 				episode := Item{Type: "episode", Path: first.file.Path, ParentPath: seasonPath, SeriesPath: showPath, Title: first.parsed.Title, SeasonNumber: number, EpisodeNumber: n, EpisodeEnd: first.parsed.End}
-				for _, r := range group {
+				for _, r := range epGroup {
 					if v, ok := inv.version(r.file); ok {
 						episode.Versions = append(episode.Versions, v)
 					}
@@ -644,7 +629,7 @@ func (inv *recognitionInventory) series() []Item {
 				}
 				dir := filepath.Dir(first.file.Path)
 				var thumbs, bases []string
-				for _, r := range group {
+				for _, r := range epGroup {
 					base := stem(r.file.Path)
 					thumbs = append(thumbs, base+"-thumb")
 					bases = append(bases, base)
@@ -655,7 +640,7 @@ func (inv *recognitionInventory) series() []Item {
 					episode.Thumb = inv.image(filepath.Join(dir, "metadata"), bases...)
 				}
 				meta := first.meta
-				for _, r := range group {
+				for _, r := range epGroup {
 					if r.meta.Source == "nfo" {
 						meta = r.meta
 						break

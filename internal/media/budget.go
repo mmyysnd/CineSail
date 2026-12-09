@@ -29,12 +29,15 @@ func (budget *WorkBudget) AcquireProbe(ctx context.Context) (func(), error) {
 		if budget.active < limit {
 			budget.active++
 			budget.mu.Unlock()
+			var once sync.Once
 			return func() {
-				budget.mu.Lock()
-				budget.active--
-				close(budget.changed)
-				budget.changed = make(chan struct{})
-				budget.mu.Unlock()
+				once.Do(func() {
+					budget.mu.Lock()
+					budget.active--
+					close(budget.changed)
+					budget.changed = make(chan struct{})
+					budget.mu.Unlock()
+				})
 			}, nil
 		}
 		changed := budget.changed

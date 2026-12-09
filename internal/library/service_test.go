@@ -223,12 +223,28 @@ func TestLibraryFolderValidation(t *testing.T) {
 	if err := os.Mkdir(nested, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for name, folders := range map[string][]string{"relative": {"relative"}, "duplicate": {root, root}, "nested": {root, nested}, "data": {s.Database.DataDir}, "missing": {filepath.Join(root, "missing")}} {
+	tooMany := make([]string, 33)
+	for i := range tooMany {
+		tooMany[i] = filepath.Join(root, "missing")
+	}
+	cases := map[string]struct {
+		folders []string
+		want    string
+	}{
+		"relative":          {[]string{"relative"}, "invalid"},
+		"duplicate":         {[]string{root, root}, "overlap"},
+		"nested":            {[]string{root, nested}, "overlap"},
+		"data":              {[]string{s.Database.DataDir}, "overlaps_data"},
+		"data_then_missing": {[]string{s.Database.DataDir, filepath.Join(root, "missing")}, "overlaps_data"},
+		"missing":           {[]string{filepath.Join(root, "missing")}, "unreadable"},
+		"too_many":          {tooMany, "invalid"},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := s.Create(ctx, Input{Name: "A", Kind: "movie", Folders: folders})
+			_, err := s.Create(ctx, Input{Name: "A", Kind: "movie", Folders: tc.folders})
 			var apiErr *httpx.APIError
-			if !errors.As(err, &apiErr) || apiErr.Code != "validation" {
-				t.Fatalf("want validation got %v", err)
+			if !errors.As(err, &apiErr) || apiErr.Code != "validation" || apiErr.Fields["folders"] != tc.want {
+				t.Fatalf("want validation(%s) got %v", tc.want, err)
 			}
 		})
 	}

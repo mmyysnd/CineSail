@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mmyysnd/CineSail/internal/activity"
 	"github.com/mmyysnd/CineSail/internal/library"
 	"github.com/mmyysnd/CineSail/internal/sysinfo"
 )
@@ -17,8 +18,6 @@ const (
 	subtitleCacheLimit = 500 << 20 // 字幕缓存 500 MB
 	// missingGrace：文件消失超过这么久，条目连同进度与收藏被清除。
 	missingGrace = 30 * 24 * time.Hour
-	// activityKeep 是活动日志保留的条数。
-	activityKeep = 1000
 )
 
 // cacheCleanup 清理转码缓存：删除没有对应播放会话的转码目录；
@@ -56,9 +55,8 @@ func (s *Scheduler) cacheCleanup(ctx context.Context) (map[string]any, bool, err
 // backup 做一份数据库自动备份，并只保留最近的若干份。
 func (s *Scheduler) backup(ctx context.Context) (map[string]any, bool, error) {
 	if s.dataDiskLow() {
-		t := s.find(DBBackup)
 		s.mu.Lock()
-		alreadyPaused := skippedLowDisk(t)
+		alreadyPaused := skippedLowDisk(s.findLocked(DBBackup))
 		s.mu.Unlock()
 		if !alreadyPaused && s.opts.Activity != nil {
 			_ = s.opts.Activity.Record(ctx, "error", "disk.low", map[string]any{"target": "data"}, 0)
@@ -94,7 +92,7 @@ func (s *Scheduler) sessionCleanup(ctx context.Context) (map[string]any, bool, e
 		}
 		return result.RowsAffected()
 	}
-	detail := map[string]any{"sessions": 0, "history": 0, "activity": 0, "pluginData": 0}
+	detail := map[string]any{"sessions": 0, "history": 0, "activity": 0, "pluginData": 0, "searchHits": 0}
 	sessions, err := count("DELETE FROM sessions WHERE expires_at<=?", now)
 	if err != nil {
 		return detail, false, err
@@ -114,7 +112,7 @@ func (s *Scheduler) sessionCleanup(ctx context.Context) (map[string]any, bool, e
 		}
 		detail["history"] = history
 	}
-	activities, err := count("DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT ?)", activityKeep)
+	activities, err := count("DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT ?)", activity.MaxEntries)
 	if err != nil {
 		return detail, false, err
 	}

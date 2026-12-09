@@ -16,15 +16,21 @@ import (
 
 const stderrLimit = 64 << 10
 
-type outputTail struct{ data []byte }
+type outputTail struct {
+	data []byte
+	// truncated 表示曾丢弃过开头的输出，此时第一行可能不完整。
+	truncated bool
+}
 
 func (tail *outputTail) Write(data []byte) (int, error) {
 	length := len(data)
 	if length >= stderrLimit {
+		tail.truncated = tail.truncated || length > stderrLimit || len(tail.data) > 0
 		tail.data = append(tail.data[:0], data[length-stderrLimit:]...)
 	} else {
 		if excess := len(tail.data) + length - stderrLimit; excess > 0 {
 			tail.data = tail.data[:copy(tail.data, tail.data[excess:])]
+			tail.truncated = true
 		}
 		tail.data = append(tail.data, data...)
 	}
@@ -35,8 +41,11 @@ var logAddress = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s\x00-\x20'"<>]+
 
 func (tail *outputTail) text() string {
 	data := tail.data
-	if len(data) == stderrLimit {
-		_, data, _ = bytes.Cut(data, []byte{'\n'})
+	// 只在确实丢过开头、且后面还有完整内容时才去掉残缺的第一行，整段只有一行时保留。
+	if tail.truncated {
+		if _, after, found := bytes.Cut(data, []byte{'\n'}); found && len(after) > 0 {
+			data = after
+		}
 	}
 	return strings.TrimSpace(logAddress.ReplaceAllString(strings.ToValidUTF8(string(data), ""), "[redacted]"))
 }

@@ -13,40 +13,37 @@ import (
 
 const resetProbeSQL = "UPDATE media_files SET container=NULL,duration_ms=NULL,bitrate=NULL,width=NULL,height=NULL,video_codec=NULL,video_profile=NULL,video_level=NULL,bit_depth=NULL,fps=NULL,hdr='',audio_codec=NULL,audio_channels=NULL,audio_atmos=0,streams=NULL,chapters=NULL,keyframes=NULL,probed_at=NULL,probe_error=NULL WHERE id=?"
 
-func (e *Engine) probeFiles(ctx context.Context, libraryID int64, ids []int64, protected []string, report *Report) error {
+func (e *Engine) probeFiles(ctx context.Context, libraryID int64, protected []string, report *Report) error {
 	// Local STRM targets can disappear independently of the STRM text itself.
-	rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.path,f.target,f.missing_since IS NOT NULL,f.probed_at IS NULL,f.target_size,f.target_mtime_ns,coalesce(f.probe_error='file_unavailable',0) FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? AND f.is_strm=1 AND f.target_kind='local'`, libraryID)
+	// Only active (non-missing) STRM files are checked so deleted .strm entries stay missing.
+	rows, err := e.database.Read.QueryContext(ctx, `SELECT f.id,f.path,coalesce(f.target,''),f.probed_at IS NULL,f.target_size,f.target_mtime_ns,coalesce(f.probe_error='file_unavailable',0) FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? AND f.missing_since IS NULL AND f.is_strm=1 AND f.target_kind='local'`, libraryID)
 	if err != nil {
 		return err
 	}
 	type local struct {
-		id                int64
-		path, target      string
-		missing, unprobed bool
-		size, mtime       int64
-		unavailable       bool
+		id           int64
+		path, target string
+		unprobed     bool
+		size, mtime  int64
+		unavailable  bool
 	}
-	locals := []local{}
+	var locals []local
 	for rows.Next() {
 		var f local
-		if err = rows.Scan(&f.id, &f.path, &f.target, &f.missing, &f.unprobed, &f.size, &f.mtime, &f.unavailable); err != nil {
+		if err = rows.Scan(&f.id, &f.path, &f.target, &f.unprobed, &f.size, &f.mtime, &f.unavailable); err != nil {
 			break
 		}
 		locals = append(locals, f)
+	}
+	if err == nil {
+		err = rows.Err()
 	}
 	_ = rows.Close()
 	if err != nil {
 		return err
 	}
 	for _, f := range locals {
-		unmounted := false
-		for _, prefix := range protected {
-			if inside(prefix, f.path) {
-				unmounted = true
-				break
-			}
-		}
-		if unmounted {
+		if insideAny(protected, f.path) {
 			continue
 		}
 		if err := e.waitForSpace(ctx, libraryID); err != nil {
@@ -58,28 +55,64 @@ func (e *Engine) probeFiles(ctx context.Context, libraryID int64, ids []int64, p
 				return err
 			}
 			report.Warnings = append(report.Warnings, Warning{"local_target_unavailable", f.path})
-		} else if f.missing || f.unprobed || f.unavailable || f.size != info.Size() || f.mtime != info.ModTime().UnixNano() {
+		} else if f.unprobed || f.unavailable || f.size != info.Size() || f.mtime != info.ModTime().UnixNano() {
 			if _, err = e.database.Write.ExecContext(ctx, resetProbeSQL, f.id); err != nil {
 				return err
 			}
-			if _, err = e.database.Write.ExecContext(ctx, "UPDATE media_files SET missing_since=NULL,target_size=?,target_mtime_ns=? WHERE id=?", info.Size(), info.ModTime().UnixNano(), f.id); err != nil {
+			if _, err = e.database.Write.ExecContext(ctx, "UPDATE media_files SET target_size=?,target_mtime_ns=? WHERE id=?", info.Size(), info.ModTime().UnixNano(), f.id); err != nil {
 				return err
 			}
-			ids = append(ids, f.id)
 		}
 	}
 	if e.options.DisableMedia || !e.prober.Available() || e.prober.FFmpeg == "" {
 		return nil
 	}
+	// Query every unprobed, accessible local file (or local STRM) directly from DB state:
+	// no duplicate IDs, missing targets are already excluded, and interrupted probes resume automatically.
+	type probeJob struct {
+		id           int64
+		path, source string
+	}
+	rows, err = e.database.Read.QueryContext(ctx, `SELECT f.id,f.path,coalesce(f.target,''),f.is_strm FROM media_files f JOIN items i ON i.id=f.item_id WHERE i.library_id=? AND f.missing_since IS NULL AND f.probed_at IS NULL AND (f.is_strm=0 OR f.target_kind='local') ORDER BY f.id`, libraryID)
+	if err != nil {
+		return err
+	}
+	var todo []probeJob
+	for rows.Next() {
+		var job probeJob
+		var target string
+		var strm bool
+		if err = rows.Scan(&job.id, &job.path, &target, &strm); err != nil {
+			break
+		}
+		if insideAny(protected, job.path) {
+			continue
+		}
+		if strm {
+			job.source = target
+		} else {
+			job.source = job.path
+		}
+		todo = append(todo, job)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	if len(todo) == 0 {
+		return nil
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	seen := map[int64]bool{}
-	jobs := make(chan int64)
+	jobs := make(chan probeJob)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var failure error
 	completed := 0
-	workers := e.probeLimit()
+	workers := min(e.probeLimit(), len(todo))
 	wg.Add(workers)
 	for range workers {
 		go func() {
@@ -89,58 +122,42 @@ func (e *Engine) probeFiles(ctx context.Context, libraryID int64, ids []int64, p
 					cancel(fmt.Errorf("media probe worker panic: %v", cause))
 				}
 			}()
-			for id := range jobs {
+			for job := range jobs {
 				if e.waitForSpace(ctx, libraryID) != nil {
 					return
 				}
-				var path, target, kind string
-				var strm bool
-				err := e.database.Read.QueryRowContext(ctx, "SELECT path,coalesce(target,''),coalesce(target_kind,''),is_strm FROM media_files WHERE id=? AND missing_since IS NULL", id).Scan(&path, &target, &kind, &strm)
-				if err != nil {
-					continue
-				}
-				source := path
-				if strm {
-					if kind != "local" {
-						continue
-					}
-					source = target
-				}
-				info, probeErr := e.probe(ctx, source)
+				info, probeErr := e.probe(ctx, job.source)
 				if ctx.Err() != nil {
 					return
 				}
 				if e.waitForSpace(ctx, libraryID) != nil {
 					return
 				}
+				var writeErr error
 				if probeErr != nil {
-					_, err = e.database.Write.ExecContext(ctx, "UPDATE media_files SET probed_at=?,probe_error='probe_failed' WHERE id=?", time.Now().UTC().Unix(), id)
+					_, writeErr = e.database.Write.ExecContext(ctx, "UPDATE media_files SET probed_at=?,probe_error='probe_failed' WHERE id=?", time.Now().UTC().Unix(), job.id)
 					mu.Lock()
-					report.Warnings = append(report.Warnings, Warning{"probe_failed", path})
+					report.Warnings = append(report.Warnings, Warning{"probe_failed", job.path})
 					mu.Unlock()
 				} else {
 					for n := range info.Streams {
 						info.Streams[n].Language = NormalizeLanguage(info.Streams[n].Language)
 					}
-					_, err = e.database.Write.ExecContext(ctx, `UPDATE media_files SET container=?,duration_ms=?,bitrate=?,width=?,height=?,video_codec=?,video_profile=?,video_level=?,bit_depth=?,fps=?,hdr=?,audio_codec=?,audio_channels=?,audio_atmos=?,streams=?,chapters=?,probed_at=?,probe_error=NULL WHERE id=?`, info.Container, info.DurationMs, info.Bitrate, info.Width, info.Height, info.VideoCodec, info.VideoProfile, info.VideoLevel, info.BitDepth, info.FPS, info.HDR, info.AudioCodec, info.AudioChannels, info.AudioAtmos, jsonText(info.Streams), jsonText(info.Chapters), time.Now().UTC().Unix(), id)
+					_, writeErr = e.database.Write.ExecContext(ctx, `UPDATE media_files SET container=?,duration_ms=?,bitrate=?,width=?,height=?,video_codec=?,video_profile=?,video_level=?,bit_depth=?,fps=?,hdr=?,audio_codec=?,audio_channels=?,audio_atmos=?,streams=?,chapters=?,probed_at=?,probe_error=NULL WHERE id=?`, info.Container, info.DurationMs, info.Bitrate, info.Width, info.Height, info.VideoCodec, info.VideoProfile, info.VideoLevel, info.BitDepth, info.FPS, info.HDR, info.AudioCodec, info.AudioChannels, info.AudioAtmos, jsonText(info.Streams), jsonText(info.Chapters), time.Now().UTC().Unix(), job.id)
 				}
 				mu.Lock()
-				if err != nil && failure == nil {
-					failure = err
+				if writeErr != nil && failure == nil {
+					failure = writeErr
 				}
 				completed++
-				e.phase(libraryID, "probe", completed, len(ids))
+				e.phase(libraryID, "probe", completed, len(todo))
 				mu.Unlock()
 			}
 		}()
 	}
-	for _, id := range ids {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
+	for _, job := range todo {
 		select {
-		case jobs <- id:
+		case jobs <- job:
 		case <-ctx.Done():
 			close(jobs)
 			wg.Wait()
@@ -249,7 +266,7 @@ func (e *Engine) refreshVersions(ctx context.Context, libraryID int64, items []I
 			}
 		}
 		defaultID := best.ID
-		changes := wasUHD != uhd || best.Duration > 0 && best.Duration != runtimeMs
+		changes := wasUHD != uhd || (best.Duration > 0 && best.Duration != runtimeMs)
 		for _, version := range versions {
 			changes = changes || version.Label != version.oldLabel || version.Explicit != version.oldExplicit || version.Default != (version.ID == defaultID)
 		}
@@ -312,15 +329,8 @@ func (e *Engine) thumbnails(ctx context.Context, id int64, report *Report) error
 		if err := e.waitForSpace(ctx, id); err != nil {
 			return err
 		}
-		for e.options.Transcoding != nil && e.options.Transcoding() {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Second):
-			}
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := e.waitWhileTranscoding(ctx); err != nil {
+			return err
 		}
 		e.phase(id, "thumbnail", n, len(jobs))
 		if _, err = e.database.Write.ExecContext(ctx, "UPDATE items SET thumb_attempt=? WHERE id=?", job.signature, job.id); err != nil {

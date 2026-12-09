@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -307,9 +308,10 @@ func (s *Scheduler) Close() {
 		return
 	}
 	s.closed = true
+	unsubscribe := s.unsubscribe
 	s.mu.Unlock()
-	if s.unsubscribe != nil {
-		s.unsubscribe()
+	if unsubscribe != nil {
+		unsubscribe()
 	}
 	s.cancel()
 	s.work.Wait()
@@ -403,7 +405,7 @@ func (s *Scheduler) reschedule(t *task) {
 }
 
 func skippedLowDisk(t *task) bool {
-	return t.name == DBBackup && t.state.LastStatus == "skipped" && t.state.LastDetail["reason"] == "disk_low"
+	return t != nil && t.name == DBBackup && t.state.LastStatus == "skipped" && t.state.LastDetail["reason"] == "disk_low"
 }
 
 // rearm 在周期或开关变了之后重新排时间，并唤醒调度循环。
@@ -421,9 +423,7 @@ func (s *Scheduler) notify() {
 	}
 }
 
-func (s *Scheduler) find(name string) *task {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Scheduler) findLocked(name string) *task {
 	for _, t := range s.tasks {
 		if t.name == name {
 			return t
@@ -432,40 +432,48 @@ func (s *Scheduler) find(name string) *task {
 	return nil
 }
 
-// Trigger 立即在后台执行一个任务并返回它此刻的状态；任务正在执行时返回 ErrRunning。
-func (s *Scheduler) Trigger(name string) (State, error) {
-	t := s.find(name)
-	if t == nil {
-		return State{}, ErrUnknown
-	}
+func (s *Scheduler) find(name string) *task {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.findLocked(name)
+}
+
+func (s *Scheduler) acquire(name string) (*task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.findLocked(name)
+	if t == nil {
+		return nil, ErrUnknown
+	}
 	if s.closed || !t.lock.TryLock() {
-		s.mu.Unlock()
-		return State{}, ErrRunning
+		return nil, ErrRunning
 	}
 	t.running = true
-	s.work.Go(func() {
+	s.work.Add(1)
+	return t, nil
+}
+
+// Trigger 立即在后台执行一个任务并返回它此刻的状态；任务正在执行时返回 ErrRunning。
+func (s *Scheduler) Trigger(name string) (State, error) {
+	t, err := s.acquire(name)
+	if err != nil {
+		return State{}, err
+	}
+	go func() {
+		defer s.work.Done()
 		defer t.lock.Unlock()
 		s.execute(schedule.WithManual(s.ctx), t)
 		s.settle(t)
-	})
-	s.mu.Unlock()
+	}()
 	return s.snapshot(t), nil
 }
 
 // Run 立即执行一个任务并等它结束。
 func (s *Scheduler) Run(ctx context.Context, name string) (State, error) {
-	t := s.find(name)
-	if t == nil {
-		return State{}, ErrUnknown
+	t, err := s.acquire(name)
+	if err != nil {
+		return State{}, err
 	}
-	s.mu.Lock()
-	if s.closed || !t.lock.TryLock() {
-		s.mu.Unlock()
-		return State{}, ErrRunning
-	}
-	s.work.Add(1)
-	s.mu.Unlock()
 	defer s.work.Done()
 	defer t.lock.Unlock()
 	ctx, cancel := context.WithCancel(schedule.WithManual(ctx))
@@ -613,7 +621,7 @@ func (s *Scheduler) snapshot(t *task) State {
 // States 返回全部任务此刻的状态，顺序固定。
 func (s *Scheduler) States() []State {
 	s.mu.Lock()
-	list := append([]*task(nil), s.tasks...)
+	list := slices.Clone(s.tasks)
 	s.mu.Unlock()
 	states := make([]State, 0, len(list))
 	for _, t := range list {
@@ -654,13 +662,7 @@ func (s *Scheduler) Register(name string, schedule Schedule, run func(context.Co
 	}
 	t.planned = t.due
 	s.mu.Lock()
-	kept := s.tasks[:0:0]
-	for _, existing := range s.tasks {
-		if existing.name != name {
-			kept = append(kept, existing)
-		}
-	}
-	s.tasks = append(kept, t)
+	s.tasks = append(slices.DeleteFunc(s.tasks, func(existing *task) bool { return existing.name == name }), t)
 	s.mu.Unlock()
 	s.saveNext(t)
 	s.notify()
@@ -669,13 +671,7 @@ func (s *Scheduler) Register(name string, schedule Schedule, run func(context.Co
 // Unregister 取消一个外部任务；它的执行记录留在 task_state 里。正在执行的那一次由调用方负责中断。
 func (s *Scheduler) Unregister(name string) {
 	s.mu.Lock()
-	kept := s.tasks[:0:0]
-	for _, existing := range s.tasks {
-		if existing.name != name || !existing.external {
-			kept = append(kept, existing)
-		}
-	}
-	s.tasks = kept
+	s.tasks = slices.DeleteFunc(s.tasks, func(existing *task) bool { return existing.name == name && existing.external })
 	s.mu.Unlock()
 	s.notify()
 }

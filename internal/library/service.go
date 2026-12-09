@@ -88,11 +88,21 @@ type ScanState struct {
 }
 
 func itoa(id int64) string { return strconv.FormatInt(id, 10) }
+func boolOr(value *bool, fallback bool) bool {
+	if value != nil {
+		return *value
+	}
+	return fallback
+}
 func validation(fields map[string]string) error {
 	return &httpx.APIError{Status: 400, Code: "validation", Message: "invalid library fields", Fields: fields}
 }
 func notFoundError() error {
 	return &httpx.APIError{Status: 404, Code: "not_found", Message: "library not found"}
+}
+
+type reconfigurer interface {
+	Reconfigure(context.Context, int64) error
 }
 
 func (s *Service) validate(ctx context.Context, in *Input, existing *Library) error {
@@ -118,39 +128,38 @@ func (s *Service) validate(ctx context.Context, in *Input, existing *Library) er
 			fields["scrapers"] = "invalid"
 		}
 	}
+	cleanFolders := make([]string, 0, len(in.Folders))
 	if len(in.Folders) < 1 || len(in.Folders) > 32 {
 		fields["folders"] = "invalid"
-	}
-	cleanFolders := make([]string, 0, len(in.Folders))
-	protected := append([]string{s.Database.DataDir, s.CacheDir}, s.ProtectedDirs...)
-	for _, p := range in.Folders {
-		p = strings.TrimSpace(p)
-		if !filepath.IsAbs(p) || len(p) > 4096 || strings.ContainsRune(p, 0) {
-			fields["folders"] = "invalid"
-			break
-		}
-		clean := filepath.Clean(p)
-		check, err := setup.CheckPath(ctx, clean)
-		if err != nil || !check.IsDir || !check.Readable {
-			fields["folders"] = "unreadable"
-			break
-		}
-		clean, err = filepath.EvalSymlinks(clean)
-		if err != nil {
-			fields["folders"] = "unreadable"
-			break
-		}
-		for _, reserved := range protected {
-			if reserved != "" && overlaps(clean, reserved) {
+	} else {
+		protected := append([]string{s.Database.DataDir, s.CacheDir}, s.ProtectedDirs...)
+		for _, p := range in.Folders {
+			p = strings.TrimSpace(p)
+			if !filepath.IsAbs(p) || len(p) > 4096 || strings.ContainsRune(p, 0) {
+				fields["folders"] = "invalid"
+				break
+			}
+			clean := filepath.Clean(p)
+			check, err := setup.CheckPath(ctx, clean)
+			if err != nil || !check.IsDir || !check.Readable {
+				fields["folders"] = "unreadable"
+				break
+			}
+			clean, err = filepath.EvalSymlinks(clean)
+			if err != nil {
+				fields["folders"] = "unreadable"
+				break
+			}
+			if slices.ContainsFunc(protected, func(reserved string) bool { return reserved != "" && overlaps(clean, reserved) }) {
 				fields["folders"] = "overlaps_data"
+				break
 			}
-		}
-		for _, previous := range cleanFolders {
-			if overlaps(clean, previous) {
+			if slices.ContainsFunc(cleanFolders, func(previous string) bool { return overlaps(clean, previous) }) {
 				fields["folders"] = "overlap"
+				break
 			}
+			cleanFolders = append(cleanFolders, clean)
 		}
-		cleanFolders = append(cleanFolders, clean)
 	}
 	in.Folders = cleanFolders
 	if len(fields) > 0 {
@@ -232,16 +241,9 @@ func (s *Service) Create(ctx context.Context, in Input) (Library, error) {
 	if err := s.validate(ctx, &in, nil); err != nil {
 		return Library{}, err
 	}
-	watch, daily, local := true, false, true
-	if in.Watch != nil {
-		watch = *in.Watch
-	}
-	if in.DailyScan != nil {
-		daily = *in.DailyScan
-	}
-	if in.LocalMeta != nil {
-		local = *in.LocalMeta
-	}
+	watch := boolOr(in.Watch, true)
+	daily := boolOr(in.DailyScan, false)
+	local := boolOr(in.LocalMeta, true)
 	tx, err := s.Database.Write.BeginTx(ctx, nil)
 	if err != nil {
 		return Library{}, fmt.Errorf("begin create library: %w", err)
@@ -287,21 +289,14 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 	if err = s.validate(ctx, &in, &l); err != nil {
 		return Library{}, err
 	}
-	watch, daily, local := l.Watch, l.DailyScan, l.LocalMeta
-	if in.Watch != nil {
-		watch = *in.Watch
-	}
-	if in.DailyScan != nil {
-		daily = *in.DailyScan
-	}
-	if in.LocalMeta != nil {
-		local = *in.LocalMeta
-	}
+	watch := boolOr(in.Watch, l.Watch)
+	daily := boolOr(in.DailyScan, l.DailyScan)
+	local := boolOr(in.LocalMeta, l.LocalMeta)
 	scrapers, scrapersChanged := l.Scrapers, false
 	if in.Scrapers != nil && (l.Scrapers == nil || !slices.Equal(*l.Scrapers, *in.Scrapers)) {
 		scrapers, scrapersChanged = in.Scrapers, true
 	}
-	changed := strings.Join(l.Folders, "\x00") != strings.Join(in.Folders, "\x00") || local != l.LocalMeta
+	changed := !slices.Equal(l.Folders, in.Folders) || local != l.LocalMeta
 	committed := false
 	if changed && s.Scanner != nil {
 		defer s.restoreScanOnFailure(ctx, id, &committed)
@@ -328,14 +323,7 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 		return Library{}, err
 	}
 	for _, oldRoot := range l.Folders {
-		retained := false
-		for _, newRoot := range in.Folders {
-			if oldRoot == newRoot {
-				retained = true
-				break
-			}
-		}
-		if !retained {
+		if !slices.Contains(in.Folders, oldRoot) {
 			if _, err = tx.ExecContext(ctx, "DELETE FROM scan_inventory WHERE library_id=? AND root=?", id, oldRoot); err != nil {
 				return Library{}, err
 			}
@@ -349,10 +337,8 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 		if err = s.resumeScan(ctx, id); err != nil {
 			return Library{}, err
 		}
-	} else if reconfigure, ok := s.Scanner.(interface {
-		Reconfigure(context.Context, int64) error
-	}); ok {
-		if err = reconfigure.Reconfigure(ctx, id); err != nil {
+	} else if r, ok := s.Scanner.(reconfigurer); ok {
+		if err = r.Reconfigure(ctx, id); err != nil {
 			return Library{}, err
 		}
 	}
@@ -367,10 +353,8 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (Library, erro
 }
 
 func (s *Service) resumeScan(ctx context.Context, id int64) error {
-	if reconfigure, ok := s.Scanner.(interface {
-		Reconfigure(context.Context, int64) error
-	}); ok {
-		if err := reconfigure.Reconfigure(ctx, id); err != nil && ctx.Err() == nil {
+	if r, ok := s.Scanner.(reconfigurer); ok {
+		if err := r.Reconfigure(ctx, id); err != nil && ctx.Err() == nil {
 			slog.Warn("restore library watcher", "library", id, "err", err)
 		}
 	}
@@ -647,15 +631,11 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	}
 	// Keep the serialized write transaction open during cleanup so SQLite cannot
 	// reuse a removed id for a newly scanned item before its old artwork is gone.
-	for _, itemID := range itemIDs {
-		if err = s.removeGenerated("items", itemID); err != nil {
-			return err
-		}
+	if err = s.removeGenerated("items", itemIDs...); err != nil {
+		return err
 	}
-	for _, fileID := range fileIDs {
-		if err = s.removeGenerated("subtitles", fileID); err != nil {
-			return err
-		}
+	if err = s.removeGenerated("subtitles", fileIDs...); err != nil {
+		return err
 	}
 	if s.InvalidateImage != nil {
 		for source := range artSources {
@@ -690,9 +670,14 @@ func (s *Service) generatedDir(group string) (*os.Root, error) {
 	return plaindir.Child(metadata, group)
 }
 
-func (s *Service) removeGenerated(group string, id int64) error {
-	if id < 1 {
-		return errors.New("invalid generated directory id")
+func (s *Service) removeGenerated(group string, ids ...int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, id := range ids {
+		if id < 1 {
+			return errors.New("invalid generated directory id")
+		}
 	}
 	root, err := s.generatedDir(group)
 	if errors.Is(err, os.ErrNotExist) {
@@ -702,5 +687,10 @@ func (s *Service) removeGenerated(group string, id int64) error {
 		return err
 	}
 	defer root.Close()
-	return root.RemoveAll(itoa(id))
+	for _, id := range ids {
+		if err = root.RemoveAll(itoa(id)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

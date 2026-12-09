@@ -3,9 +3,11 @@ package transcode
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -288,6 +290,72 @@ func TestCuesRejectMalformedValues(t *testing.T) {
 	if got := makeTimeline(20_000, []int64{9000, 1000}); got.cued || !slices.Equal(got.atoms, []int64{0, 6000, 12_000, 18_000, 20_000}) {
 		t.Fatalf("bad cache did not fall back: %+v", got)
 	}
+}
+
+func makeMP4Box(name string, payload []byte) []byte {
+	box := make([]byte, 8+len(payload))
+	binary.BigEndian.PutUint32(box[:4], uint32(len(box)))
+	copy(box[4:8], name)
+	copy(box[8:], payload)
+	return box
+}
+
+func TestRemoteCuesForwardCustomHeaders(t *testing.T) {
+	hdlr := make([]byte, 12)
+	copy(hdlr[8:12], "vide")
+	mdhd := make([]byte, 16)
+	binary.BigEndian.PutUint32(mdhd[12:16], 1000)
+	stss := make([]byte, 16)
+	binary.BigEndian.PutUint32(stss[4:8], 2)
+	binary.BigEndian.PutUint32(stss[8:12], 1)
+	binary.BigEndian.PutUint32(stss[12:16], 61)
+	stts := make([]byte, 16)
+	binary.BigEndian.PutUint32(stts[4:8], 1)
+	binary.BigEndian.PutUint32(stts[8:12], 120)
+	binary.BigEndian.PutUint32(stts[12:16], 100)
+	stbl := makeMP4Box("stbl", bytes.Join([][]byte{makeMP4Box("stss", stss), makeMP4Box("stts", stts)}, nil))
+	minf := makeMP4Box("minf", stbl)
+	mdia := makeMP4Box("mdia", bytes.Join([][]byte{makeMP4Box("hdlr", hdlr), makeMP4Box("mdhd", mdhd), minf}, nil))
+	mp4 := makeMP4Box("moov", makeMP4Box("trak", mdia))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Token") != "secret-token" || r.Header.Get("Referer") != "https://origin.example/watch" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("Accept-Encoding") != "identity" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		http.ServeContent(w, r, "video.mp4", time.Time{}, bytes.NewReader(mp4))
+	}))
+	defer server.Close()
+
+	if cues := remoteCues(t.Context(), server.URL+"/video.mp4", "", 0); len(cues) != 0 {
+		t.Fatalf("expected unauthenticated remoteCues to fail, got %v", cues)
+	}
+	headers := "Referer: https://origin.example/watch\r\nX-Token: secret-token\r\n"
+	cues := remoteCues(t.Context(), server.URL+"/video.mp4", headers, 0)
+	if !slices.Equal(cues, []int64{0, 6000}) {
+		t.Fatalf("remoteCues with headers = %v, want [0 6000]", cues)
+	}
+}
+
+func TestServeTimeoutPrefersRecordedTranscodeFailure(t *testing.T) {
+	engine := testEngine(t)
+	job, err := engine.Configure(t.Context(), strings.Repeat("e", 32), sampleSpec("audio"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	req := httptest.NewRequest("GET", "/", nil).WithContext(expired)
+	expectCode(t, job.Serve(httptest.NewRecorder(), req, "init.mp4"), "busy")
+
+	job.mu.Lock()
+	job.err = failure(500, "transcode_failed", "media processing stopped producing segments")
+	job.mu.Unlock()
+	expectCode(t, job.Serve(httptest.NewRecorder(), req, "init.mp4"), "transcode_failed")
 }
 
 func stageAsset(t *testing.T, job *Job, name string, out io.Writer) {

@@ -29,6 +29,12 @@ var versionHintEN = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:director'?s\s*cut|
 var versionHintZH = regexp.MustCompile(`(?:未删减|无删减|导演剪辑|蓝光|原盘|杜比视界|高码|中字|双语|无水印|国语|粤语|\S版$)`)
 var acronymRE = regexp.MustCompile(`(?:[A-Za-z]\.){2,}`)
 var decimalRE = regexp.MustCompile(`[0-9]+\.[0-9]+`)
+var bracketGroupRE = regexp.MustCompile(`\[([^\]]+)\]`)
+var animeDashEpisodeRE = regexp.MustCompile(` - ([0-9]{1,3})(?:\s+\[|$)`)
+
+var chineseDigits = map[rune]int{
+	'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
+}
 
 func wordSet(s string) map[string]bool {
 	m := map[string]bool{}
@@ -59,7 +65,7 @@ func IsImage(path string) bool { return imageExtensions[ext(path)] }
 // IgnoreDirectory skips hidden, system, optical-disc and bonus directories.
 func IgnoreDirectory(name string) bool {
 	n := strings.ToLower(name)
-	return strings.HasPrefix(n, ".") || ignoredDirectories[n] || n == "system volume information" || n == "behind the scenes" || n == "deleted scenes" || n == "theme-music"
+	return strings.HasPrefix(n, ".") || ignoredDirectories[n] || n == "system volume information" || n == "behind the scenes" || n == "deleted scenes"
 }
 
 // IgnoreFile suppresses unfinished, empty or bonus video entries.
@@ -282,39 +288,65 @@ func NormalizeTitle(s string) string {
 
 func chineseNumber(s string) int {
 	s = strings.ReplaceAll(s, " ", "")
-	if n, e := strconv.Atoi(s); e == nil {
+	if s == "" {
+		return -1
+	}
+	if n, err := strconv.Atoi(s); err == nil {
 		return n
 	}
-	nums := map[rune]int{'零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
-	r := []rune(s)
-	if len(r) == 1 {
-		if r[0] == '十' {
-			return 10
-		}
-		if n, ok := nums[r[0]]; ok {
-			return n
+	if s == "零" || s == "〇" {
+		return 0
+	}
+	total, lastUnit, pending := 0, 1000, -1
+	sawZero := false
+	for _, r := range s {
+		switch r {
+		case '零', '〇':
+			if total == 0 || lastUnit != 100 || pending >= 0 || sawZero {
+				return -1
+			}
+			sawZero = true
+		case '百', '十':
+			unit := 10
+			if r == '百' {
+				unit = 100
+			}
+			if unit >= lastUnit || sawZero {
+				return -1
+			}
+			if pending < 0 {
+				if unit != 10 {
+					return -1
+				}
+				pending = 1
+			}
+			total += pending * unit
+			lastUnit, pending = unit, -1
+		default:
+			d, ok := chineseDigits[r]
+			if !ok || pending >= 0 {
+				return -1
+			}
+			pending = d
 		}
 	}
-	p := strings.IndexRune(s, '十')
-	if p >= 0 {
-		a, b := strings.Split(s, "十")[0], strings.Split(s, "十")[1]
-		t := 1
-		u := 0
-		if a != "" {
-			t = chineseNumber(a)
-		}
-		if b != "" {
-			u = chineseNumber(b)
-		}
-		if t >= 1 && t <= 2 && u >= 0 && u <= 9 {
-			return t*10 + u
+	if sawZero && pending < 0 {
+		return -1
+	}
+	if pending >= 0 {
+		if lastUnit == 100 && !sawZero {
+			total += pending * 10
+		} else {
+			total += pending
 		}
 	}
-	return -1
+	return total
 }
 
+const chineseNumPattern = `[0-9零〇一二两三四五六七八九十百 ]+`
+
 var seasonRE = regexp.MustCompile(`(?i)(?:season\s*|series\s*|\bs)([0-9]{1,3})\s*$`)
-var seasonChineseRE = regexp.MustCompile(`第\s*([0-9零〇一二两三四五六七八九十 ]+)\s*季\s*$`)
+var seasonChineseRE = regexp.MustCompile(`第\s*(` + chineseNumPattern + `)\s*季\s*$`)
 
 // ParseSeason returns -1 when a folder has no recognized season suffix.
 func ParseSeason(name string) int {
@@ -346,12 +378,16 @@ type Episode struct {
 var episodeREs = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)s([0-9]{1,3})e([0-9]{1,3})((?:-?e?[0-9]{1,3})*)`),
 	regexp.MustCompile(`(?i)([0-9]{1,3})x([0-9]{1,3})(?:-([0-9]{1,3}))?`),
-	regexp.MustCompile(`第\s*([0-9零〇一二两三四五六七八九十 ]+)\s*季\s*第\s*([0-9零〇一二两三四五六七八九十 ]+)\s*[集话回]`),
-	regexp.MustCompile(`第\s*([0-9零〇一二两三四五六七八九十 ]+)\s*[集话回]`),
+	regexp.MustCompile(`第\s*(` + chineseNumPattern + `)\s*季\s*第\s*(` + chineseNumPattern + `)\s*[集话回]`),
+	regexp.MustCompile(`第\s*(` + chineseNumPattern + `)\s*[集话回]`),
 	regexp.MustCompile(`(?i)(?:episode\s*|ep\.?\s*|\be)([0-9]{1,3})`),
 	regexp.MustCompile(`\[([0-9]{1,3})\]`),
 	regexp.MustCompile(`^([0-9]{1,3})(?:\s*-\s*|\.\s*|\s+|$)`),
 	regexp.MustCompile(` - ([0-9]{1,3})(?:\s*-\s*|\s+|$)`),
+}
+
+func isIgnoredEpisodeNumber(n int) bool {
+	return n == 720 || n == 480 || n == 264 || n == 265
 }
 
 // ParseEpisode applies the documented patterns in priority order.
@@ -382,7 +418,7 @@ func ParseEpisode(input string) Episode {
 			if number <= 0 {
 				continue
 			}
-			if idx >= 5 && (number == 720 || number == 480 || number == 264 || number == 265) {
+			if idx >= 5 && isIgnoredEpisodeNumber(number) {
 				continue
 			}
 			e.Season = season
@@ -394,7 +430,7 @@ func ParseEpisode(input string) Episode {
 			after := s[m[1]:]
 			e.ShowTitle = titleText(before)
 			if idx == 5 {
-				groups := regexp.MustCompile(`\[([^\]]+)\]`).FindAllStringSubmatch(before, -1)
+				groups := bracketGroupRE.FindAllStringSubmatch(before, -1)
 				if len(groups) > 1 {
 					e.ShowTitle = groups[len(groups)-1][1]
 				}
@@ -404,14 +440,29 @@ func ParseEpisode(input string) Episode {
 		}
 	}
 	// Animation releases often have a numeric dash before technical brackets.
-	if m := regexp.MustCompile(` - ([0-9]{1,3})(?:\s+\[|$)`).FindStringSubmatchIndex(s); m != nil {
+	if m := animeDashEpisodeRE.FindStringSubmatchIndex(s); m != nil {
 		n, _ := strconv.Atoi(s[m[2]:m[3]])
-		if n > 0 && n != 720 && n != 480 && n != 264 && n != 265 {
+		if n > 0 && !isIgnoredEpisodeNumber(n) {
 			e.Number = n
 			e.ShowTitle = titleText(s[:m[0]])
 		}
 	}
 	return e
+}
+
+func isAbsolutePath(path string) bool {
+	return filepath.IsAbs(path) || strings.HasPrefix(path, "/") || windowsAbsoluteRE.MatchString(path) || strings.HasPrefix(path, `\\`)
+}
+
+func fileURLPath(u *url.URL) string {
+	p := u.Path
+	if u.Host != "" && u.Host != "localhost" {
+		p = "//" + u.Host + p
+	}
+	if len(p) > 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return p
 }
 
 // ParseSTRM extracts the first effective UTF-8 line without contacting its target.
@@ -425,23 +476,16 @@ func ParseSTRM(data []byte) (string, string, error) {
 		if target == "" || strings.HasPrefix(target, "#") {
 			continue
 		}
-		if filepath.IsAbs(target) || strings.HasPrefix(target, "/") || windowsAbsoluteRE.MatchString(target) || strings.HasPrefix(target, `\\`) {
+		if isAbsolutePath(target) {
 			return target, "local", nil
 		}
 		u, err := url.Parse(target)
 		if err != nil {
 			return "", "", fmt.Errorf("parse STRM target: %w", err)
 		}
-		scheme := strings.ToLower(u.Scheme)
-		switch scheme {
+		switch strings.ToLower(u.Scheme) {
 		case "file":
-			p := u.Path
-			if u.Host != "" && u.Host != "localhost" {
-				p = "//" + u.Host + p
-			}
-			if len(p) > 3 && p[0] == '/' && p[2] == ':' {
-				p = p[1:]
-			}
+			p := fileURLPath(u)
 			if p == "" {
 				return "", "", fmt.Errorf("empty file target")
 			}
