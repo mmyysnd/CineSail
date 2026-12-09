@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/mmyysnd/CineSail/internal/db"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mmyysnd/CineSail/internal/db"
 )
 
 // onlineWindow：登录会话在这段时间内有过请求的账户算作"在线"（会话的最近使用时间最多每 5 分钟写一次）。

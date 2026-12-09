@@ -435,11 +435,11 @@ async function saveOrder(previous: PluginInfo[]) {
         </div>
       </div>
 
-      <Banner v-if="problem" class="s12" tone="bad">{{ problem }}</Banner>
+      <Banner v-if="problem" tone="bad">{{ problem }}</Banner>
 
       <label
         ref="drop"
-        class="mod s12 drop"
+        class="mod drop"
         :class="{ busy: !!uploading, pulse: pulse || over }"
         :style="{ '--i': items.length }"
         @dragenter.prevent="over = true"
