@@ -85,13 +85,13 @@ Official targets: **Linux x86-64 (amd64) and ARM64**. **Docker Compose** is reco
 
 ### Option 1: Docker Compose (Recommended)
 
-Requires Docker Engine (Linux containers) and Docker Compose v2. Public images are published on [GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail) and default to the latest stable release, `ghcr.io/mmyysnd/cinesail:latest` (to pin [v0.2.1](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.1), use `ghcr.io/mmyysnd/cinesail:0.2.1`).
+Requires Docker Engine (Linux containers) and Docker Compose v2. Public images are published on [GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail) and default to the latest stable release, `ghcr.io/mmyysnd/cinesail:latest` (to pin [v0.2.2](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.2), use `ghcr.io/mmyysnd/cinesail:0.2.2`).
 
-1. Create a dedicated directory and download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.1/deploy/docker-compose.yml):
+1. Create a dedicated directory and download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.2/deploy/docker-compose.yml):
 
 ```bash
 mkdir -p /opt/cinesail && cd /opt/cinesail
-curl -fsSLO https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.1/deploy/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.2/deploy/docker-compose.yml
 ```
 
 2. Create a `.env` file beside it, replacing `/path/to/media` with the absolute path to an **existing** media folder on the host:
@@ -108,7 +108,7 @@ CINESAIL_DATA_DIR=/opt/cinesail/data
 | --- | --- | --- |
 | `CINESAIL_BIND` | `0.0.0.0` | Set to `127.0.0.1` for local reverse proxy or SSH tunnel access only |
 | `CINESAIL_PORT` | `7245` | Host port exposed by Docker (for example `8080`) |
-| `CINESAIL_IMAGE` | `ghcr.io/mmyysnd/cinesail:latest` | Set to `ghcr.io/mmyysnd/cinesail:0.2.1` to pin a release |
+| `CINESAIL_IMAGE` | `ghcr.io/mmyysnd/cinesail:latest` | Set to `ghcr.io/mmyysnd/cinesail:0.2.2` to pin a release |
 | `TZ` | `Asia/Shanghai` | Server time zone used for scheduled scans and backups |
 
 </details>
@@ -173,13 +173,13 @@ Environment config lives in `/etc/cinesail/cinesail.env`. Check status with `sys
 - **Build and install as a systemd service**: download `cinesail-install.sh` above, then run:
 
 ```bash
-sudo bash cinesail-install.sh --version 0.2.1 --from-source
+sudo bash cinesail-install.sh --version 0.2.2 --from-source
 ```
 
-- **Build your own Docker image**: from the root of the [v0.2.1 source tree](https://github.com/mmyysnd/CineSail/tree/v0.2.1), run:
+- **Build your own Docker image**: from the root of the [v0.2.2 source tree](https://github.com/mmyysnd/CineSail/tree/v0.2.2), run:
 
 ```bash
-docker build --build-arg VERSION=0.2.1 -t cinesail:local .
+docker build --build-arg VERSION=0.2.2 -t cinesail:local .
 ```
 
 For Docker Run, replace the image name with `cinesail:local`. For Compose, add `CINESAIL_IMAGE=cinesail:local` to `.env` and run `docker compose up -d --pull never`.
@@ -191,7 +191,7 @@ For Docker Run, replace the image name with `cinesail:local`. For Compose, add `
 ## Getting Started
 
 1. **Finish the setup wizard**: Open the site, pick your language and theme, and create your administrator account (there are no preset credentials).
-2. **Add media categories**: Each category uses one content kind (movies, series, or videos). Add your first category in the wizard or skip it for later. Docker deployments use container paths (e.g. `/media/Movies`); systemd installations use real host paths.
+2. **Add media libraries**: Each library uses one content kind (movies, series, or videos). Add your first library in the wizard or skip it for later. Docker deployments use container paths (e.g. `/media/Movies`); systemd installations use real host paths.
 3. **Access the admin console**: The public site intentionally exposes no admin link. Navigate directly to `/console` and sign in as an administrator to manage libraries, users, transcoding, plugins, and settings.
 
 ### Media Organization
@@ -238,7 +238,7 @@ video.example.com {
 **Nginx**: Start from [deploy/nginx.conf.example](deploy/nginx.conf.example) and substitute your domain and certificate paths (stream buffering is already disabled and long timeouts are configured).
 
 > [!NOTE]
-> Serve CineSail at the root of a domain or subdomain (such as `https://video.example.com`); subpaths like `/cinesail/` are not supported. Afterward, verify that **Settings → Network** reports your real client IP and `https`. If the proxy runs on another host, add only that proxy's IP under Trusted Proxies.
+> Serve CineSail at the root of a domain or subdomain (such as `https://video.example.com`); subpaths like `/cinesail/` are not supported. Afterward, verify that **Settings → Network** reports your real client IP and `https`. If the proxy runs on another host, add only that proxy's IP under **Trusted reverse proxies**.
 
 ---
 
@@ -293,7 +293,7 @@ sudo systemctl start cinesail
 
 CineSail ships with **no preinstalled plugins**. Upload, configure, and enable trusted plugins in `/console` whenever you want to extend the core experience:
 
-- **Metadata & Artwork**: filename analysis overrides, online metadata scraping, and posters/backdrops (configurable and orderable per movie/series category)
+- **Metadata & Artwork**: filename analysis overrides, online metadata scraping, and posters/backdrops (configurable and orderable per movie/series library)
 - **Playback & Subtitles**: custom `.strm` link resolvers, online subtitle search and download, and custom player UI controls
 - **Automation**: plugin-managed scheduled background tasks
 
@@ -331,21 +331,21 @@ Both configurations are included as commented examples in [deploy/docker-compose
 <details>
 <summary><strong>Nothing appeared after scanning?</strong></summary>
 
-Verify the category kind, directory path (Docker requires container paths), read/traverse permissions, and that media files are non-empty. Series episodes need markers such as `S01E01`, and folders containing `.nomedia` or `.ignore` are skipped. Run a manual scan on the category in `/console` and review its messages.
+Verify the library kind, directory path (Docker requires container paths), read/traverse permissions, and that media files are non-empty. Series episodes need markers such as `S01E01`, and folders containing `.nomedia` or `.ignore` are skipped. Run a manual scan on the library in `/console` and review its messages.
 
 </details>
 
 <details>
 <summary><strong>Remote <code>.strm</code> video won't play?</strong></summary>
 
-Ensure the `.strm` URL has not expired and serves a playable media stream rather than a web page. For direct browser playback, the origin must allow browser access and HTTPS pages cannot load HTTP sources blocked by mixed-content rules. To relay streams through CineSail, enable the user's **Remote media proxy** permission and confirm the server can reach the source.
+Ensure the `.strm` URL has not expired and serves a playable media stream rather than a web page. For direct browser playback, the origin must allow browser access and HTTPS pages cannot load HTTP sources blocked by mixed-content rules. To relay streams through CineSail, enable the user's **Proxy remote media** permission and confirm the server can reach the source.
 
 </details>
 
 <details>
 <summary><strong>New files aren't appearing automatically, or Linux reports exhausted file watches?</strong></summary>
 
-NFS, SMB, and cloud mounts rarely emit filesystem change events—enable **daily scheduled scans** on those categories. If Linux reports an exhausted watch limit, check `sysctl fs.inotify.max_user_watches` on the host; raise it only if it is currently below `524288` (never lower a higher existing limit):
+NFS, SMB, and cloud mounts rarely emit filesystem change events—enable **daily scheduled scans** on those libraries. If Linux reports an exhausted watch limit, check `sysctl fs.inotify.max_user_watches` on the host; raise it only if it is currently below `524288` (never lower a higher existing limit):
 
 ```bash
 echo 'fs.inotify.max_user_watches=524288' | sudo tee /etc/sysctl.d/99-cinesail.conf

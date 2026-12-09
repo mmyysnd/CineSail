@@ -85,13 +85,13 @@
 
 ### 方式一：Docker Compose（推荐）
 
-需要 Docker Engine（Linux 容器）与 Docker Compose v2。公开镜像托管于 [GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail)，默认拉取最新稳定版 `ghcr.io/mmyysnd/cinesail:latest`（如需锁定 [v0.2.1](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.1)，使用 `ghcr.io/mmyysnd/cinesail:0.2.1`）。
+需要 Docker Engine（Linux 容器）与 Docker Compose v2。公开镜像托管于 [GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail)，默认拉取最新稳定版 `ghcr.io/mmyysnd/cinesail:latest`（如需锁定 [v0.2.2](https://github.com/mmyysnd/CineSail/releases/tag/v0.2.2)，使用 `ghcr.io/mmyysnd/cinesail:0.2.2`）。
 
-1. 新建专用目录并下载 [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.1/deploy/docker-compose.yml)：
+1. 新建专用目录并下载 [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.2/deploy/docker-compose.yml)：
 
 ```bash
 mkdir -p /opt/cinesail && cd /opt/cinesail
-curl -fsSLO https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.1/deploy/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/mmyysnd/CineSail/v0.2.2/deploy/docker-compose.yml
 ```
 
 2. 在同一目录创建 `.env`，将 `/path/to/media` 替换为**服务器上已经存在**的影片目录绝对路径：
@@ -108,7 +108,7 @@ CINESAIL_DATA_DIR=/opt/cinesail/data
 | --- | --- | --- |
 | `CINESAIL_BIND` | `0.0.0.0` | 仅限本机代理或 SSH 隧道访问时设为 `127.0.0.1` |
 | `CINESAIL_PORT` | `7245` | 宿主机对外访问端口（如 `8080`） |
-| `CINESAIL_IMAGE` | `ghcr.io/mmyysnd/cinesail:latest` | 固定版本时设为 `ghcr.io/mmyysnd/cinesail:0.2.1` |
+| `CINESAIL_IMAGE` | `ghcr.io/mmyysnd/cinesail:latest` | 固定版本时设为 `ghcr.io/mmyysnd/cinesail:0.2.2` |
 | `TZ` | `Asia/Shanghai` | 服务器时区，决定定时扫描与备份的执行时间 |
 
 </details>
@@ -173,13 +173,13 @@ curl -fsSLo cinesail-install.sh https://raw.githubusercontent.com/mmyysnd/CineSa
 - **通过安装脚本编译安装为服务**：下载上述 `cinesail-install.sh` 后运行：
 
 ```bash
-sudo bash cinesail-install.sh --version 0.2.1 --from-source
+sudo bash cinesail-install.sh --version 0.2.2 --from-source
 ```
 
-- **自行构建本地 Docker 镜像**：进入 [v0.2.1 源码](https://github.com/mmyysnd/CineSail/tree/v0.2.1) 根目录执行：
+- **自行构建本地 Docker 镜像**：进入 [v0.2.2 源码](https://github.com/mmyysnd/CineSail/tree/v0.2.2) 根目录执行：
 
 ```bash
-docker build --build-arg VERSION=0.2.1 -t cinesail:local .
+docker build --build-arg VERSION=0.2.2 -t cinesail:local .
 ```
 
 使用 Docker Run 时将镜像名替换为 `cinesail:local`；使用 Compose 时在 `.env` 中加入 `CINESAIL_IMAGE=cinesail:local`，随后执行 `docker compose up -d --pull never`。
