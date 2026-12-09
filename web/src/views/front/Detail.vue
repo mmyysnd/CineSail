@@ -163,11 +163,13 @@ watch(
 )
 
 async function loadEpisodes(number: number) {
-  if (episodesBySeason.has(number)) return
   episodeRequest?.abort()
+  episodeRequest = undefined
+  episodesFailed.value = false
+  episodesBusy.value = false
+  if (episodesBySeason.has(number)) return
   const current = new AbortController()
   episodeRequest = current
-  episodesFailed.value = false
   episodesBusy.value = true
   try {
     const list = await fetchEpisodes(id, number, current.signal)
@@ -225,9 +227,8 @@ const playTo = computed(() => {
   return { path: `/play/${target.itemId}`, query: Object.keys(query).length ? query : undefined }
 })
 const playLabel = computed(() => {
-  const target = resume.value
-  const code = /^S(d+) E(d+)$/.exec(target?.label ?? '')
   if (!resuming.value) return t('act.play')
+  const code = /^S(\d+) E(\d+)$/.exec(resume.value?.label ?? '')
   return code ? t('act.resumeEp', { s: code[1]!, e: code[2]! }) : t('act.resume')
 })
 const minutesLeft = computed(() => {
@@ -241,7 +242,10 @@ async function onPlayed() {
   const target = item.value
   if (!target) return
   const now = await togglePlayed(target)
-  if (now === null || target.type !== 'series') return
+  if (now === null) return
+  if (target.user) target.user.positionMs = 0
+  if (target.resume) target.resume.positionMs = 0
+  if (target.type !== 'series') return
   // 把剧集标成已看或未看，作用于它的全部分集。
   for (const list of episodesBySeason.values()) {
     for (const episode of list) {
@@ -250,10 +254,6 @@ async function onPlayed() {
       episode.user.positionMs = 0
     }
   }
-}
-
-function retry() {
-  void load()
 }
 
 // 网络恢复后，把没加载出来的部分重新取一次。
@@ -279,7 +279,7 @@ onBeforeUnmount(() => {
   <NotFound v-if="missing" />
 
   <div v-else-if="failure" class="page">
-    <ErrorState :busy="loading" @retry="retry" />
+    <ErrorState :busy="loading" @retry="load" />
   </div>
 
   <!-- 加载中：与最终布局同形的骨架——海报、标题、几行文字、按钮。 -->
@@ -337,7 +337,7 @@ onBeforeUnmount(() => {
           <Btn v-if="playTo" variant="solid" size="lg" icon="play" :icon-size="20" :to="playTo">
             {{ playLabel }}
           </Btn>
-          <FavButton v-if="auth.user" :item="item" />
+          <FavButton :item="item" />
           <IconBtn
             v-if="item.user"
             icon="check"

@@ -130,7 +130,7 @@ const sessionPresets = computed(() =>
 const retentionPresets = computed(() =>
   [0, 365, 180, 90].map((n) => ({
     value: n,
-    label: n === 0 ? t('c.set.forever') : n === 365 ? t('c.set.year') : t('c.set.days', { n }),
+    label: { 0: t('c.set.forever'), 365: t('c.set.year') }[n] ?? t('c.set.days', { n }),
   })),
 )
 
@@ -202,13 +202,7 @@ async function check() {
     const result = await checkUpdate()
     about.value = { ...about.value, update: result }
     now.value = Date.now()
-    toast(
-      result.hasUpdate
-        ? t('c.set.update.available', { version: result.latest })
-        : result.latest
-          ? t('c.set.update.latest')
-          : t('c.set.update.none'),
-    )
+    toast(updateTitle.value)
   } catch (reason) {
     toast(errorText(reason), 'warn')
   } finally {
@@ -304,7 +298,7 @@ async function check() {
         </header>
         <div class="two">
           <Field v-slot="attrs" :label="t('c.set.port')" :hint="t('c.set.deployOnly')">
-            <input class="input mono" v-bind="attrs" :value="info.port" readonly />
+            <input class="input mono" :aria-describedby="attrs.describedby" :value="info.port" readonly />
           </Field>
           <Field
             v-slot="attrs"
@@ -327,8 +321,8 @@ async function check() {
           <input
             v-model="proxyText"
             class="input mono"
-            v-bind="attrs"
-            :aria-invalid="fieldErrors['network.trusted_proxies'] ? true : undefined"
+            :aria-describedby="attrs.describedby"
+            :aria-invalid="attrs.invalid || undefined"
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
@@ -374,8 +368,8 @@ async function check() {
               v-model="draft['backup.time']"
               class="input"
               type="time"
-              v-bind="attrs"
-              :aria-invalid="fieldErrors['backup.time'] ? true : undefined"
+              :aria-describedby="attrs.describedby"
+              :aria-invalid="attrs.invalid || undefined"
               :disabled="!draft['backup.enabled']"
               @input="delete fieldErrors['backup.time']"
             />
@@ -404,8 +398,8 @@ async function check() {
               v-model="draft['scan.daily_time']"
               class="input"
               type="time"
-              v-bind="attrs"
-              :aria-invalid="fieldErrors['scan.daily_time'] ? true : undefined"
+              :aria-describedby="attrs.describedby"
+              :aria-invalid="attrs.invalid || undefined"
               @input="delete fieldErrors['scan.daily_time']"
             />
           </Field>

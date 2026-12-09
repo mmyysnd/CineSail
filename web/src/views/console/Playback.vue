@@ -100,7 +100,7 @@ const maxVideoPresets = computed(() =>
 
 function watchDetection(left = DETECT_POLLS) {
   clearTimeout(detectTimer)
-  if (!info.value || info.value.hardware.ready || left <= 0) return
+  if (controller.signal.aborted || !info.value || info.value.hardware.ready || left <= 0) return
   detectTimer = setTimeout(async () => {
     try {
       info.value = (await fetchSettings(controller.signal)).info
@@ -155,7 +155,7 @@ const hardwareNote = computed<{ text: string; warn: boolean }>(() => {
         </p>
         <div class="two">
           <Field v-slot="attrs" :label="t('c.set.cacheDir')" :hint="t('c.set.deployOnly')">
-            <input class="input mono" v-bind="attrs" :value="info.cacheDir" readonly />
+            <input class="input mono" :aria-describedby="attrs.describedby" :value="info.cacheDir" readonly />
           </Field>
           <Field
             v-slot="attrs"

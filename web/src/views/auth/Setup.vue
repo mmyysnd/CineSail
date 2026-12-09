@@ -28,6 +28,12 @@ const error = ref('')
 const browserOpen = ref(false)
 const skipped = ref(false)
 const setupCreated = ref(false)
+const locked = computed(() => busy.value || setupCreated.value)
+const submitLabel = computed(() => {
+  if (setupCreated.value) return t('act.retry')
+  if (step.value === 3) return t('setup.finish')
+  return t('act.next')
+})
 const values = reactive({
   username: 'admin',
   password: '',
@@ -99,10 +105,13 @@ for (const name of fieldNames)
       if (fields[name]) fields[name] = fieldError(name)
     },
   )
+function focusInvalid() {
+  void nextTick(() => pane.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+}
 function validate(names: FieldName[]): boolean {
   for (const name of names) fields[name] = fieldError(name)
   if (!names.some((name) => fields[name])) return true
-  void nextTick(() => pane.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+  focusInvalid()
   return false
 }
 
@@ -110,6 +119,30 @@ function selectFolder(path: string) {
   values.path = path
   fields.path = ''
 }
+
+async function checkLibraryPath(): Promise<boolean> {
+  busy.value = true
+  try {
+    const checked = await post<PathCheck>(
+      '/api/setup/check-path',
+      { path: values.path.trim() },
+      controller.signal,
+    )
+    if (!checked.exists || !checked.isDir || !checked.readable) {
+      fields.path = t('fields.path')
+      focusInvalid()
+      return false
+    }
+    skipped.value = false
+    return true
+  } catch (reason) {
+    if (!controller.signal.aborted) error.value = errorText(reason)
+    return false
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submit() {
   if (busy.value) return
   error.value = ''
@@ -117,25 +150,7 @@ async function submit() {
   if (step.value === 1 && !validate(['username', 'password', 'confirm'])) return
   if (step.value === 2) {
     if (!validate(['name', 'path'])) return
-    busy.value = true
-    try {
-      const checked = await post<PathCheck>(
-        '/api/setup/check-path',
-        { path: values.path.trim() },
-        controller.signal,
-      )
-      if (!checked.exists || !checked.isDir || !checked.readable) {
-        fields.path = t('fields.path')
-        void nextTick(() => pane.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
-        return
-      }
-      skipped.value = false
-    } catch (reason) {
-      if (!controller.signal.aborted) error.value = errorText(reason)
-      return
-    } finally {
-      busy.value = false
-    }
+    if (!(await checkLibraryPath())) return
   }
   if (step.value < 3) {
     await go(step.value + 1)
@@ -176,14 +191,18 @@ async function submit() {
         return
       }
       for (const [key, code] of Object.entries(reason.fields)) {
-        if (key.startsWith('admin.')) {
+        if (key === 'admin.username') {
           step.value = 1
-          fields[key.endsWith('username') ? 'username' : 'password'] =
-            code === 'invalid' ? t('fields.username') : t('fields.password')
+          fields.username = t('fields.username')
+        } else if (key === 'admin.password') {
+          step.value = 1
+          fields.password = t('fields.password')
+        } else if (key === 'library.name') {
+          step.value = 2
+          fields.name = t('fields.libraryName')
         } else if (key.startsWith('library.')) {
           step.value = 2
-          fields[key.endsWith('name') ? 'name' : 'path'] =
-            code === 'overlaps_data' ? t('fields.overlapsData') : t('fields.path')
+          fields.path = code === 'overlaps_data' ? t('fields.overlapsData') : t('fields.path')
         }
       }
     }
@@ -259,14 +278,14 @@ async function skip() {
               autocomplete="username"
               autocapitalize="none"
               maxlength="32"
-              :disabled="busy || setupCreated"
+              :disabled="locked"
               @blur="touch('username')"
           /></Field>
           <PasswordField
             v-model="values.password"
             :label="t('f.password')"
             :error="fields.password"
-            :disabled="busy || setupCreated"
+            :disabled="locked"
             @blur="touch('password')"
           />
           <Field v-slot="attrs" :label="t('f.password2')" :error="fields.confirm"
@@ -277,7 +296,7 @@ async function skip() {
               autocomplete="new-password"
               :placeholder="t('setup.pw2Ph')"
               maxlength="256"
-              :disabled="busy || setupCreated"
+              :disabled="locked"
               @blur="touch('confirm')"
           /></Field>
         </template>
@@ -289,7 +308,7 @@ async function skip() {
               v-model="values.name"
               v-bind="attrs"
               maxlength="80"
-              :disabled="busy || setupCreated"
+              :disabled="locked"
               @blur="touch('name')"
           /></Field>
           <div class="field">
@@ -297,7 +316,7 @@ async function skip() {
               v-model="values.kind"
               :label="t('f.kind')"
               :options="kindOptions"
-              :disabled="busy || setupCreated"
+              :disabled="locked"
             />
           </div>
           <Field v-slot="attrs" :label="t('f.folder')" :hint="t('setup.pathHint')" :error="fields.path">
@@ -309,11 +328,11 @@ async function skip() {
                 class="mono"
                 autocomplete="off"
                 maxlength="4096"
-                :disabled="busy || setupCreated"
+                :disabled="locked"
               /><Btn
                 icon="folder"
                 :aria-label="t('setup.browse')"
-                :disabled="busy || setupCreated"
+                :disabled="locked"
                 @click="browserOpen = true"
                 >{{ t('setup.pick') }}</Btn
               >
@@ -329,7 +348,7 @@ async function skip() {
                 t(values.guest ? 'setup.guestSwD' : 'setup.guestOff')
               }}</span>
             </div>
-            <Switch v-model="values.guest" :label="t('setup.guestSw')" :disabled="busy || setupCreated" />
+            <Switch v-model="values.guest" :label="t('setup.guestSw')" :disabled="locked" />
           </div>
           <div class="sum">
             <div>
@@ -357,17 +376,15 @@ async function skip() {
         </div>
       </div>
       <div v-if="step < 4" class="auth-foot">
-        <Btn v-if="step && !setupCreated" :disabled="busy || setupCreated" @click="go(step - 1)">{{
+        <Btn v-if="step && !setupCreated" :disabled="locked" @click="go(step - 1)">{{
           t('act.back')
         }}</Btn><span class="grow" /><Btn
           v-if="step === 2"
           variant="ghost"
-          :disabled="busy || setupCreated"
+          :disabled="locked"
           @click="skip"
           >{{ t('setup.skip') }}</Btn
-        ><Btn type="submit" variant="solid" :busy="busy">{{
-          setupCreated ? t('act.retry') : step === 3 ? t('setup.finish') : t('act.next')
-        }}</Btn>
+        ><Btn type="submit" variant="solid" :busy="busy">{{ submitLabel }}</Btn>
       </div>
     </form>
     <FolderBrowser v-model:open="browserOpen" @select="selectFolder" />

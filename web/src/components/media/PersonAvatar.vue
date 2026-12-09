@@ -14,8 +14,14 @@ const props = withDefaults(
   { size: 44 },
 )
 
+const img = ref<HTMLImageElement | null>(null)
 const loaded = ref(false)
 const failed = ref(false)
+const hue = computed(() => nameHue(props.name))
+// 按两倍像素密度取图，够用又不浪费。
+const url = computed(() => (props.src ? sized(props.src, 320) : undefined))
+const set = computed(() => (props.src ? imageSet(props.src, 320) : undefined))
+
 watch(
   () => props.src,
   () => {
@@ -24,10 +30,10 @@ watch(
   },
 )
 
-const hue = computed(() => nameHue(props.name))
-// 按两倍像素密度取图，够用又不浪费。
-const url = computed(() => (props.src ? sized(props.src, 320) : undefined))
-const set = computed(() => (props.src ? imageSet(props.src, 320) : undefined))
+// 图片已在缓存里时，load 事件可能早于监听绑定就触发了（包括首次挂载与从无图切到有图）。
+watch(img, (el) => {
+  if (el?.complete && el.naturalWidth > 0) loaded.value = true
+})
 </script>
 
 <template>
@@ -36,6 +42,7 @@ const set = computed(() => (props.src ? imageSet(props.src, 320) : undefined))
     {{ personInitial(name) }}
     <img
       v-if="url && !failed"
+      ref="img"
       :src="url"
       :srcset="set"
       :sizes="set ? `${size}px` : undefined"

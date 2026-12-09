@@ -20,7 +20,7 @@ import { watchForSource } from '@/components/player/sourceRecovery'
 import type { PlayerSource, StreamFailure } from '@/components/player/stream'
 import { useCapabilities } from '@/composables/useCapabilities'
 import { useOnline } from '@/composables/useOnline'
-import { t } from '@/i18n'
+import { t, type MessageKey } from '@/i18n'
 import { loadPlugins } from '@/plugins-host'
 import { useHomeStore } from '@/stores/home'
 import { usePrefsStore } from '@/stores/prefs'
@@ -87,11 +87,11 @@ function queryNumber(name: string): number | undefined {
   return typeof text === 'string' && /^\d+$/.test(text) ? Number(text) : undefined
 }
 
-const shownItem = computed(() => (info.value ?? last.value)?.item)
 const displayInfo = computed(() => info.value ?? last.value)
+const shownItem = computed(() => displayInfo.value?.item)
 const title = computed(() => shownItem.value?.title ?? '')
 const subtitleLine = computed(() => {
-  const current = info.value ?? last.value
+  const current = displayInfo.value
   if (!current) return ''
   if (current.item.subtitle) return current.item.subtitle
   const parts = [current.item.year, current.durationMs ? formatDuration(current.durationMs) : undefined]
@@ -170,7 +170,9 @@ async function start(options: StartOptions = {}): Promise<boolean> {
     fail('not_found')
     return false
   }
-  const requestedSubtitle = options.restore ? undefined : parseSubtitleQuery(route.query.sub)
+  const requestedSubtitle =
+    options.restore && savedChoice.subtitle ? undefined : parseSubtitleQuery(route.query.sub)
+  const startQuery = queryNumber('t')
   try {
     const result = await startPlayback(
       {
@@ -178,7 +180,7 @@ async function start(options: StartOptions = {}): Promise<boolean> {
         versionId: queryNumber('v'),
         subtitle: requestedSubtitle,
         ...(options.restore ? savedChoice : {}),
-        startMs: options.startMs ?? (queryNumber('t') === undefined ? undefined : queryNumber('t')! * 1000),
+        startMs: options.startMs ?? (startQuery === undefined ? undefined : startQuery * 1000),
         prefs: { audioLang: prefs.audioLang, subtitleLang: prefs.subtitleLang, quality: prefs.quality },
         caps: await useCapabilities(),
       },
@@ -329,6 +331,13 @@ function playNext() {
   if (next) void router.replace(`/play/${next.itemId}`)
 }
 
+function switchNoticeKey(choice: PlaybackChoice): MessageKey {
+  if (choice.quality) return 'pl.transcoding'
+  if (choice.versionId) return 'pl.switchVersion'
+  if (choice.subtitle) return 'pl.switchSubtitle'
+  return 'pl.switchAudio'
+}
+
 async function choose(choice: PlaybackChoice) {
   const current = info.value
   if (!current || switching) return
@@ -348,18 +357,7 @@ async function choose(choice: PlaybackChoice) {
   const operation = request
   const paused = !changingSource && (player.value?.paused() ?? false)
   const position = positionMs()
-  if (!choice.failedMode)
-    player.value?.notice(
-      t(
-        choice.quality
-          ? 'pl.transcoding'
-          : choice.versionId
-            ? 'pl.switchVersion'
-            : choice.subtitle
-              ? 'pl.switchSubtitle'
-              : 'pl.switchAudio',
-      ),
-    )
+  if (!choice.failedMode) player.value?.notice(t(switchNoticeKey(choice)))
   try {
     const result = await switchPlayback(
       current.sessionId,
@@ -463,7 +461,7 @@ function syncSourceCheck() {
 watch([errorCode, online, itemId], syncSourceCheck, { flush: 'sync' })
 
 watch(online, (now) => {
-  if (now && errorCode.value === 'network' && !retrying.value) void retry()
+  if (now && errorCode.value === 'network' && !retrying.value) void retry(true)
 })
 
 // ── 离开

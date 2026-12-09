@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Icon from '@/components/base/Icon.vue'
 import { imageSet, SIZES, sized } from '@/utils/image'
+
+const DEFAULT_SIZES = {
+  poster: SIZES.posterRow,
+  wide: SIZES.wideRow,
+  fill: '100vw',
+} as const
 
 const props = withDefaults(
   defineProps<{
@@ -31,11 +37,7 @@ const failed = ref(false)
 const fallback = computed(() => !props.src || failed.value)
 const set = computed(() => (props.src ? imageSet(props.src, props.max) : undefined))
 const url = computed(() => (props.src ? sized(props.src, props.max) : undefined))
-const width = computed(
-  () =>
-    props.sizes ??
-    (props.shape === 'poster' ? SIZES.posterRow : props.shape === 'wide' ? SIZES.wideRow : '100vw'),
-)
+const width = computed(() => props.sizes ?? DEFAULT_SIZES[props.shape])
 
 watch(
   () => props.src,
@@ -45,9 +47,9 @@ watch(
   },
 )
 
-// 图片已在缓存里时，load 事件可能早于监听绑定就触发了。
-onMounted(() => {
-  if (img.value?.complete && img.value.naturalWidth > 0) loaded.value = true
+// 图片已在缓存里时，load 事件可能早于监听绑定就触发了（包括首次挂载与从无图切到有图）。
+watch(img, (el) => {
+  if (el?.complete && el.naturalWidth > 0) loaded.value = true
 })
 </script>
 

@@ -4,20 +4,17 @@ import { useModal } from '@/composables/useModal'
 import { t } from '@/i18n'
 import Btn from './Btn.vue'
 
-withDefaults(
-  defineProps<{
-    title: string
-    /** 说明这个操作的后果。 */
-    message?: string
-    confirmLabel?: string
-    cancelLabel?: string
-    /** 危险操作（删除等）：确认按钮用警示色。 */
-    danger?: boolean
-    /** 确认后正在处理：按钮转圈，暂时不能关闭。 */
-    busy?: boolean
-  }>(),
-  {},
-)
+const props = defineProps<{
+  title: string
+  /** 说明这个操作的后果。 */
+  message?: string
+  confirmLabel?: string
+  cancelLabel?: string
+  /** 危险操作（删除等）：确认按钮用警示色。 */
+  danger?: boolean
+  /** 确认后正在处理：按钮转圈，暂时不能关闭。 */
+  busy?: boolean
+}>()
 
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
@@ -27,6 +24,7 @@ const titleId = useId()
 const textId = useId()
 
 function cancel() {
+  if (props.busy) return
   open.value = false
   emit('cancel')
 }

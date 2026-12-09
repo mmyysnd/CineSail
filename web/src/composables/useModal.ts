@@ -59,6 +59,7 @@ export function useModal(open: Ref<boolean>, panel: Ref<HTMLElement | null>, clo
     // 用捕获阶段：赶在页面里其他按键处理之前。
     document.addEventListener('keydown', onKey, true)
     void nextTick(() => {
+      if (!active) return
       const box = panel.value
       ;(box?.querySelector<HTMLElement>('[data-autofocus]') ?? box)?.focus()
     })
