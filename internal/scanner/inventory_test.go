@@ -238,12 +238,20 @@ func TestOfflineLocalSTRMPreservesMissingSinceAcrossScansAndRecovers(t *testing.
 	}
 	assertPreserved("incremental scan")
 
-	// 2. Sidecar metadata change (signature change) while target is still offline.
+	// 2. Sidecar metadata change (signature change) while target is still offline:
+	// preserve both missing_since and previously saved plugin metadata.
+	if _, err := d.Write.Exec(`UPDATE items SET overview='Plugin overview',plugin_meta='{"by":"demo","meta":{"overview":"Plugin overview"}}' WHERE id=?`, itemID); err != nil {
+		t.Fatal(err)
+	}
 	put(t, nfo, "<movie><title>Film Updated</title></movie>")
 	if _, err := e.Scan(ctx, id, false); err != nil {
 		t.Fatal(err)
 	}
 	assertPreserved("metadata update scan")
+	var overview sql.NullString
+	if err := d.Read.QueryRow("SELECT overview FROM items WHERE id=?", itemID).Scan(&overview); err != nil || !overview.Valid || overview.String != "Plugin overview" {
+		t.Fatalf("offline metadata update lost plugin overview: %v %v", overview, err)
+	}
 
 	// 3. Full rescan while target is still offline.
 	if _, err := e.Scan(ctx, id, true); err != nil {

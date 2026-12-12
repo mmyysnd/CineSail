@@ -784,8 +784,10 @@ func (e *Engine) enrichOne(ctx context.Context, id int64, all bool, language str
 }
 
 // reapplyPluginMeta 在扫描重写了条目之后，把插件此前提供的资料填回空缺。
+// 包含处于离线缺失态但本次因旁文件变更被重写的条目（如本地 .strm 目标离线期间改了 NFO），
+// 避免目标恢复上线后丢失此前插件填补的资料。
 func (e *Engine) reapplyPluginMeta(ctx context.Context, libraryID, since int64) error {
-	rows, err := e.database.Read.QueryContext(ctx, "SELECT id,plugin_meta FROM items WHERE library_id=? AND updated_at>=? AND plugin_meta IS NOT NULL AND plugin_meta<>'' AND meta_locked=0 AND missing_since IS NULL", libraryID, since)
+	rows, err := e.database.Read.QueryContext(ctx, "SELECT id,plugin_meta FROM items WHERE library_id=? AND updated_at>=? AND plugin_meta IS NOT NULL AND plugin_meta<>'' AND meta_locked=0", libraryID, since)
 	if err != nil {
 		return err
 	}
