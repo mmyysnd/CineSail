@@ -1,5 +1,4 @@
-import type Artplayer from 'artplayer'
-import { watch } from 'vue'
+import { shallowReactive, watch, type Ref } from 'vue'
 import type { Bootstrap, PlaybackInfo, PluginContext as ServerContext } from '@/api/types'
 import { lang } from '@/i18n'
 import { theme } from '@/theme'
@@ -63,7 +62,6 @@ export interface PlayerHandle {
   addLayer(options: { name: string; element: HTMLElement; interactive?: boolean }): Disposable
   notice(text: string): void
   on(event: PlayerEvent, handler: (value?: unknown) => void): Disposable
-  readonly art: unknown
 }
 
 type PlayerEvent =
@@ -85,9 +83,25 @@ interface Loaded {
   stop: Cleanup
 }
 
-/** 播放器交给宿主的东西：底层实例、当前播放的资料、显示短提示的办法。 */
+export type PluginControl = Parameters<PlayerHandle['addControl']>[0]
+export type PluginSetting = Parameters<PlayerHandle['addSetting']>[0]
+type PluginLayer = Parameters<PlayerHandle['addLayer']>[0]
+
+/** 每个播放器独立持有。插件传来的 DOM 与回调保留原始身份。 */
+export function createExtensions() {
+  return {
+    controls: shallowReactive(new Map<string, PluginControl>()),
+    settings: shallowReactive(new Map<string, PluginSetting>()),
+    layers: shallowReactive(new Map<string, PluginLayer>()),
+  }
+}
+export type Extensions = ReturnType<typeof createExtensions>
+
 export interface PlayerTarget {
-  art: Artplayer
+  video: HTMLVideoElement
+  extensions: Extensions
+  fullscreen: Readonly<Ref<boolean>>
+  controls: Readonly<Ref<boolean>>
   info: () => PlaybackInfo
   notice: (text: string) => void
 }
@@ -174,14 +188,13 @@ function localStore(id: string) {
   }
 }
 
-type EntryModule = { activate?: (ctx: unknown) => unknown }
+export type BrowserContext = ReturnType<typeof createContext>['ctx']
+type EntryModule = { activate?: (ctx: BrowserContext) => unknown }
 /** 取入口模块的办法；测试里换成假的。 */
 export type Importer = (entry: string) => Promise<EntryModule>
 const importEntry: Importer = (entry) => import(/* @vite-ignore */ entry) as Promise<EntryModule>
 
-async function activate(plugin: BrowserPlugin, importer: Importer): Promise<Loaded> {
-  const [module, context] = await Promise.all([importer(plugin.entry), fetchContext(plugin.id)])
-  if (typeof module.activate !== 'function') throw new Error('the entry module does not export activate')
+function createContext(plugin: BrowserPlugin, context: ServerContext) {
   const creators: CreateHandler[] = []
   const listeners = {
     localechange: new Set<(value: string) => void>(),
@@ -223,6 +236,12 @@ async function activate(plugin: BrowserPlugin, importer: Importer): Promise<Load
       },
     },
   }
+  return { ctx, creators, stop }
+}
+
+async function activate(plugin: BrowserPlugin, module: EntryModule, context: ServerContext): Promise<Loaded> {
+  if (typeof module.activate !== 'function') throw new Error('the entry module does not export activate')
+  const { ctx, creators, stop } = createContext(plugin, context)
   try {
     await module.activate(ctx)
   } catch (reason) {
@@ -246,28 +265,33 @@ export function loadPlugins(
   importer: Importer = importEntry,
 ): void {
   wanted = [...(list ?? [])]
+  let previous: Promise<Loaded | undefined> | undefined
   for (const plugin of wanted) {
-    if (loaded.has(plugin.entry)) continue
-    loaded.set(
-      plugin.entry,
-      activate(plugin, importer).catch((reason: unknown) => {
-        report(plugin.id, 'could not be loaded', reason)
-        return undefined
-      }),
+    const cached = loaded.get(plugin.entry)
+    if (cached) {
+      previous = cached
+      continue
+    }
+    // 并行取入口和配置，按管理员的排序激活。加载失败的项也要等前一项，避免后面的按钮插队。
+    const failed = (reason: unknown) => {
+      report(plugin.id, 'could not be loaded', reason)
+      return undefined
+    }
+    const prepare = async () => Promise.all([importer(plugin.entry), fetchContext(plugin.id)])
+    previous = Promise.all([previous, prepare().catch(failed)]).then(([, files]) =>
+      files ? activate(plugin, ...files).catch(failed) : undefined,
     )
+    loaded.set(plugin.entry, previous)
   }
 }
 
-function safeName(id: string, name: string): string {
-  return `csp-${id}-${String(name)}`.replace(/[^\w-]/g, '_')
-}
-
-function escapeHTML(text: string): string {
-  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
-}
-
-function buildHandle(id: string, target: PlayerTarget, cleanups: Cleanup[]): PlayerHandle {
-  const { art } = target
+function buildHandle(
+  id: string,
+  target: PlayerTarget,
+  cleanups: Cleanup[],
+  active: () => boolean,
+): PlayerHandle {
+  const { video, extensions } = target
   const once = (dispose: Cleanup): Disposable => {
     let done = false
     const run = () => {
@@ -279,7 +303,8 @@ function buildHandle(id: string, target: PlayerTarget, cleanups: Cleanup[]): Pla
         // 播放器已经销毁时移除会失败，不要紧。
       }
     }
-    cleanups.push(run)
+    if (active()) cleanups.push(run)
+    else run()
     return { dispose: run }
   }
   const destroyers = new Set<() => unknown>()
@@ -287,16 +312,13 @@ function buildHandle(id: string, target: PlayerTarget, cleanups: Cleanup[]): Pla
     for (const handler of destroyers) handler()
     destroyers.clear()
   })
-  const events: Partial<Record<PlayerEvent, string>> = {
-    play: 'video:play',
-    pause: 'video:pause',
-    seeking: 'video:seeking',
-    seeked: 'video:seeked',
-    timeupdate: 'video:timeupdate',
-    ended: 'video:ended',
-    ratechange: 'video:ratechange',
-    fullscreen: 'fullscreen',
-    controls: 'control',
+  function register<T extends { name: string }>(items: Map<string, T>, item: T) {
+    // 名字只在同一个插件内去重。旧句柄不能删除后来注册的同名控件。
+    const key = `csp-${id}:${item.name}`
+    if (active()) items.set(key, item)
+    return once(() => {
+      if (items.get(key) === item) items.delete(key)
+    })
   }
   return {
     get info() {
@@ -315,146 +337,92 @@ function buildHandle(id: string, target: PlayerTarget, cleanups: Cleanup[]): Pla
         externalIds: { ...info.item.externalIds },
       }
     },
-    get video() {
-      return art.video
-    },
+    video,
     get currentTime() {
-      return art.currentTime
+      return video.currentTime
     },
     set currentTime(seconds: number) {
-      if (Number.isFinite(seconds)) art.currentTime = Math.max(0, seconds)
+      if (active() && Number.isFinite(seconds)) video.currentTime = Math.max(0, seconds)
     },
     get duration() {
-      return Number.isFinite(art.duration) ? art.duration : 0
+      return Number.isFinite(video.duration) ? video.duration : 0
     },
     get paused() {
-      return art.video.paused
+      return video.paused
     },
     play() {
-      void art.play().catch(() => undefined)
+      if (active()) void video.play().catch(() => undefined)
     },
     pause() {
-      art.pause()
+      if (active()) video.pause()
     },
     addControl(options) {
-      const name = safeName(id, options.name)
-      if (art.controls[name]) art.controls.remove(name)
-      const label = String(options.label ?? '')
-      const element = art.controls.add({
-        name,
-        position: options.position === 'left' ? 'left' : 'right',
-        // 排在网站自己的按钮之后。
-        index: 30,
-        html: options.icon
-          ? String(options.icon)
-          : `<span class="pl-ptext">${escapeHTML(String(options.text ?? label))}</span>`,
-        tooltip: label,
-        click: guarded(id, `control ${options.name}`, () => options.onClick()),
+      return register(extensions.controls, {
+        ...options,
+        onClick: guarded(id, `control ${options.name}`, () => options.onClick()),
       })
-      // 先登记回收，再做其余的事：后面即使出错，按钮也会随播放器一起移除。
-      const disposable = once(() => art.controls.remove(name))
-      const node = element as HTMLElement | undefined
-      if (node && typeof node.setAttribute === 'function') {
-        node.setAttribute('role', 'button')
-        node.setAttribute('aria-label', label)
-      }
-      return disposable
     },
     addSetting(options) {
-      const name = safeName(id, options.name)
-      if (art.setting.find(name)) art.setting.remove(name)
       const change = guarded(id, `setting ${options.name}`, (value: boolean | string) =>
         options.onChange(value),
       )
-      const label = escapeHTML(String(options.label ?? ''))
-      if (options.type === 'switch') {
-        art.setting.add({
-          name,
-          html: label,
-          switch: options.value === true,
-          onSwitch(item) {
-            const next = !item.switch
-            change(next)
-            return next
-          },
-        })
-      } else {
-        const choices = options.options ?? []
-        const current = choices.find((choice) => choice.value === options.value)
-        art.setting.add({
-          name,
-          html: label,
-          tooltip: escapeHTML(current?.label ?? ''),
-          selector: choices.map((choice) => ({
-            html: escapeHTML(choice.label),
-            value: choice.value,
-            default: choice.value === options.value,
-          })),
-          onSelect(item) {
-            change(String(item.value))
-            return item.html as string
-          },
-        })
-      }
-      return once(() => art.setting.remove(name))
+      const setting = shallowReactive({
+        ...options,
+        onChange(value: boolean | string) {
+          setting.value = value
+          change(value)
+        },
+      })
+      return register(extensions.settings, setting)
     },
     addLayer(options) {
-      const name = safeName(id, options.name)
-      if (art.layers[name]) art.layers.remove(name)
-      // 浮层铺满画面但不拦截点击；需要交互的浮层只让它自己的内容接收点击。
-      options.element.style.pointerEvents = options.interactive ? 'auto' : 'none'
-      art.layers.add({
-        name,
-        html: options.element,
-        style: { position: 'absolute', inset: '0', pointerEvents: 'none' },
-      })
-      return once(() => art.layers.remove(name))
+      return register(extensions.layers, { ...options })
     },
     notice(text) {
-      target.notice(String(text))
+      if (active()) target.notice(String(text))
     },
     on(event, handler) {
       const safe = guarded(id, `event ${event}`, handler)
       if (event === 'destroy') {
-        destroyers.add(safe)
+        if (active()) destroyers.add(safe)
         return { dispose: () => void destroyers.delete(safe) }
       }
-      const native = events[event]
-      if (!native) return { dispose: () => undefined }
-      const listener = (value?: unknown) =>
-        safe(event === 'fullscreen' || event === 'controls' ? value : undefined)
-      art.on(native as 'fullscreen', listener as (state: boolean) => void)
-      return once(() => art.off(native as 'fullscreen', listener as (state: boolean) => void))
-    },
-    get art() {
-      return art
+      if (event === 'fullscreen' || event === 'controls') {
+        return once(watch(target[event], (value) => safe(value), { flush: 'sync' }))
+      }
+      const listener = () => safe(undefined)
+      video.addEventListener(event, listener)
+      return once(() => video.removeEventListener(event, listener))
     },
   }
 }
 
 /**
- * 开始播放一个视频：把播放器交给各插件。返回的函数在这个视频结束播放（换下一个或离开）时调用，
- * 它执行各插件的清理函数，并移除它们加的全部按钮、设置项与浮层。
+ * 每次播放独立挂载。ready 在本次清单的创建回调处理完毕后完成，不阻塞起播。
+ * 换集或离开可立即 detach，无需等还在下载的插件。
  */
-export function attachPlayer(target: PlayerTarget): Cleanup {
+export function attachPlayer(target: PlayerTarget) {
   const cleanups: Cleanup[] = []
   let detached = false
-  for (const plugin of wanted) {
-    void loaded.get(plugin.entry)?.then((entry) => {
-      if (!entry || detached) return
-      const handle = buildHandle(plugin.id, target, cleanups)
+  async function mount() {
+    for (const plugin of wanted) {
+      const entry = await loaded.get(plugin.entry)
+      if (detached) return
+      if (!entry) continue
+      const handle = buildHandle(plugin.id, target, cleanups, () => !detached)
       for (const create of entry.creators) {
         const cleanup = guarded(plugin.id, 'onCreate', create)(handle)
         if (typeof cleanup === 'function') cleanups.push(guarded(plugin.id, 'cleanup', cleanup as Cleanup))
       }
-    })
+    }
   }
-  return () => {
+  function detach() {
     if (detached) return
     detached = true
-    // 先执行插件自己的清理与 destroy 事件，再移除界面元素：后登记的先执行。
+    // 逆序清理：先执行插件返回的清理，再释放界面和事件，最后通知 destroy。
     for (const cleanup of cleanups.splice(0).reverse()) cleanup()
   }
+  return { ready: mount(), detach }
 }
 
 /** 测试用：忘掉已经加载的插件。 */

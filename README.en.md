@@ -73,6 +73,17 @@
 > [!NOTE]
 > CineSail includes no films, streaming sources, or preinstalled plugins. Everything displayed comes strictly from your own collection.
 
+### Playback controls
+
+- Click the video to play or pause and double-click to toggle full screen. Drag the timeline to preview a time, then release to seek.
+- On desktops and tablets, playback settings open above the timeline and the controls stay visible. When a side or bottom drawer opens, both bars fade out and on-screen text subtitles move beside or above the drawer.
+- In playback settings, press `Esc` to go back one level and again to close the menu. Closing a panel with the keyboard returns focus to the button that opened it.
+- The timeline shows elapsed time on the left and total duration on the right. Controls sit underneath. On phones and in tight spaces, the volume slider hides and the mute button stays visible. Open **More actions** for controls that do not fit. Live streams show a Live label in place of the timeline.
+- The volume and subtitle timing sliders match the timeline. Drag either slider or focus it and use the left and right arrow keys to adjust volume by 1% or subtitle timing by 0.5 seconds.
+- On touchscreens, tap to show or hide controls. Hold for 2× playback and release to restore your speed.
+- For on-demand video, double-tap either side of the picture or press the left or right arrow key to skip 10 seconds by default. The same keys work when the timeline has focus. In **Playback settings**, set **Skip interval** to 5, 10, 15 or 30 seconds, or 1 or 5 minutes. Your browser remembers the selection.
+- In landscape or full screen, you can lock the controls. Swipe horizontally to preview a seek, or vertically on the left for picture brightness and on the right for volume. Live streams do not support seeking. Some devices require hardware volume buttons and use system controls in native video full screen.
+
 ---
 
 ## Quick Start

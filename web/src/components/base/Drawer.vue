@@ -69,8 +69,13 @@ useModal(open, panel, close)
   visibility: hidden;
   /* 收起时等滑出动画结束再隐藏。 */
   transition:
-    transform 0.55s var(--ease-out),
-    visibility 0s 0.55s;
+    transform var(--t-slow) var(--ease-out),
+    visibility 0s var(--t-slow);
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    transition-delay: 0s;
+  }
 }
 .drawer.open {
   transform: none;

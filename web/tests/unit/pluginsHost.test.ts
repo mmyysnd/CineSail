@@ -1,48 +1,31 @@
-import type Artplayer from 'artplayer'
+import { ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlaybackInfo } from '@/api/types'
-import { attachPlayer, loadPlugins, resetPlugins, type PlayerHandle } from '@/plugins-host'
+import {
+  attachPlayer,
+  createExtensions,
+  loadPlugins,
+  resetPlugins,
+  type BrowserContext,
+  type PlayerHandle,
+} from '@/plugins-host'
 
-/** 插件拿到的 ctx：测试里只按名字取用。 */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Ctx = Record<string, any>
-
-/** 只带着宿主用得到的那几样东西的假播放器。 */
-function fakeArt() {
-  const controls: Record<string, unknown> = {}
-  const settings = new Map<string, unknown>()
-  const listeners = new Map<string, Set<(value?: unknown) => void>>()
-  const art = {
-    video: { paused: true },
+function fakePlayer() {
+  const video = Object.assign(new EventTarget(), {
+    paused: true,
     currentTime: 12,
     duration: 100,
-    controls: Object.assign(controls, {
-      add(option: { name: string }) {
-        controls[option.name] = option
-        return undefined
-      },
-      remove(name: string) {
-        delete controls[name]
-      },
-    }),
-    setting: {
-      find: (name: string) => settings.get(name),
-      add: (option: { name: string }) => settings.set(option.name, option),
-      remove: (name: string) => settings.delete(name),
-    },
-    layers: { add: vi.fn(), remove: vi.fn() },
-    on(event: string, handler: (value?: unknown) => void) {
-      if (!listeners.has(event)) listeners.set(event, new Set())
-      listeners.get(event)!.add(handler)
-    },
-    off(event: string, handler: (value?: unknown) => void) {
-      listeners.get(event)?.delete(handler)
-    },
-    play: () => Promise.resolve(),
+    play: vi.fn(async () => undefined),
     pause: vi.fn(),
+  }) as unknown as HTMLVideoElement
+  return {
+    video,
+    controls: ref(true),
+    fullscreen: ref(false),
+    extensions: createExtensions(),
+    info: () => info,
+    notice: vi.fn(),
   }
-  const count = (event: string) => listeners.get(event)?.size ?? 0
-  return { art, controls, settings, count }
 }
 
 const info = {
@@ -66,10 +49,6 @@ const plugin = (id: string) => ({
   entry: `/plugins/${id}/web/index.js?v=1.0.0`,
   scopes: ['player'],
 })
-
-async function settle() {
-  for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0))
-}
 
 describe('浏览器端插件宿主', () => {
   let warn: ReturnType<typeof vi.spyOn>
@@ -101,13 +80,13 @@ describe('浏览器端插件宿主', () => {
 
   it('把播放器交给插件，并在结束时收回它加的东西', async () => {
     let handle: PlayerHandle | undefined
-    let ctx: Ctx = {}
+    let ctx!: BrowserContext
     const cleaned = vi.fn()
     const destroyed = vi.fn()
     const clicked = vi.fn()
     loadPlugins([plugin('demo.skip')], async () => ({
-      activate(context: unknown) {
-        ctx = context as Ctx
+      activate(context) {
+        ctx = context
         ctx.player.onCreate((player: PlayerHandle) => {
           handle = player
           player.addControl({
@@ -129,10 +108,10 @@ describe('浏览器端插件宿主', () => {
         })
       },
     }))
-    const { art, controls, settings, count } = fakeArt()
-    const notice = vi.fn()
-    const detach = attachPlayer({ art: art as unknown as Artplayer, info: () => info, notice })
-    await settle()
+    const target = fakePlayer()
+    const { controls, settings } = target.extensions
+    const { ready, detach } = attachPlayer(target)
+    await ready
 
     expect(ctx.apiVersion).toBe(1)
     expect(ctx.plugin).toEqual({ id: 'demo.skip', version: '1.0.0' })
@@ -153,23 +132,112 @@ describe('浏览器端插件宿主', () => {
     })
     expect(handle?.currentTime).toBe(12)
     handle!.currentTime = 40
-    expect(art.currentTime).toBe(40)
+    expect(target.video.currentTime).toBe(40)
     handle!.notice('hi')
-    expect(notice).toHaveBeenCalledWith('hi')
+    expect(target.notice).toHaveBeenCalledWith('hi')
 
-    const control = controls['csp-demo_skip-skip'] as { tooltip: string; click: () => void }
-    expect(control.tooltip).toMatch(/85/)
-    control.click()
+    const control = controls.get('csp-demo.skip:skip')!
+    expect(control.label).toMatch(/85/)
+    control.onClick()
     expect(clicked).toHaveBeenCalled()
-    expect(settings.has('csp-demo_skip-auto')).toBe(true)
-    expect(count('video:timeupdate')).toBe(1)
+    const setting = settings.get('csp-demo.skip:auto')!
+    setting.onChange(true)
+    expect(setting.value).toBe(true)
+    const event = vi.fn()
+    handle!.on('timeupdate', event)
+    handle!.on('fullscreen', event)
+    handle!.on('controls', event)
+    target.video.dispatchEvent(new Event('timeupdate'))
+    target.fullscreen.value = true
+    target.controls.value = false
+    expect(event.mock.calls).toEqual([[undefined], [true], [false]])
 
+    detach()
     detach()
     expect(cleaned).toHaveBeenCalledTimes(1)
     expect(destroyed).toHaveBeenCalledTimes(1)
-    expect(controls['csp-demo_skip-skip']).toBeUndefined()
+    expect(controls.size).toBe(0)
     expect(settings.size).toBe(0)
-    expect(count('video:timeupdate')).toBe(0)
+    target.video.dispatchEvent(new Event('timeupdate'))
+    target.fullscreen.value = false
+    target.controls.value = true
+    expect(event).toHaveBeenCalledTimes(3)
+  })
+
+  it('同名替换、主动移除、交互浮层与换集后的迟到回调互不干扰', async () => {
+    let handle: PlayerHandle | undefined
+    loadPlugins([plugin('a')], async () => ({
+      activate(ctx) {
+        ctx.player.onCreate((player) => {
+          handle = player
+        })
+      },
+    }))
+    const target = fakePlayer()
+    const { ready, detach } = attachPlayer(target)
+    await ready
+    const element = {} as HTMLElement
+    const overlay = { name: 'hint', element }
+    const old = handle!.addLayer(overlay)
+    const next = handle!.addLayer({ ...overlay, interactive: true })
+    old.dispose()
+    expect(target.extensions.layers.get('csp-a:hint')?.interactive).toBe(true)
+    next.dispose()
+    expect(target.extensions.layers.size).toBe(0)
+    handle!.addLayer(overlay)
+    expect(target.extensions.layers.get('csp-a:hint')?.element).toBe(element)
+    const change = vi.fn()
+    handle!.addSetting({
+      name: 'mode',
+      type: 'select',
+      label: 'Mode',
+      value: 'a',
+      options: [{ value: 'b', label: 'B' }],
+      onChange: change,
+    })
+    const mode = target.extensions.settings.get('csp-a:mode')!
+    mode.onChange('b')
+    expect(mode.value).toBe('b')
+    expect(change).toHaveBeenCalledWith('b')
+    const remove = handle!.on('pause', change)
+    remove.dispose()
+    target.video.dispatchEvent(new Event('pause'))
+    expect(change).toHaveBeenCalledTimes(1)
+    detach()
+    handle!.addLayer(overlay)
+    expect(target.extensions.layers.size).toBe(0)
+    expect(target.extensions.settings.size).toBe(0)
+  })
+
+  it('按后台顺序激活与挂载，加载完成前已经离开的播放页不会收到控件', async () => {
+    const order: string[] = []
+    let resume!: () => void
+    const slow = new Promise<void>((resolve) => (resume = resolve))
+    loadPlugins([plugin('slow'), plugin('missing'), plugin('fast')], async (entry) => {
+      if (entry.includes('slow')) await slow
+      if (entry.includes('missing')) throw new Error('404')
+      return {
+        activate(ctx) {
+          const label = ctx.plugin.id
+          order.push(label)
+          ctx.player.onCreate((player: PlayerHandle) => {
+            player.addControl({ name: 'demo', position: 'left', label, onClick: vi.fn() })
+          })
+        },
+      }
+    })
+    const old = fakePlayer()
+    const previous = attachPlayer(old)
+    previous.detach()
+    const target = fakePlayer()
+    const { ready, detach } = attachPlayer(target)
+    expect(order).toEqual([])
+    resume()
+    await Promise.all([previous.ready, ready])
+    expect(order).toEqual(['slow', 'fast'])
+    expect(old.extensions.controls.size).toBe(0)
+    expect([...target.extensions.controls.values()].map((item) => item.label)).toEqual(order)
+    detach()
   })
 
   it('一个插件失败不影响别的插件和播放器', async () => {
@@ -186,8 +254,8 @@ describe('浏览器端插件宿主', () => {
           }
         if (entry.includes('bad.create'))
           return {
-            activate(ctx: unknown) {
-              ;(ctx as Ctx).player.onCreate((player: PlayerHandle) => {
+            activate(ctx) {
+              ctx.player.onCreate((player) => {
                 player.addControl({
                   name: 'x',
                   position: 'left',
@@ -200,36 +268,37 @@ describe('浏览器端插件宿主', () => {
               })
             },
           }
-        return { activate: (ctx: unknown) => (ctx as Ctx).player.onCreate(good) }
+        return { activate: (ctx) => ctx.player.onCreate(good) }
       },
     )
-    const { art, controls } = fakeArt()
-    const detach = attachPlayer({
-      art: art as unknown as Artplayer,
-      info: () => info,
-      notice: () => undefined,
-    })
-    await settle()
+    const target = fakePlayer()
+    const { controls } = target.extensions
+    const { ready, detach } = attachPlayer(target)
+    await ready
     expect(good).toHaveBeenCalledTimes(1)
     // 插件回调里抛出的错误被接住，不会传到播放器里。
-    expect(() => (controls['csp-bad_create-x'] as { click: () => void }).click()).not.toThrow()
+    expect(() => controls.get('csp-bad.create:x')!.onClick()).not.toThrow()
     expect(warn).toHaveBeenCalled()
     expect(() => detach()).not.toThrow()
-    expect(controls['csp-bad_create-x']).toBeUndefined()
+    expect(controls.get('csp-bad.create:x')).toBeUndefined()
   })
 
   it('停用的插件不再接到新的播放器，也不重复加载', async () => {
     const created = vi.fn()
     const importer = vi.fn(async () => ({
-      activate: (ctx: unknown) => (ctx as Ctx).player.onCreate(created),
+      activate: (ctx: BrowserContext) => ctx.player.onCreate(created),
     }))
     loadPlugins([plugin('demo.a')], importer)
     loadPlugins([plugin('demo.a')], importer)
     expect(importer).toHaveBeenCalledTimes(1)
+    const first = attachPlayer(fakePlayer())
+    await first.ready
+    expect(created).toHaveBeenCalledTimes(1)
+    first.detach()
     loadPlugins([], importer)
-    const { art } = fakeArt()
-    attachPlayer({ art: art as unknown as Artplayer, info: () => info, notice: () => undefined })()
-    await settle()
-    expect(created).not.toHaveBeenCalled()
+    const { ready, detach } = attachPlayer(fakePlayer())
+    await ready
+    expect(created).toHaveBeenCalledTimes(1)
+    detach()
   })
 })

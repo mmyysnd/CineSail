@@ -3,7 +3,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { downloadSubtitle, searchSubtitles } from '@/api/playback'
 import type { PlaybackSubtitle, SubtitleHit } from '@/api/types'
-import IconBtn from '@/components/base/IconBtn.vue'
+import PlayerPanel from '@/components/player/PlayerPanel.vue'
 import { t } from '@/i18n'
 import { languageName, pluginText } from '@/utils/format'
 
@@ -48,7 +48,9 @@ async function pick(hit: SubtitleHit) {
   fetching.value = hit.key
   failedKey.value = ''
   try {
-    const track = await downloadSubtitle(props.sessionId, hit.key)
+    const session = props.sessionId
+    const track = await downloadSubtitle(session, hit.key)
+    if (session !== props.sessionId || request?.signal.aborted) return
     emit('added', track)
     emit('close')
   } catch (error) {
@@ -73,11 +75,7 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <aside class="pl-panel glass" :class="{ open }" :aria-hidden="!open" :inert="!open">
-    <header>
-      <b>{{ t('pl.subSearch') }}</b>
-      <IconBtn icon="x" :label="t('act.close')" @click="$emit('close')" />
-    </header>
+  <PlayerPanel :open="open" :title="t('pl.subSearch')" @close="$emit('close')">
     <div class="pl-eps">
       <p v-if="state === 'busy'" class="pl-eps-note" role="status">{{ t('pl.subSearching') }}</p>
       <p v-else-if="state === 'failed' || state === 'limited'" class="pl-eps-note">
@@ -105,5 +103,5 @@ onBeforeUnmount(() => request?.abort())
         <em v-else-if="failedKey === hit.key" class="bad">{{ t('pl.subDownloadFailed') }}</em>
       </button>
     </div>
-  </aside>
+  </PlayerPanel>
 </template>

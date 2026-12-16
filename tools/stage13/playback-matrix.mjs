@@ -31,7 +31,6 @@ function titlesForScenario(name, guest) {
 
 const browser = await launchBrowser(engine)
 const origin = new URL(address).origin
-const menuLabels = { audio: '音轨', quality: '画质', subtitle: '字幕', version: '版本' }
 const labels = { direct: '直接播放', remux: '重新封装', audio: '音频转码', video: '视频转码' }
 const expectedTitles = {
   'h264-aac.mp4': 'direct', 'h264-aac.mkv': 'remux', 'h264-ac3.mkv': 'ac3', 'h264-dts.mkv': 'audio',
@@ -44,11 +43,10 @@ const playbackInfo = new WeakMap()
 async function choose(page, group, option) {
   await page.mouse.move(80, 90)
   await page.mouse.move(100, 100)
-  const toggle = page.locator('.art-control-setting')
-  if (!await page.locator('.art-setting-show').count()) await toggle.click()
-  await page.locator('.art-setting-item:visible').filter({ hasText: menuLabels[group] }).first().click()
-  await page.locator('.art-setting-item:visible').filter({ hasNot: page.locator('.art-icon-arrowLeft'), hasText: option }).last().click()
-  if (await page.locator('.art-setting-show').count()) await toggle.click()
+  await page.locator('.pl-gear').click()
+  await page.locator(`.pl-settings.open [data-setting="${group}"]`).click()
+  await page.locator('.pl-settings.open .pl-option').filter({ hasText: option }).last().click()
+  await page.locator('.pl-settings.open').waitFor({ state: 'hidden' })
 }
 
 async function switchAt(page, group, option) {
@@ -98,7 +96,7 @@ async function episodes(context, id) {
     await page.goto(`/play/${items[0].id}?t=0`)
     await decoded(page)
     await page.mouse.move(95, 95)
-    await page.locator('.art-control-cs-episodes').click()
+    await page.locator('.pl-episodes').click()
     await page.locator(`.pl-panel.open a.pl-ep.on[href="/play/${items[0].id}"]`).waitFor()
     await page.keyboard.press('Escape')
     await page.locator('.pl-panel.open').waitFor({ state: 'hidden' })

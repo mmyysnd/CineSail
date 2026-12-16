@@ -18,10 +18,6 @@ function finalizeAssets(): Plugin {
     closeBundle() {
       writeFileSync(`${outDir}/.gitkeep`, '')
       copyFileSync(
-        new URL('./node_modules/option-validator/LICENSE', import.meta.url),
-        `${outDir}/licenses/option-validator.txt`,
-      )
-      copyFileSync(
         new URL('./node_modules/typescript/LICENSE.txt', import.meta.url),
         `${outDir}/licenses/Apache-2.0.txt`,
       )

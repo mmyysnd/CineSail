@@ -3,7 +3,7 @@ import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { fetchEpisodes, fetchItem } from '@/api/library'
 import type { Episode, Season } from '@/api/types'
-import IconBtn from '@/components/base/IconBtn.vue'
+import PlayerPanel from '@/components/player/PlayerPanel.vue'
 import Art from '@/components/media/Art.vue'
 import { t } from '@/i18n'
 import { episodeLabel, formatDuration, seasonLabel } from '@/utils/format'
@@ -62,11 +62,7 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <aside class="pl-panel glass" :class="{ open }" :aria-hidden="!open" :inert="!open">
-    <header>
-      <b>{{ seasonLabel(shown) }}</b>
-      <IconBtn icon="x" :label="t('act.close')" @click="$emit('close')" />
-    </header>
+  <PlayerPanel :open="open" :title="seasonLabel(shown)" @close="$emit('close')">
     <div v-if="seasons.length > 1" class="pl-seasons">
       <button
         v-for="s in seasons"
@@ -91,6 +87,7 @@ onBeforeUnmount(() => request?.abort())
         :class="{ on: episode.id === episodeId }"
         :to="`/play/${episode.id}`"
         replace
+        @click="$emit('close')"
       >
         <Art
           :src="episode.art.thumb"
@@ -109,5 +106,5 @@ onBeforeUnmount(() => request?.abort())
         </div>
       </RouterLink>
     </div>
-  </aside>
+  </PlayerPanel>
 </template>

@@ -1,29 +1,47 @@
 <script setup lang="ts">
-import Artplayer from 'artplayer'
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  toRef,
+  watch,
+  type ObjectDirective,
+} from 'vue'
 import type { PlaybackChoice, PlaybackInfo } from '@/api/types'
-import { fillIcons, strokeIcons, type IconName } from '@/components/base/icons'
-import { lang, t } from '@/i18n'
-import { attachPlayer } from '@/plugins-host'
+import Icon from '@/components/base/Icon.vue'
+import IconBtn from '@/components/base/IconBtn.vue'
+import { t } from '@/i18n'
+import { attachPlayer, createExtensions } from '@/plugins-host'
+import type { SeekStep } from '@/stores/prefs'
 import { mountCaptions } from './captions'
-import { attachSettingLayout, SETTING_ITEM_HEIGHT, syncSettings } from './settings'
-import { mountStream, type PlayerSource, type StreamFailure } from './stream'
+import { useDisplay } from './display'
+import { bufferedRanges, changeVolume, finiteDuration, openSource, play, seek } from './media'
+import PlayerControls from './PlayerControls.vue'
+import PlayerSettings from './PlayerSettings.vue'
+import { aspectStyle, type Aspect } from './settings'
+import type { PlayerSource, StreamFailure } from './stream'
+import { useInput } from './useInput'
 
+const seekStep = defineModel<SeekStep>('seekStep', { required: true })
 const props = defineProps<{
+  fullscreenRoot: HTMLElement | null
   source: PlayerSource
   info: PlaybackInfo
-  /** 选中的字幕（ref），off 表示关闭。 */
   subtitle: string
   hasNext: boolean
   hasEpisodes: boolean
+  panelOpen: boolean
   volume: number
   muted: boolean
   rate: number
 }>()
 
 const emit = defineEmits<{
-  /** 可以播放了：给出时长（秒，量不到时为 0）。 */
   ready: [duration: number]
+  reveal: [key: string]
   failure: [failure: StreamFailure]
   play: []
   pause: []
@@ -34,338 +52,401 @@ const emit = defineEmits<{
   rate: [rate: number]
   next: []
   episodes: []
-  /** 在设置面板里点了“在线搜索字幕”。 */
   subtitleSearch: []
-  /** 不在全屏时按了 Esc。 */
+  closePanel: []
   escape: []
 }>()
 
-const stage = ref<HTMLDivElement | null>(null)
-/** 顶部栏所在的层：随控制栏一起显隐。 */
-const topHost = shallowRef<HTMLElement | null>(null)
-/** 播放器本体：浮在画面上的面板放进这里，全屏时也看得到。 */
-const playerHost = shallowRef<HTMLElement | null>(null)
-let art: Artplayer | undefined
-let release: (() => void) | undefined
-let captions: ReturnType<typeof mountCaptions> | undefined
-let activeKey = ''
-let readyKey = ''
-let offset = 0
+const stage = ref<HTMLElement | null>(null)
+const video = ref<HTMLVideoElement | null>(null)
+const captionLayer = ref<HTMLElement | null>(null)
+const paused = ref(true)
+const ready = ref(false)
+const waiting = ref(true)
+const time = ref(0)
+const duration = ref(0)
+const buffered = shallowRef<ReturnType<typeof bufferedRanges>>([])
+const settings = ref(false)
+const more = ref(false)
+const panel = computed(() => (props.panelOpen || more.value ? 'drawer' : settings.value ? 'settings' : ''))
+const aspect = ref<Aspect>('auto')
+const offset = ref(0)
+const canAdjustVolume = ref(true)
 const loadingSubs = ref(false)
 const overlayNote = ref('')
-let noteTimer: number | undefined
+let noteTimer: ReturnType<typeof setTimeout>
+let release: (() => void) | undefined
+let captions: ReturnType<typeof mountCaptions> | undefined
+const extensions = createExtensions()
+let detach: (() => void) | undefined
 
-// 快退、快进一次 10 秒；出错后不自行重连，交给外层决定怎么办。
-// 内置子菜单（播放速度、画面比例）与主菜单同宽，行高与样式一致。
-Artplayer.SEEK_STEP = 10
-Artplayer.RECONNECT_TIME_MAX = 0
-Artplayer.SETTING_ITEM_WIDTH = Artplayer.SETTING_WIDTH
-Artplayer.SETTING_ITEM_HEIGHT = SETTING_ITEM_HEIGHT
-
-function icon(name: IconName, size: number): string {
-  const head = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"`
-  if (name in fillIcons)
-    return `${head} fill="currentColor">${fillIcons[name as keyof typeof fillIcons]}</svg>`
-  const stroke =
-    'fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
-  return `${head} ${stroke}>${strokeIcons[name as keyof typeof strokeIcons]}</svg>`
+function notice(text: string) {
+  overlayNote.value = text
+  clearTimeout(noteTimer)
+  noteTimer = setTimeout(() => (overlayNote.value = ''), 3200)
 }
 
-function refreshMenus() {
-  if (art)
-    syncSettings(
-      art,
-      props.info,
-      props.subtitle,
-      offset,
-      (value) => {
-        offset = value
-        captions?.setOffset(value)
-      },
-      (choice) => emit('choice', choice),
-      icon,
-      props.info.subtitleSearch ? () => emit('subtitleSearch') : undefined,
-    )
+const { fullscreen, canPip, pip, togglePip, exitFullscreen, toggleFullscreen } = useDisplay(
+  toRef(props, 'fullscreenRoot'),
+  video,
+  notice,
+)
+const {
+  width,
+  height,
+  brightness,
+  layout,
+  drawer,
+  hud,
+  locked,
+  touchWide,
+  visible,
+  awake,
+  hovering,
+  focusing,
+  dragging,
+  focus,
+  down,
+  move,
+  up,
+  activity,
+  inputType,
+  reset,
+  toggleLock,
+  wake,
+} = useInput({
+  video,
+  stage,
+  fullscreen,
+  paused,
+  panel,
+  live: () => props.source.live,
+  seekStep: () => seekStep.value,
+  togglePlay,
+  toggleFullscreen,
+  toggleMute,
+  setVolume,
+  seek: jump,
+  next: () => {
+    if (props.hasNext) emit('next')
+  },
+  escape: () => emit('escape'),
+})
+const picture = computed(() => ({
+  ...aspectStyle(aspect.value, width.value, height.value),
+  filter: brightness.value < 1 ? `brightness(${brightness.value})` : undefined,
+}))
+
+const beside = computed(() => (layout.value === 'sheet' ? '' : panel.value))
+const captionWrap = ref('')
+watch(beside, async (side, _, onCleanup) => {
+  // 收起时先移回画面中央，再放宽换行范围，避免长字幕的行首滑出屏幕。
+  if (!side && layout.value !== 'sheet') {
+    let cancelled = false
+    onCleanup(() => (cancelled = true))
+    await nextTick()
+    const motion = captionLayer.value?.getAnimations() ?? []
+    await Promise.allSettled(motion.map((animation) => animation.finished))
+    if (cancelled) return
+  }
+  captionWrap.value = side
+})
+
+function jump(seconds: number) {
+  if (video.value && ready.value) seek(video.value, seconds, props.source.live)
 }
-
-// ── 插件：每开始播放一个视频交给它们一次；换下一个或离开时收回它们加的全部东西
-let detachPlugins: (() => void) | undefined
-let pluginItem = 0
-
-function syncPlugins() {
-  if (!art || pluginItem === props.info.item.id) return
-  detachPlugins?.()
-  pluginItem = props.info.item.id
-  detachPlugins = attachPlayer({ art, info: () => props.info, notice })
+function togglePlay() {
+  const el = video.value
+  if (!el || !ready.value) return
+  if (el.paused) play(el)
+  else el.pause()
+  wake()
 }
-
-function releasePlugins() {
-  detachPlugins?.()
-  detachPlugins = undefined
-  pluginItem = 0
+function toggleMute() {
+  const el = video.value!
+  if (!el.volume) setVolume(0.7)
+  else el.muted = !el.muted
 }
-
+function setVolume(value: number) {
+  const el = video.value!
+  if (!canAdjustVolume.value || !changeVolume(el, value)) {
+    canAdjustVolume.value = false
+    return false
+  }
+  el.muted = value === 0
+  return true
+}
+function syncVolume() {
+  const el = video.value
+  if (!el) return
+  emit('volume', canAdjustVolume.value ? el.volume : props.volume, el.muted)
+}
+function setRate(rate: number) {
+  video.value!.playbackRate = rate
+  // 只有主动选择写入偏好。换源和长按同样会触发原生 ratechange。
+  emit('rate', rate)
+}
+function syncTime() {
+  // load() 在销毁时也会异步派发最后一次 timeupdate。
+  const el = video.value
+  if (!el) return
+  time.value = el.currentTime
+  duration.value = finiteDuration(el)
+  if (!props.source.live) buffered.value = bufferedRanges(el.buffered, duration.value)
+}
+function onSeeked() {
+  syncTime()
+  if (ready.value) emit('seeked')
+}
+function syncPlayback() {
+  const el = video.value
+  // 解码失败有时会触发浏览器自己的暂停，降级时应保留出错前的意图。
+  if (!el || el.error) return
+  paused.value = el.paused
+  if (!ready.value) return
+  if (el.paused) {
+    waiting.value = false
+    emit('pause')
+  } else emit('play')
+}
 function applySubtitle() {
   captions?.close()
   captions = undefined
   loadingSubs.value = false
   const track = props.info.subtitles.tracks.find((entry) => entry.ref === props.subtitle)
-  if (!art || !track?.url || props.info.subtitles.burned) return
+  if (!ready.value || !track?.url || props.info.subtitles.burned) return
   loadingSubs.value = true
-  art.subtitle.show = true
-  captions = mountCaptions(art.video, art.template.$subtitle, track.url, offset, (ok) => {
+  captions = mountCaptions(video.value!, captionLayer.value!, track.url, offset.value, (ok) => {
     loadingSubs.value = false
     if (!ok) notice(t('pl.subtitleFailed'))
   })
 }
-
-function notice(text: string) {
-  overlayNote.value = text
-  window.clearTimeout(noteTimer)
-  noteTimer = window.setTimeout(() => (overlayNote.value = ''), 3200)
+function closeMenus() {
+  settings.value = false
+  more.value = false
+}
+function closePanel() {
+  if (props.panelOpen) emit('closePanel')
+  else closeMenus()
 }
 
-// ── 控制栏上的"下一集"与"选集"
-function syncControls() {
-  if (!art) return
-  const want = [
-    {
-      name: 'cs-next',
-      on: props.hasNext,
-      position: 'left',
-      index: 11,
-      glyph: 'next',
-      tip: t('pl.next'),
-      event: 'next',
-    },
-    {
-      name: 'cs-episodes',
-      on: props.hasEpisodes,
-      position: 'right',
-      index: 5,
-      glyph: 'list',
-      tip: t('pl.episodes'),
-      event: 'episodes',
-    },
-  ] as const
-  for (const control of want) {
-    const exists = Boolean(art.controls[control.name])
-    if (exists && !control.on) art.controls.remove(control.name)
-    if (!exists && control.on)
-      art.controls.add({
-        name: control.name,
-        position: control.position,
-        index: control.index,
-        html: icon(control.glyph, 22),
-        tooltip: control.tip,
-        click: () => (control.event === 'next' ? emit('next') : emit('episodes')),
-      })
-  }
-}
-
-function onKey(event: KeyboardEvent) {
-  if (!art || event.ctrlKey || event.metaKey || event.altKey) return
-  const target = event.target as HTMLElement | null
-  if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
-  switch (event.key.toLowerCase()) {
-    case 'f':
-      art.fullscreen = !art.fullscreen
-      break
-    case 'm':
-      art.muted = !art.muted
-      break
-    case 'n':
-      if (props.hasNext) emit('next')
-      break
-    case 'escape':
-      // 全屏时浏览器自己退出全屏，这里收不到；收到了说明不在全屏。
-      if (!art.fullscreen) emit('escape')
-      break
-    default:
-      return
-  }
-  event.preventDefault()
-}
-
-onMounted(() => {
-  if (!stage.value) return
-  const top = document.createElement('div')
-  const accent = getComputedStyle(stage.value).getPropertyValue('--accent').trim()
-  art = new Artplayer({
-    container: stage.value,
-    url: props.source.url,
-    type: 'cinesail',
-    customType: {
-      cinesail(video, url) {
-        const source = props.source
-        if (!art || url !== source.url) return
-        release?.()
-        activeKey = source.key
-        release = mountStream(video, source, (failure) => {
-          if (activeKey === source.key) emit('failure', failure)
-        })
-      },
-    },
-    poster: props.source.poster ?? '',
-    theme: accent,
-    lang: lang.value === 'zh-CN' ? 'zh-cn' : 'en',
-    volume: props.volume,
-    muted: props.muted,
-    autoplay: false,
-    isLive: props.source.live,
-    pip: true,
-    setting: true,
-    playbackRate: true,
-    aspectRatio: true,
-    fullscreen: true,
-    fullscreenWeb: false,
-    hotkey: true,
-    miniProgressBar: true,
-    mutex: true,
-    backdrop: true,
-    playsInline: true,
-    autoOrientation: true,
-    lock: true,
-    fastForward: true,
-    gesture: true,
-    autoMini: false,
-    icons: {
-      play: icon('play', 24),
-      pause: icon('pause', 24),
-      volume: icon('volume', 22),
-      volumeClose: icon('mute', 22),
-      setting: icon('sliders', 22),
-      fullscreenOn: icon('expand', 22),
-      fullscreenOff: icon('shrink', 22),
-      pip: icon('pip', 22),
-      state: `<span class="pl-state">${icon('play', 34)}</span>`,
-      loading: '<div class="spin"></div>',
-      check: icon('check', 18),
-      arrowLeft: icon('chevL', 18),
-      arrowRight: icon('chevR', 18),
-      lock: icon('lock', 20),
-      unlock: icon('unlock', 20),
-      playbackRate: icon('gauge', 20),
-      aspectRatio: icon('expand', 20),
-      config: icon('sliders', 20),
-    },
-    layers: [{ name: 'top', html: top, style: { position: 'absolute', inset: '0 0 auto 0' } }],
-  })
-  const player = art
-  topHost.value = top
-  playerHost.value = player.template.$player
-  attachSettingLayout(player)
-  // 右键菜单里不放播放器库自带的版本信息一项。手机上没有右键菜单，这一项本来就不存在。
-  if (player.contextmenu.version) player.contextmenu.remove('version')
-  // 整个页面就是播放器：不用先点一下，快捷键就能用。
-  const focus = () => {
-    ;(player as unknown as { isFocus: boolean }).isFocus = true
-  }
-  focus()
-  player.on('blur', focus)
-
-  player.on('video:loadedmetadata', () => {
-    const { key, startSeconds, live } = props.source
-    if (activeKey !== key || !startSeconds || live) return
-    player.currentTime = Number.isFinite(player.duration)
-      ? Math.min(startSeconds, player.duration)
-      : startSeconds
-  })
-  player.on('video:canplay', () => {
-    const source = props.source
-    if (activeKey !== source.key || readyKey === source.key) return
-    readyKey = source.key
-    refreshMenus()
-    syncControls()
-    syncPlugins()
-    applySubtitle()
-    player.playbackRate = props.rate
-    if (!source.paused) void player.play().catch(() => undefined)
-    emit('ready', Number.isFinite(player.duration) ? player.duration : 0)
-  })
-  player.on('video:play', () => emit('play'))
-  player.on('video:pause', () => emit('pause'))
-  player.on('video:seeked', () => emit('seeked'))
-  player.on('video:ended', () => emit('ended'))
-  player.on('video:volumechange', () => emit('volume', player.volume, player.muted))
-  player.on('video:ratechange', () => emit('rate', player.playbackRate))
-  document.addEventListener('keydown', onKey)
-})
-
+// 等选集或字幕搜索接管后再关闭原菜单，切换期间控件显隐和焦点保持连续。
 watch(
-  () => props.source.key,
-  () => {
-    if (!art) return
-    const player = art
-    const source = props.source
-    release?.()
-    release = undefined
-    activeKey = ''
-    readyKey = ''
-    player.pause()
-    player.template.$player.classList.remove('art-error')
-    player.mask.show = false
-    player.poster = source.poster ?? ''
-    player.url = source.url
+  () => props.panelOpen,
+  (open) => {
+    if (open) closeMenus()
   },
 )
-watch(() => [props.hasNext, props.hasEpisodes], syncControls)
-watch(
-  () => [props.info, props.subtitle],
-  () => {
-    refreshMenus()
-    if (readyKey === props.source.key) applySubtitle()
-  },
-)
+
+function load() {
+  const el = video.value!
+  reset()
+  closeMenus()
+  paused.value = waiting.value = true
+  ready.value = false
+  time.value = duration.value = 0
+  buffered.value = []
+  applySubtitle()
+  release?.()
+  const source = props.source
+  release = openSource(
+    el,
+    source,
+    props.rate,
+    () => {
+      ready.value = true
+      waiting.value = false
+      syncTime()
+      if (!detach) {
+        detach = attachPlayer({
+          video: el,
+          extensions,
+          fullscreen,
+          controls: visible,
+          info: () => props.info,
+          notice,
+        }).detach
+      }
+      applySubtitle()
+      emit('ready', duration.value)
+    },
+    (error) => {
+      if (props.source.key === source.key) emit('failure', error)
+    },
+    () => emit('reveal', source.key),
+  )
+}
+
+// 插件拥有浮层元素，Vue 管理宿主壳、层叠、交互权限与生命周期。
+function placeLayer(host: HTMLElement, element: HTMLElement) {
+  if (host.firstChild !== element) host.replaceChildren(element)
+}
+const vLayer: ObjectDirective<HTMLElement, HTMLElement> = {
+  mounted: (el, binding) => placeLayer(el, binding.value),
+  updated: (el, binding) => placeLayer(el, binding.value),
+}
+
 watch(
   () => props.info.item.id,
   () => {
-    offset = 0
-    releasePlugins()
+    detach?.()
+    detach = undefined
+    offset.value = 0
+    overlayNote.value = ''
+    if (locked.value) toggleLock()
   },
 )
+watch(() => props.source.key, load)
+watch([() => props.info, () => props.subtitle], () => {
+  if (ready.value) applySubtitle()
+})
+watch(offset, (value) => captions?.setOffset(value))
+
+onMounted(() => {
+  const el = video.value!
+  canAdjustVolume.value = changeVolume(el, props.volume)
+  el.muted = props.muted
+  load()
+})
 
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKey)
-  window.clearTimeout(noteTimer)
-  releasePlugins()
-  release?.()
+  ready.value = false
+  clearTimeout(noteTimer)
+  detach?.()
   captions?.close()
-  topHost.value = null
-  playerHost.value = null
-  try {
-    art?.destroy(false)
-  } catch {
-    // 播放器还没建好就离开了。
-  }
-  art = undefined
+  release?.()
 })
 
 defineExpose({
-  refreshMenus,
   notice,
-  /** 当前位置（秒）。 */
-  position: () => art?.currentTime ?? 0,
-  /** 时长（秒）；量不到时为 0。 */
-  duration: () => (art && Number.isFinite(art.duration) ? art.duration : 0),
-  paused: () => art?.video.paused ?? true,
-  seek(seconds: number) {
-    if (art) art.currentTime = seconds
-  },
-  pause: () => art?.pause(),
-  exitFullscreen() {
-    if (art?.fullscreen) art.fullscreen = false
-  },
+  position: () => video.value?.currentTime ?? 0,
+  duration: () => duration.value,
+  paused: () => (video.value?.error ? paused.value : (video.value?.paused ?? true)),
+  seek: jump,
+  pause: () => video.value?.pause(),
+  exitFullscreen,
 })
 </script>
 
 <template>
-  <div ref="stage" class="pl-stage" />
-  <Teleport v-if="topHost" :to="topHost"><slot name="top" /></Teleport>
-  <Teleport v-if="playerHost" :to="playerHost">
+  <div
+    ref="stage"
+    class="pl-stage"
+    data-theme="dark"
+    :data-layout="layout"
+    :class="{ 'pl-idle': !visible }"
+    @pointermove="activity"
+    @pointerdown.capture="inputType"
+    @pointerleave="hovering = false"
+    @focusin="focus"
+    @focusout="focusing = false"
+    @contextmenu.prevent
+  >
+    <video
+      ref="video"
+      :style="picture"
+      :poster="source.poster"
+      playsinline
+      preload="auto"
+      @timeupdate="syncTime"
+      @progress="syncTime"
+      @durationchange="syncTime"
+      @play="syncPlayback"
+      @pause="syncPlayback"
+      @waiting="waiting = true"
+      @playing="waiting = false"
+      @canplay="waiting = false"
+      @volumechange="syncVolume"
+      @ended="emit('ended')"
+      @seeked="onSeeked"
+    />
+    <div class="pl-surface" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="reset" />
+    <div ref="captionLayer" class="pl-captions" :data-wrap="captionWrap" :class="{ aside: beside }" />
+    <div
+      v-for="[name, layer] in extensions.layers"
+      :key="name"
+      v-layer="layer.element"
+      class="pl-plugin"
+      :class="{ interactive: layer.interactive }"
+      :inert="locked || !layer.interactive"
+    />
+
+    <Transition name="pl-feedback">
+      <div v-if="hud" class="pl-hud" role="status">
+        <Icon :name="hud.icon" :size="23" />{{ hud.text }}<small v-if="hud.detail">{{ hud.detail }}</small>
+      </div>
+      <div v-else-if="waiting" class="pl-buffer" role="status" :aria-label="t('state.loading')">
+        <div class="spin" />
+      </div>
+      <div v-else-if="paused && !locked && !panel && !dragging" class="pl-state">
+        <Icon name="play" :size="34" />
+      </div>
+    </Transition>
+
+    <div class="pl-top" :inert="!visible">
+      <slot name="top" />
+    </div>
+    <PlayerControls
+      v-model:more="more"
+      :visible="visible"
+      :paused="paused"
+      :has-next="hasNext"
+      :has-episodes="hasEpisodes"
+      :live="source.live"
+      :source-key="source.key"
+      :time="time"
+      :duration="duration"
+      :buffered="buffered"
+      :volume="volume"
+      :muted="muted || volume === 0"
+      :can-adjust-volume="canAdjustVolume"
+      :fullscreen="fullscreen"
+      :pip="pip"
+      :can-pip="canPip"
+      :controls="extensions.controls"
+      :settings="settings"
+      @play="togglePlay"
+      @next="emit('next')"
+      @seek="jump"
+      @dragging="dragging = $event"
+      @mute="toggleMute"
+      @volume="setVolume"
+      @episodes="emit('episodes')"
+      @settings="settings = true"
+      @fullscreen="toggleFullscreen"
+      @pip="togglePip"
+    />
+    <IconBtn
+      v-if="touchWide && (visible || (locked && awake))"
+      class="pl-lock"
+      glassy
+      :icon="locked ? 'unlock' : 'lock'"
+      :label="t(locked ? 'pl.unlock' : 'pl.lock')"
+      @touchend.prevent="toggleLock"
+      @click="toggleLock"
+    />
+
     <div v-if="loadingSubs || overlayNote" class="pl-resume glass" role="status">
       {{ loadingSubs ? t('pl.subtitleLoading') : overlayNote }}
     </div>
-    <slot name="overlay" :show-tip="!loadingSubs && !overlayNote" />
-  </Teleport>
+    <div class="pl-dismiss" :class="{ open: panel, shaded: drawer }" @click="closePanel" />
+    <PlayerSettings
+      :open="settings"
+      :seek-step="seekStep"
+      :info="info"
+      :rate="rate"
+      :aspect="aspect"
+      :subtitle="subtitle"
+      :offset="offset"
+      :settings="extensions.settings"
+      @close="closePanel"
+      @search="emit('subtitleSearch')"
+      @choice="emit('choice', $event)"
+      @rate="setRate"
+      @seek-step="seekStep = $event"
+      @aspect="aspect = $event"
+      @offset="offset = $event"
+    />
+    <slot name="overlay" :show-tip="!locked && !loadingSubs && !overlayNote" />
+  </div>
 </template>

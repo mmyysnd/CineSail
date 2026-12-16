@@ -526,8 +526,6 @@ declare namespace CineSail {
       /** 播放器内的短提示。 */
       notice(text: string): void
       on(event: PlayerEvent, handler: (value?: any) => void): Disposable
-      /** 底层的 Artplayer 实例。不受版本规则保护，能用上面的接口完成的事不要用它。 */
-      readonly art: unknown
     }
 
     /** web/index.js 必须导出的函数。 */

@@ -17,7 +17,6 @@ export function mountCaptions(
     layer.replaceChildren(
       ...cues.map((cue) => {
         const line = document.createElement('div')
-        line.className = 'art-subtitle-line'
         line.textContent = cue.getCueAsHTML().textContent
         return line
       }),
@@ -46,7 +45,11 @@ export function mountCaptions(
   )
   element.addEventListener('error', () => onLoad(false), { signal })
   element.track.addEventListener('cuechange', render, { signal })
-  let native = false
+  const safari = video as HTMLVideoElement & {
+    webkitDisplayingFullscreen?: boolean
+    webkitPresentationMode?: string
+  }
+  let native = !!safari.webkitDisplayingFullscreen || safari.webkitPresentationMode === 'picture-in-picture'
   function nativeCaptions(show: boolean) {
     native = show
     element.track.mode = native ? 'showing' : 'hidden'
@@ -55,6 +58,15 @@ export function mountCaptions(
   video.addEventListener('webkitendfullscreen', () => nativeCaptions(false), { signal })
   video.addEventListener('enterpictureinpicture', () => nativeCaptions(true), { signal })
   video.addEventListener('leavepictureinpicture', () => nativeCaptions(false), { signal })
+  video.addEventListener(
+    'webkitpresentationmodechanged',
+    () =>
+      nativeCaptions(
+        safari.webkitPresentationMode === 'picture-in-picture' ||
+          safari.webkitPresentationMode === 'fullscreen',
+      ),
+    { signal },
+  )
   void fetch(url, { credentials: 'same-origin', signal })
     .then(async (response) => {
       if (!response.ok) throw new Error('subtitle')

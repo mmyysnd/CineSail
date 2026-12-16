@@ -57,7 +57,7 @@ async function prepare(directory) {
   const plugin = join(directory, 'skip.csplugin')
   const packer = process.env.CINESAIL_TEST_PACKPLUGIN
   execFileSync(packer || 'go', [...(packer ? [] : ['run', './tools/packplugin']), '--out', plugin, 'plugins/examples/player-skip'], { cwd: root, windowsHide: true })
-  return { paths, fixtures, plugin, media }
+  return { paths, fixtures: { ...fixtures, series: seriesTitle }, plugin, media }
 }
 
 async function freePort() {

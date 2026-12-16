@@ -19,7 +19,6 @@
   --fs-24: 24px;
   --fs-32: 32px;
   --fs-44: 44px;
-  --fs-60: 60px;
 
   /* 圆角 */
   --r-xs: 8px;
@@ -30,14 +29,22 @@
   --r-pill: 999px;
 
   /* 间距 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
   --gutter: clamp(18px, 4.2vw, 64px);
   --nav-h: 64px;
 
-  /* 大图与下方内容的叠压几何：深浅主题共用同一套数值，切换主题时布局不位移 */
+  /* 布局尺寸：深浅主题共用同一套数值，切换主题时布局不位移 */
   --hero-lap: clamp(60px, 9vh, 96px);
   --hero-base: clamp(120px, 17vh, 170px);
   --d-lap: 56px;
   --d-base: 120px;
+  --pl-popover-max-height: 410px;
 
   /* 动效 */
   --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
@@ -45,6 +52,7 @@
   --t-fast: 160ms;
   --t-mid: 280ms;
   --t-slow: 520ms;
+  --t-spin: 900ms;
 
   /* 不随主题变化的颜色：压在图片或遮罩之上的元素 */
   --scrim: rgba(0, 0, 0, 0.5);
@@ -75,10 +83,6 @@
   --pl-ink-86: rgba(255, 255, 255, 0.86);
   --pl-ink-66: rgba(255, 255, 255, 0.66);
   --pl-ink-60: rgba(255, 255, 255, 0.6);
-  --pl-ink-50: rgba(255, 255, 255, 0.5);
-  --pl-line-20: rgba(255, 255, 255, 0.2);
-  --pl-line-14: rgba(255, 255, 255, 0.14);
-  --pl-line-12: rgba(255, 255, 255, 0.12);
   --pl-fill-28: rgba(255, 255, 255, 0.28);
   --pl-fill-22: rgba(255, 255, 255, 0.22);
   --pl-fill-18: rgba(255, 255, 255, 0.18);
@@ -89,6 +93,7 @@
   --pl-pill: rgba(40, 40, 44, 0.6);
   --pl-state: rgba(40, 40, 44, 0.55);
   --pl-panel: rgba(26, 27, 30, 0.78);
+  --pl-scrim: rgba(0, 0, 0, 0.22);
   --pl-widget: rgba(30, 31, 35, 0.72);
   --pl-tip: rgba(30, 31, 35, 0.86);
   --pl-on: rgba(240, 197, 136, 0.14);

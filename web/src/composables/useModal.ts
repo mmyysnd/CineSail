@@ -15,8 +15,14 @@ function lockScroll(on: boolean) {
  * 弹出层（对话框、抽屉）的通用行为：打开时锁住页面滚动、把焦点移进面板并圈在里面，
  * 按 Esc 关闭；关闭后焦点回到打开它的元素。
  * 面板里带 data-autofocus 的元素优先获得焦点，否则是面板本身（需要 tabindex="-1"）。
+ * 多个面板共用一个返回入口时，由外层管理焦点恢复。
  */
-export function useModal(open: Ref<boolean>, panel: Ref<HTMLElement | null>, close: () => void) {
+export function useModal(
+  open: Ref<boolean>,
+  panel: Ref<HTMLElement | null>,
+  close: () => void,
+  { restoreFocus = true } = {},
+) {
   let returnTo: HTMLElement | null = null
   let active = false
   const id = Symbol('modal')
@@ -31,7 +37,13 @@ export function useModal(open: Ref<boolean>, panel: Ref<HTMLElement | null>, clo
     }
     const box = panel.value
     if (e.key !== 'Tab' || !box) return
-    const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length)
+    const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (el) =>
+        el.tabIndex >= 0 &&
+        !el.closest('[inert]') &&
+        el.getClientRects().length &&
+        getComputedStyle(el).visibility === 'visible',
+    )
     const first = items[0]
     const last = items[items.length - 1]
     if (!first || !last) {
@@ -54,7 +66,7 @@ export function useModal(open: Ref<boolean>, panel: Ref<HTMLElement | null>, clo
     if (active) return
     active = true
     stack.push(id)
-    returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (restoreFocus && document.activeElement instanceof HTMLElement) returnTo = document.activeElement
     lockScroll(true)
     // 用捕获阶段：赶在页面里其他按键处理之前。
     document.addEventListener('keydown', onKey, true)

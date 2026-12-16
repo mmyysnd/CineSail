@@ -1,10 +1,8 @@
-import type Artplayer from 'artplayer'
-import type { Setting } from 'artplayer'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { PlaybackChoice, PlaybackInfo } from '@/api/types'
 import { summarize, type Probe } from '@/composables/useCapabilities'
 import { parsePrefs } from '@/stores/prefs'
-import { settingHeight, subtitleEntries, syncSettings } from '@/components/player/settings'
+import { settingRows, subtitleEntries } from '@/components/player/settings'
 import { ensureNamespace } from '@/i18n'
 import {
   canFallback,
@@ -60,7 +58,15 @@ describe('summarize', () => {
 
 describe('parsePrefs', () => {
   it('没有保存过或内容不对时用默认值', () => {
-    const fallback = { volume: 0.7, muted: false, rate: 1, subtitleLang: '', audioLang: '', quality: '' }
+    const fallback = {
+      volume: 0.7,
+      muted: false,
+      rate: 1,
+      seekStep: 10,
+      subtitleLang: '',
+      audioLang: '',
+      quality: '',
+    }
     expect(parsePrefs(null)).toEqual(fallback)
     expect(parsePrefs('{oops')).toEqual(fallback)
     expect(parsePrefs('{"volume":7,"rate":"fast","muted":1}')).toEqual(fallback)
@@ -71,6 +77,17 @@ describe('parsePrefs', () => {
     expect(saved).toMatchObject({ volume: 0.3, muted: true, rate: 1.5, subtitleLang: 'off' })
   })
 
+  it('步长只接受六档秒数，旧偏好或无效值回退到 10 秒，不影响音量', () => {
+    for (const seekStep of [5, 10, 15, 30, 60, 300]) {
+      expect(parsePrefs(JSON.stringify({ seekStep })).seekStep).toBe(seekStep)
+    }
+    for (const seekStep of [undefined, '30', 0, 1, 35, -5, 600, null]) {
+      expect(parsePrefs(JSON.stringify({ seekStep, volume: 0.3 }))).toMatchObject({
+        seekStep: 10,
+        volume: 0.3,
+      })
+    }
+  })
   it('不把过时或无效的画质传给播放接口', () => {
     expect(parsePrefs('{"quality":"720p"}').quality).toBe('720p')
     expect(parsePrefs('{"quality":"4K"}').quality).toBe('')
@@ -98,57 +115,62 @@ describe('HLS 播放', () => {
     expect(entries[0]?.label).not.toEqual(entries[1]?.label)
   })
 
+  const baseInfo = (tracks: PlaybackInfo['subtitles']['tracks'], selected: string): PlaybackInfo => ({
+    sessionId: 'sid',
+    versionId: 1,
+    quality: 'auto',
+    mode: 'direct',
+    remote: false,
+    proxied: false,
+    live: false,
+    stream: { type: 'file', url: '/file' },
+    startMs: 0,
+    item: { id: 1, type: 'movie', title: 'Test', art: {}, externalIds: {} },
+    audio: { index: 0, tracks: [] },
+    subtitles: { selected, burned: false, tracks },
+    subtitleSearch: false,
+    versions: [{ id: 1, label: '1080p' }],
+    qualities: [{ id: 'original', available: true }],
+    heartbeatSec: 10,
+  })
+  it('点播显示当前步长并支持切换，直播隐藏，修改步长不切源', async () => {
+    await Promise.all([ensureNamespace('player'), ensureNamespace('common')])
+    const choose = vi.fn()
+    const change = vi.fn()
+    const steps = (live: boolean) =>
+      settingRows(
+        { ...baseInfo([], 'off'), live },
+        { rate: 1, aspect: 'auto', offset: 0, subtitle: 'off', seekStep: 60 },
+        new Map(),
+        choose,
+        vi.fn(),
+        vi.fn(),
+        change,
+      ).find((row) => row.id === 'seekStep')
+    const row = steps(false)
+    expect(row?.entries?.map((entry) => entry.id)).toEqual([5, 10, 15, 30, 60, 300])
+    expect(row?.value).toMatch(/1 (分钟|min)/)
+    row?.select?.(300)
+    expect(change).toHaveBeenCalledWith(300)
+    expect(choose).not.toHaveBeenCalled()
+    expect(steps(true)).toBeUndefined()
+  })
   it('播放器设置菜单在单字幕与多字幕下都能正常切换和关闭，无可用字幕时隐藏', async () => {
     await ensureNamespace('player')
-    const baseInfo = (tracks: PlaybackInfo['subtitles']['tracks'], selected: string): PlaybackInfo => ({
-      sessionId: 'sid',
-      versionId: 1,
-      quality: 'auto',
-      mode: 'direct',
-      remote: false,
-      proxied: false,
-      live: false,
-      stream: { type: 'file', url: '/file' },
-      startMs: 0,
-      item: { id: 1, type: 'movie', title: 'Test', art: {}, externalIds: {} },
-      audio: { index: 0, tracks: [] },
-      subtitles: { selected, burned: false, tracks },
-      subtitleSearch: false,
-      versions: [{ id: 1, label: '1080p' }],
-      qualities: [{ id: 'original', available: true }],
-      heartbeatSec: 10,
-    })
-    const makePlayer = () => {
-      const items = new Map<string, Setting>()
-      const player = {
-        setting: {
-          find: (name: string) => items.get(name),
-          remove: (name: string) => items.delete(name),
-          add: (opt: Setting) => items.set(opt.name!, opt),
-        },
-      } as unknown as Artplayer
-      return { player, items }
+    const picked: PlaybackChoice[] = []
+    function menu(info: PlaybackInfo) {
+      const rows = settingRows(
+        info,
+        { rate: 1, aspect: 'auto', offset: 0, subtitle: info.subtitles.selected, seekStep: 10 },
+        new Map(),
+        (choice) => picked.push(choice),
+        () => undefined,
+        () => undefined,
+        () => undefined,
+      )
+      return (id: string) => rows.find((row) => row.id === id)
     }
-
-    // 无可用字幕：不显示字幕菜单。
-    const empty = makePlayer()
-    syncSettings(
-      empty.player,
-      baseInfo([], 'off'),
-      'off',
-      0,
-      () => {},
-      () => {},
-      () => '',
-    )
-    expect(empty.items.has('cs-subtitle')).toBe(false)
-
-    const pick = (menu: Setting | undefined, index: number, player: Artplayer) => {
-      const item = menu?.selector?.[index] as Parameters<NonNullable<Setting['onSelect']>>[0]
-      menu?.onSelect?.call(player, item, {} as HTMLDivElement, new Event('click'))
-    }
-
-    // 单字幕：显示"关闭"和该字幕两项，可从字幕切到关闭，也可从关闭切回该字幕。
+    expect(menu(baseInfo([], 'off'))('subtitle')).toBeUndefined()
     const singleTrack = {
       ref: 'x:1',
       language: 'zh-Hans',
@@ -159,62 +181,44 @@ describe('HLS 播放', () => {
       external: true,
       url: '/sub/x:1.vtt',
     }
-    const picked: PlaybackChoice[] = []
-    const single = makePlayer()
-    syncSettings(
-      single.player,
-      baseInfo([singleTrack], 'x:1'),
-      'x:1',
-      0,
-      () => {},
-      (choice) => picked.push(choice),
-      () => '',
-    )
-    const subMenu = single.items.get('cs-subtitle')
-    expect(subMenu?.selector?.map((s) => ({ value: s.value, default: s.default }))).toEqual([
-      { value: 'off', default: false },
-      { value: 'x:1', default: true },
-    ])
-    pick(subMenu, 0, single.player)
-    expect(picked).toEqual([{ subtitle: 'off' }])
+    const single = menu(baseInfo([singleTrack], 'x:1'))
+    expect(single('subtitle')?.entries?.map((s) => s.id)).toEqual(['off', 'x:1'])
+    expect(single('subtitle')?.selected).toBe('x:1')
+    expect(single('offset')).toBeDefined()
+    single('subtitle')?.select?.('off')
+    const off = menu(baseInfo([singleTrack], 'off'))
+    expect(off('subtitle')?.selected).toBe('off')
+    expect(off('offset')).toBeUndefined()
+    off('subtitle')?.select?.('x:1')
+    const track2 = { ...singleTrack, ref: 'e:3', language: 'en', external: false, url: '/sub/e:3.vtt' }
+    const multi = menu(baseInfo([singleTrack, track2], 'x:1'))
+    expect(multi('subtitle')?.entries?.map((s) => s.id)).toEqual(['off', 'x:1', 'e:3'])
+    multi('subtitle')?.select?.('e:3')
+    expect(picked).toEqual([{ subtitle: 'off' }, { subtitle: 'x:1' }, { subtitle: 'e:3' }])
 
-    // 切到关闭后再刷新菜单，再切回该字幕。
-    syncSettings(
-      single.player,
-      baseInfo([singleTrack], 'off'),
-      'off',
-      0,
-      () => {},
-      (choice) => picked.push(choice),
-      () => '',
-    )
-    const subMenuOff = single.items.get('cs-subtitle')
-    expect(subMenuOff?.selector?.map((s) => ({ value: s.value, default: s.default }))).toEqual([
-      { value: 'off', default: true },
-      { value: 'x:1', default: false },
-    ])
-    expect(single.items.has('cs-offset')).toBe(false)
-    pick(subMenuOff, 1, single.player)
-    expect(picked).toEqual([{ subtitle: 'off' }, { subtitle: 'x:1' }])
-
-    // 多字幕：在多条字幕与关闭之间切换。
-    const secondTrack = { ...singleTrack, ref: 'e:3', language: 'en', external: false, url: '/sub/e:3.vtt' }
-    const multi = makePlayer()
-    const multiPicked: PlaybackChoice[] = []
-    syncSettings(
-      multi.player,
-      baseInfo([singleTrack, secondTrack], 'x:1'),
-      'x:1',
-      0,
-      () => {},
-      (choice) => multiPicked.push(choice),
-      () => '',
-    )
-    const multiMenu = multi.items.get('cs-subtitle')
-    expect(multiMenu?.selector?.map((s) => s.value)).toEqual(['off', 'x:1', 'e:3'])
-    pick(multiMenu, 2, multi.player)
-    pick(multiMenu, 0, multi.player)
-    expect(multiPicked).toEqual([{ subtitle: 'e:3' }, { subtitle: 'off' }])
+    const rich = menu({
+      ...baseInfo([singleTrack], 'x:1'),
+      subtitleSearch: true,
+      audio: {
+        index: 2,
+        tracks: [2, 3].map((index) => ({ index, channels: 2, codec: 'aac', isDefault: false })),
+      },
+      qualities: [
+        { id: 'auto', available: true },
+        { id: '720p', available: true },
+        { id: '480p', available: false },
+      ],
+      versions: [
+        { id: 1, label: 'A' },
+        { id: 2, label: 'B' },
+      ],
+    })
+    expect(rich('search')).toBeDefined()
+    expect(rich('quality')?.entries?.map((s) => s.id)).toEqual(['auto', '720p'])
+    rich('quality')?.select?.('720p')
+    rich('audio')?.select?.(3)
+    rich('version')?.select?.(2)
+    expect(picked.slice(-3)).toEqual([{ quality: '720p' }, { audioIndex: 3 }, { versionId: 2 }])
   })
   it('Safari 与 iOS 浏览器走原生，Chrome 和 Firefox 有 MSE 时走 hls.js', () => {
     expect(nativeHLS(true, true, 'Macintosh Version/18 Safari/605.1')).toBe(true)
@@ -268,36 +272,5 @@ describe('播放器里的文字', () => {
     expect(pictureTag(undefined)).toBe('')
     expect(clock(754)).toBe('12:34')
     expect(clock(3723)).toBe('1:02:03')
-  })
-})
-
-describe('播放器设置面板高度', () => {
-  it('内容未超上限时按真实内容加留白与边框向上取整，不出滚动条', () => {
-    expect(settingHeight({ panelHeight: 210, paddingY: 12, borderY: 1, maxHeight: 360 })).toEqual({
-      height: 223,
-      overflow: false,
-    })
-    expect(settingHeight({ panelHeight: 214.5, paddingY: 12, borderY: 1, maxHeight: 360 })).toEqual({
-      height: 228,
-      overflow: false,
-    })
-  })
-
-  it('内容超过上限时钳在上限并开启滚动', () => {
-    expect(settingHeight({ panelHeight: 550, paddingY: 12, borderY: 1, maxHeight: 360 })).toEqual({
-      height: 360,
-      overflow: true,
-    })
-  })
-
-  it('横屏等窄高度画面按可用上限收紧，未超上限仍不滚动', () => {
-    expect(settingHeight({ panelHeight: 298, paddingY: 12, borderY: 1, maxHeight: 289 })).toEqual({
-      height: 289,
-      overflow: true,
-    })
-    expect(settingHeight({ panelHeight: 172, paddingY: 12, borderY: 1, maxHeight: 289 })).toEqual({
-      height: 185,
-      overflow: false,
-    })
   })
 })

@@ -45,6 +45,7 @@ const prefs = usePrefsStore().player
 const online = useOnline()
 const home = useHomeStore()
 
+const fullscreenRoot = ref<HTMLElement | null>(null)
 const player = ref<InstanceType<typeof CsPlayer> | null>(null)
 const info = shallowRef<PlaybackInfo | null>(null)
 /** 最近一次成功的播放信息：换集、出错时加载层与失败层仍然有标题和背景可用。 */
@@ -53,7 +54,7 @@ const loading = ref(true)
 const errorCode = ref('')
 const retrying = ref(false)
 const subtitle = ref('off')
-/** 画面右侧开着的面板：选集，或者在线搜索字幕。 */
+/** 当前打开的业务面板：选集，或者在线搜索字幕。 */
 const panel = ref<'' | 'episodes' | 'subtitles'>('')
 const resumedAt = ref(0)
 const resumeOut = ref(false)
@@ -64,7 +65,6 @@ let fallbacks = 0
 let beat: number | undefined
 let ticks = 0
 let tipTimer: number | undefined
-let loadTimer: number | undefined
 let countTimer: number | undefined
 let ended = false
 let sequence = 0
@@ -228,9 +228,8 @@ function fail(code: string) {
 function clearTimers() {
   window.clearInterval(beat)
   window.clearTimeout(tipTimer)
-  window.clearTimeout(loadTimer)
   window.clearInterval(countTimer)
-  beat = tipTimer = loadTimer = countTimer = undefined
+  beat = tipTimer = countTimer = undefined
   countdown.value = 0
   resumedAt.value = 0
 }
@@ -275,12 +274,15 @@ function report(extra: Partial<PlaybackProgress> = {}) {
   })
 }
 
+function reveal(key: string) {
+  // 换集请求期间旧视频仍在，迟到的上一帧不能揭掉新一集的加载层。
+  if (info.value && source.value?.key === key) loading.value = false
+}
+
 function onReady() {
   const current = info.value
   if (!current) return
   changingSource = false
-  // 画面出来后再让加载层淡出，免得先闪一下黑。
-  loadTimer = window.setTimeout(() => (loading.value = false), 500)
   if (showResume) {
     showResume = false
     resumedAt.value = current.startMs / 1000
@@ -355,7 +357,7 @@ async function choose(choice: PlaybackChoice) {
   }
   switching = true
   const operation = request
-  const paused = !changingSource && (player.value?.paused() ?? false)
+  const paused = changingSource ? !!source.value?.paused : (player.value?.paused() ?? false)
   const position = positionMs()
   if (!choice.failedMode) player.value?.notice(t(switchNoticeKey(choice)))
   try {
@@ -376,17 +378,14 @@ async function choose(choice: PlaybackChoice) {
     }
     if (choice.quality) prefs.quality = result.quality
     if (choice.subtitle && !result.subtitles.dropped) rememberSubtitle(result, result.subtitles.selected)
-    accept(result, choice.failedMode ? false : paused, false)
+    accept(result, paused, false)
   } catch (error) {
     if (info.value !== current || operation?.signal.aborted) return
     const code = error instanceof ApiError ? error.code : 'internal'
     if (choice.failedMode || code === 'not_found' || code === 'session_terminated') fail(code)
     else player.value?.notice(t(playErrorKey(code)))
   } finally {
-    if (operation === request) {
-      switching = false
-      player.value?.refreshMenus()
-    }
+    if (operation === request) switching = false
   }
 }
 
@@ -520,6 +519,7 @@ watch(
     resumeAt = undefined
     resumePaused = false
     endSession()
+    player.value?.pause()
     savedChoice = {}
     void start()
   },
@@ -543,11 +543,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pl" data-theme="dark">
+  <div ref="fullscreenRoot" class="pl" data-theme="dark">
     <CsPlayer
       v-if="source && displayInfo && !errorCode"
-      :key="source.live ? 'live' : 'vod'"
       ref="player"
+      v-model:seek-step="prefs.seekStep"
+      :fullscreen-root="fullscreenRoot"
+      :panel-open="!!panel"
       :source="source"
       :info="displayInfo"
       :subtitle="subtitle"
@@ -557,6 +559,7 @@ onBeforeUnmount(() => {
       :muted="prefs.muted"
       :rate="prefs.rate"
       @ready="onReady"
+      @reveal="reveal"
       @failure="onFailure"
       @play="onPlay"
       @pause="report()"
@@ -569,18 +572,17 @@ onBeforeUnmount(() => {
       @episodes="togglePanel('episodes')"
       @subtitle-search="togglePanel('subtitles')"
       @escape="onEscape"
+      @close-panel="panel = ''"
     >
       <template #top>
-        <div class="pl-top">
-          <IconBtn icon="back" :icon-size="22" :label="t('act.back')" glassy @click="back" />
-          <div class="pl-title">
-            <b>{{ title }}</b>
-            <span>{{ displayInfo.live ? t('pl.live') : subtitleLine }}</span>
-          </div>
-          <span class="pl-mode">
-            <Icon name="bolt" :size="13" />{{ t(modeLabels[displayInfo.mode]) }}<i v-if="tag">{{ tag }}</i>
-          </span>
+        <IconBtn icon="back" :icon-size="22" :label="t('act.back')" glassy @click="back" />
+        <div class="pl-title">
+          <b>{{ title }}</b>
+          <span>{{ displayInfo.live ? t('pl.live') : subtitleLine }}</span>
         </div>
+        <span class="pl-mode">
+          <Icon name="bolt" :size="13" />{{ t(modeLabels[displayInfo.mode]) }}<i v-if="tag">{{ tag }}</i>
+        </span>
       </template>
       <template #overlay="{ showTip }">
         <div v-if="countdown > 0 && showTip" class="pl-resume glass" role="status">
@@ -598,6 +600,7 @@ onBeforeUnmount(() => {
         </div>
         <EpisodePanel
           v-if="info?.item.seriesId"
+          :key="info.item.seriesId"
           :open="panel === 'episodes'"
           :series-id="info.item.seriesId"
           :episode-id="info.item.id"
@@ -606,6 +609,7 @@ onBeforeUnmount(() => {
         />
         <SubtitleSearch
           v-if="info?.subtitleSearch"
+          :key="info.sessionId"
           :open="panel === 'subtitles'"
           :session-id="info.sessionId"
           @close="panel = ''"

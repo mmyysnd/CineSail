@@ -18,7 +18,6 @@
     "e2e": "node ../tools/stage13/browser.mjs"
   },
   "dependencies": {
-    "artplayer": "5.3.0",
     "hls.js": "1.7.4",
     "pinia": "4.1.0",
     "vue": "3.5.46",
