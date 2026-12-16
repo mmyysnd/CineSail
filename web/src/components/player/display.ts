@@ -17,6 +17,9 @@ type WebkitDocument = Document & {
   webkitExitFullscreen?(): Promise<void> | void
 }
 
+// 方向锁属于整个文档。用播放器的 signal 标记当前仍需要横屏的实例。
+let landscapeOwner: AbortSignal | undefined
+
 export function isIOS() {
   return (
     /iP(hone|od|ad)/.test(navigator.userAgent) ||
@@ -35,11 +38,49 @@ export function useDisplay(
   const doc = document as WebkitDocument
   const listeners = new AbortController()
   const { signal } = listeners
+  let pageHidden = false
+
+  async function lockLandscape() {
+    if (landscapeOwner === signal) return
+    try {
+      const orientation = screen.orientation
+      if (typeof orientation?.lock !== 'function' || typeof orientation.unlock !== 'function') return
+      landscapeOwner = signal
+      await orientation.lock('landscape')
+      // 迟到的锁定需要补解锁，但不能打断已经再次进入的全屏。
+      if (!landscapeOwner) orientation.unlock()
+    } catch {
+      // 拒绝方向锁不影响全屏。旧请求仍可能成功，统一在退出时清理。
+    }
+  }
+
+  function releaseLandscape() {
+    if (landscapeOwner !== signal) return
+    landscapeOwner = undefined
+    try {
+      screen.orientation.unlock()
+    } catch {
+      // 页面离开时浏览器可能已经收回方向控制权。
+    }
+  }
 
   function syncFullscreen() {
-    fullscreen.value =
-      (doc.fullscreenElement ?? doc.webkitFullscreenElement) === fullscreenRoot.value ||
-      !!video.value?.webkitDisplayingFullscreen
+    if (signal.aborted || pageHidden) return
+    const element = doc.fullscreenElement ?? doc.webkitFullscreenElement
+    const inPlayer = !!element && element === fullscreenRoot.value
+    fullscreen.value = inPlayer || !!video.value?.webkitDisplayingFullscreen
+    if (inPlayer) void lockLandscape()
+    else releaseLandscape()
+  }
+
+  function onPageHide() {
+    pageHidden = true
+    releaseLandscape()
+  }
+
+  function onPageShow() {
+    pageHidden = false
+    syncFullscreen()
   }
 
   function syncPip() {
@@ -60,8 +101,9 @@ export function useDisplay(
       else if (doc.webkitFullscreenElement) await doc.webkitExitFullscreen?.()
       else if (fullscreen.value) video.value?.webkitExitFullscreen?.()
     } catch {
-      syncFullscreen()
+      // 退出可能被拒绝，以浏览器实际的全屏元素为准。
     }
+    syncFullscreen()
   }
 
   async function toggleFullscreen() {
@@ -83,7 +125,9 @@ export function useDisplay(
         }
       }
       notice(t('pl.fullscreenFailed'))
+      return
     }
+    syncFullscreen()
   }
 
   async function togglePip() {
@@ -103,6 +147,8 @@ export function useDisplay(
     const el = video.value!
     for (const type of ['fullscreenchange', 'webkitfullscreenchange'])
       doc.addEventListener(type, syncFullscreen, { signal })
+    window.addEventListener('pagehide', onPageHide, { signal })
+    window.addEventListener('pageshow', onPageShow, { signal })
     el.addEventListener('webkitbeginfullscreen', () => (fullscreen.value = true), { signal })
     el.addEventListener('webkitendfullscreen', () => (fullscreen.value = false), { signal })
     for (const type of [
@@ -114,6 +160,9 @@ export function useDisplay(
       el.addEventListener(type, syncPip, { signal })
     syncPip()
   })
-  onBeforeUnmount(() => listeners.abort())
+  onBeforeUnmount(() => {
+    listeners.abort()
+    releaseLandscape()
+  })
   return { fullscreen, canPip, pip, togglePip, exitFullscreen, toggleFullscreen }
 }

@@ -81,6 +81,7 @@
 - The timeline shows elapsed time on the left and total duration on the right. Controls sit underneath. On phones and in tight spaces, the volume slider hides and the mute button stays visible. Open **More actions** for controls that do not fit. Live streams show a Live label in place of the timeline.
 - The volume and subtitle timing sliders match the timeline. Drag either slider or focus it and use the left and right arrow keys to adjust volume by 1% or subtitle timing by 0.5 seconds.
 - On touchscreens, tap to show or hide controls. Hold for 2× playback and release to restore your speed.
+- On phones with a browser that supports orientation lock, entering full screen switches to landscape. You can turn the phone either way. Exiting full screen or leaving the player restores your usual rotation settings.
 - For on-demand video, double-tap either side of the picture or press the left or right arrow key to skip 10 seconds by default. The same keys work when the timeline has focus. In **Playback settings**, set **Skip interval** to 5, 10, 15 or 30 seconds, or 1 or 5 minutes. Your browser remembers the selection.
 - In landscape or full screen, you can lock the controls. Swipe horizontally to preview a seek, or vertically on the left for picture brightness and on the right for volume. Live streams do not support seeking. Some devices require hardware volume buttons and use system controls in native video full screen.
 
