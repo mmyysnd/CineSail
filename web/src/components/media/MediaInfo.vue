@@ -6,6 +6,7 @@ import SelectInput from '@/components/base/SelectInput.vue'
 import Tag from '@/components/base/Tag.vue'
 import { t } from '@/i18n'
 import { usePrefsStore } from '@/stores/prefs'
+import { preferredTrack } from '@/utils/language'
 import {
   audioLabel,
   hdrLabel,
@@ -81,7 +82,10 @@ function isHdr(version: Version): boolean {
   return Boolean(version.video && hdrLabel(version.video.hdr) !== 'SDR')
 }
 
-/** 播放时默认用的那一条正常显示，其余调淡；没有标明默认的，第一条算。 */
+// 这里只预览本机偏好，最终音轨仍由服务端结合观看记录与播放能力决定。
+const preferredAudio = computed(() => preferredTrack(current.value?.audio ?? [], prefs.audioLang))
+
+/** 没有偏好时突出文件默认轨道，没有标明默认的，第一条算。 */
 function isMain(
   track: AudioTrack | SubtitleTrack,
   index: number,
@@ -148,7 +152,7 @@ const hasTracks = computed(() => {
         <b
           v-for="(track, i) in current.audio"
           :key="track.index"
-          :class="{ dim: !isMain(track, i, current.audio) }"
+          :class="{ dim: preferredAudio ? track !== preferredAudio : !isMain(track, i, current.audio) }"
         >
           {{ audioLabel(track) }}
         </b>

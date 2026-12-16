@@ -22,7 +22,13 @@ func TestEveryTechnicalToken(t *testing.T) {
 	}
 }
 func TestEveryLanguageAlias(t *testing.T) {
-	aliases := map[string]string{"zh chi zho chs sc zh-cn zh-hans gb 简 简体 简中 简体中文": "zh-Hans", "cht tc zh-tw zh-hk zh-hant big5 繁 繁体 繁中 繁體中文": "zh-Hant", "en eng english 英 英文": "en", "ja jpn jp 日 日文": "ja", "ko kor kr 韩 韩文": "ko", "chs&eng chs-eng zh+en 简英 中英 双语": "zh-Hans", "fre fra fr": "fr", "ger deu de": "de"}
+	aliases := map[string]string{
+		"zh chi zho": "zh",
+		"chs sc zh-cn zh-sg zh-hans zh-Hans-TW gb 简 简体 简中 简体中文 簡 簡體 簡中 簡體中文":    "zh-Hans",
+		"cht tc zh-tw zh-hk zh-mo zh-hant zh_Hant_CN big5 繁 繁体 繁體 繁中 繁体中文 繁體中文": "zh-Hant",
+		"en eng english 英 英文": "en", "ja jpn jp 日 日文": "ja", "ko kor kr 韩 韩文": "ko",
+		"chs&eng chs-eng zh+en 简英 中英 双语": "zh-Hans", "fre fra fr": "fr", "ger deu de": "de",
+	}
 	for group, want := range aliases {
 		for _, alias := range strings.Fields(group) {
 			if got := NormalizeLanguage(alias); got != want {

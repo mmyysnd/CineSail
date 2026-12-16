@@ -1,0 +1,6 @@
+{
+  "badAddress": "請輸入以 http:// 或 https:// 開頭的網址。",
+  "noPosters": "在這個網址找不到海報（伺服器回應 {status}）。",
+  "unreachable": "無法連上圖片伺服器。",
+  "ready": "已連上圖片伺服器。"
+}

@@ -99,6 +99,24 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 	}
 }
 
+func TestSetupTraditionalChinese(t *testing.T) {
+	s, h := fixture(t)
+	setupLanguage := func(language string) *httptest.ResponseRecorder {
+		return request(h, "POST", "/api/setup", strings.Replace(setupBody, "zh-CN", language, 1))
+	}
+	for _, tag := range []string{"zh-Hant", "zh-HK", "zh", "fr"} {
+		if rec := setupLanguage(tag); rec.Code != 400 || !strings.Contains(rec.Body.String(), `"language"`) {
+			t.Fatalf("unsupported language %q: %d %s", tag, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := setupLanguage("zh-TW"); rec.Code != 200 || s.Settings.GetString("site.language") != "zh-TW" {
+		t.Fatalf("setup: %d %s", rec.Code, rec.Body.String())
+	}
+	if boot := request(h, "GET", "/api/bootstrap", ""); !strings.Contains(boot.Body.String(), `"language":"zh-TW"`) {
+		t.Fatal(boot.Body.String())
+	}
+}
+
 func TestSetupIsolationAndConcurrentCompletion(t *testing.T) {
 	s, h := fixture(t)
 	if rec := request(h, "POST", "/api/auth/login", `{}`); rec.Code != 403 {

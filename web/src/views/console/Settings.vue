@@ -16,7 +16,7 @@ import Tag from '@/components/base/Tag.vue'
 import TextInput from '@/components/base/TextInput.vue'
 import { toast } from '@/components/base/toast'
 import ErrorState from '@/components/media/ErrorState.vue'
-import { t, type MessageKey } from '@/i18n'
+import { languageOptions, t, type MessageKey } from '@/i18n'
 import { useSiteStore } from '@/stores/site'
 import ConsolePage from './ConsolePage.vue'
 import PresetNumber from './PresetNumber.vue'
@@ -114,10 +114,6 @@ onBeforeUnmount(() => {
 
 // ── 选项
 
-const languages = [
-  { value: 'zh-CN', label: '简体中文' },
-  { value: 'en', label: 'English' },
-] as const
 const themes = computed(() => [
   { value: 'auto' as const, label: t('c.set.theme.auto') },
   { value: 'dark' as const, label: t('c.set.theme.dark') },
@@ -231,7 +227,7 @@ async function check() {
         </Field>
         <div class="two">
           <Field v-slot="attrs" :label="t('c.set.language')" :hint="t('c.set.languageHint')">
-            <SelectInput v-model="draft['site.language']" v-bind="attrs" :options="languages" />
+            <SelectInput v-model="draft['site.language']" v-bind="attrs" :options="languageOptions" />
           </Field>
           <Field v-slot="attrs" :label="t('c.set.theme')">
             <SelectInput v-model="draft['site.theme']" v-bind="attrs" :options="themes" />

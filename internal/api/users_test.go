@@ -507,7 +507,7 @@ func TestSettingsReadAndPatch(t *testing.T) {
 		t.Errorf("client = %+v", body.Info.Client)
 	}
 	// 把来源加进受信任的代理之后，同一个请求带着转发头就被识别成真正的访问者。
-	patch := `{"site.name":"  家庭影院  ","access.session_days":7,"network.trusted_proxies":["192.0.2.0/24"],"backup.keep":14,"history.retention_days":90}`
+	patch := `{"site.name":"  家庭影院  ","site.language":"zh-TW","access.session_days":7,"network.trusted_proxies":["192.0.2.0/24"],"backup.keep":14,"history.retention_days":90}`
 	rec := request(w.h, "PATCH", "/api/console/settings", patch, w.admin)
 	if rec.Code != 200 {
 		t.Fatalf("patch = %d %s", rec.Code, rec.Body.String())
@@ -523,8 +523,8 @@ func TestSettingsReadAndPatch(t *testing.T) {
 	if direct := fetch[settingsBody](t, w.h, "/api/console/settings", w.admin); direct.Info.Client.IP != "192.0.2.1" || direct.Info.Client.ViaProxy {
 		t.Errorf("direct client from a trusted address = %+v", direct.Info.Client)
 	}
-	// 立即生效：站点名称出现在启动数据里。
-	if boot := request(w.h, "GET", "/api/bootstrap", ""); !strings.Contains(boot.Body.String(), "家庭影院") {
+	// 站点名称和默认语言立即出现在启动数据里。
+	if boot := request(w.h, "GET", "/api/bootstrap", ""); !strings.Contains(boot.Body.String(), "家庭影院") || !strings.Contains(boot.Body.String(), `"language":"zh-TW"`) {
 		t.Errorf("bootstrap after renaming the site: %s", boot.Body.String())
 	}
 	// 逐项校验，有一项不对就一项都不写。
@@ -532,6 +532,7 @@ func TestSettingsReadAndPatch(t *testing.T) {
 		`{"site.name":"Other","backup.keep":0}`:                              "backup.keep",
 		`{"site.name":"Other","backup.time":"25:00"}`:                        "backup.time",
 		`{"site.name":"Other","site.theme":"pink"}`:                          "site.theme",
+		`{"site.name":"Other","site.language":"zh-Hant"}`:                    "site.language",
 		`{"site.name":"Other","setup.completed_at":1}`:                       "setup.completed_at",
 		`{"site.name":"Other","update.last_check":{}}`:                       "update.last_check",
 		`{"site.name":"Other","guest.policy":{}}`:                            "guest.policy",

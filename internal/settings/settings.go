@@ -28,7 +28,7 @@ type definition struct {
 var definitions = map[string]definition{
 	"setup.completed_at":        {nil, integer(1, 1<<62)},
 	"site.name":                 {"CineSail", text(1, 80)},
-	"site.language":             {"zh-CN", enum("zh-CN", "en")},
+	"site.language":             {"zh-CN", enum("zh-CN", "zh-TW", "en")},
 	"site.theme":                {"dark", enum("auto", "dark", "light")},
 	"access.guest":              {false, boolean},
 	"access.registration":       {false, boolean},

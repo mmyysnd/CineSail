@@ -26,6 +26,27 @@ func testStore(t *testing.T) (*Store, *db.DB) {
 	return s, d
 }
 
+func TestSiteLanguage(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := context.Background()
+	if s.GetString("site.language") != "zh-CN" {
+		t.Fatal("unexpected default language")
+	}
+	for _, tag := range []string{"en", "zh-CN", "zh-TW"} {
+		if err := s.Set(ctx, "site.language", tag); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Reload(ctx); err != nil || s.GetString("site.language") != tag {
+			t.Fatalf("reload %s: %v", tag, err)
+		}
+	}
+	for _, tag := range []string{"zh", "zh-Hant", "zh-HK", "zh-tw", ""} {
+		if err := s.Set(ctx, "site.language", tag); err == nil || s.GetString("site.language") != "zh-TW" {
+			t.Fatalf("unsupported language %q", tag)
+		}
+	}
+}
+
 func TestDefaultsValidationAndNormalization(t *testing.T) {
 	s, _ := testStore(t)
 	if s.Has("setup.completed_at") || s.GetBool("access.guest") || s.GetBool("access.registration") {

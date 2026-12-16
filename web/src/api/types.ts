@@ -397,6 +397,7 @@ export type PlaybackChoice = Pick<
 >
 
 export interface PlaybackSwitch extends PlaybackChoice {
+  prefs?: PlaybackStart['prefs']
   positionMs: number
   caps: Capabilities
 }

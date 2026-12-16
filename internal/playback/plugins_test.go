@@ -30,7 +30,10 @@ module.exports = {
     return { url: base() + '/movie.mp4?p=' + req.proxied + '&ua=' + encodeURIComponent(req.userAgent.slice(0, 7)), container: 'mp4', expiresInSec: 600 }
   } },
   subtitles: {
-    search(req) { return [{ id: 'a', language: 'zh-Hans', title: req.title + ' / ' + req.file.name, format: 'srt', score: 90, data: { secret: 'server-side' } }] },
+    search(req) {
+      cs.storage.set('query', { languages: req.languages.join(',') })
+      return [{ id: 'a', language: req.languages[0], title: req.title + ' / ' + req.file.name, format: 'srt', score: 90, data: { secret: 'server-side' } }]
+    },
     download(c) { return { content: '1\n00:00:01,000 --> 00:00:02,000\n' + c.data.secret + '\n' } }
   },
   events: {
@@ -214,7 +217,23 @@ func TestOnlineSubtitlesAndPlaybackEvents(t *testing.T) {
 	wantError(t, err, 404, "not_found")
 
 	before, _ := os.ReadDir(w.media)
+	for _, tc := range []struct{ site, want string }{
+		{"zh-CN", "zh-Hans,en"}, {"en", "en,zh-Hans"}, {"zh-TW", "zh-Hant,zh-Hans,en"},
+	} {
+		if err := w.store.Set(ctx, "site.language", tc.site); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.svc.SearchSubtitles(ctx, reader.Owner, info.SessionID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := read("query")["languages"]; got != tc.want {
+			t.Errorf("site %s: requested %v, want %s", tc.site, got, tc.want)
+		}
+	}
 	hits, err := w.svc.SearchSubtitles(ctx, reader.Owner, info.SessionID, []string{"zh-Hans"})
+	if got := read("query")["languages"]; got != "zh-Hans" {
+		t.Errorf("explicit language overridden: %v", got)
+	}
 	if err != nil || len(hits) != 1 || hits[0].Title != "Feature / feature.mp4" || hits[0].Language != "zh-Hans" {
 		t.Fatalf("search = %+v %v", hits, err)
 	}

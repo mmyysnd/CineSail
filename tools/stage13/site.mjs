@@ -5,8 +5,14 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const card = (page, title) => page.locator('.grid a[href^="/item/"]').filter({ hasText: title })
 const heading = (page, name) => page.getByRole('heading', { name, exact: true })
 
+const languageCases = [
+  { lang: 'zh-CN', theme: 'light', recent: '最近添加', done: '站点初始化已完成', login: '登录', register: '创建账户', console: '登录控制台' },
+  { lang: 'zh-TW', theme: 'dark', recent: '最近新增', done: '網站初始設定已完成', login: '登入', register: '建立帳號', console: '登入管理後台' },
+  { lang: 'en', theme: 'dark', recent: 'Recently Added', done: 'Site setup completed', login: 'Sign in', register: 'Create an account', console: 'Sign in to Console' },
+]
+
 async function pickLanguage(page, lang) {
-  await page.getByRole('button', { name: /^(Language|语言)$/ }).click()
+  await page.getByRole('button', { name: /^(Language|语言|語言)$/ }).click()
   await page.locator(`[role=menuitemradio][lang="${lang}"]`).click()
   await page.waitForFunction(expected => document.documentElement.lang === expected, lang)
 }
@@ -24,12 +30,17 @@ async function inspectCopy(page, check) {
   assert.equal(overflow, '', `文字超出控件或页面：${overflow}`)
 }
 
-export async function setup({ page, paths, password, check }, chinese) {
+export async function setup({ page, paths, password, check }, lang) {
   await page.goto('/')
   await page.waitForURL('**/setup')
   const submit = page.locator('button[type=submit]')
-  await page.getByRole('button', { name: chinese ? /简体中文/ : /English/ }).click()
-  await heading(page, chinese ? '欢迎使用 CineSail' : 'Welcome to CineSail').waitFor()
+  const [name, welcome] = {
+    'zh-CN': [/简体中文/, '欢迎使用 CineSail'],
+    'zh-TW': [/繁體中文.*Chinese \(Traditional\)/, '歡迎使用 CineSail'],
+    en: [/English/, 'Welcome to CineSail'],
+  }[lang]
+  await page.getByRole('button', { name }).click()
+  await heading(page, welcome).waitFor()
   await inspectCopy(page, check)
   await submit.click()
   await page.locator('[autocomplete=username]').fill('captain')
@@ -49,7 +60,7 @@ export async function setup({ page, paths, password, check }, chinese) {
   await page.waitForURL(url => url.pathname === '/')
   await page.goto('/setup')
   await page.waitForURL(url => url.pathname === '/')
-  if (chinese) await pickLanguage(page, 'en')
+  if (lang !== 'en') await pickLanguage(page, 'en')
 }
 
 async function selectLibrary(page, name, narrow) {
@@ -101,8 +112,13 @@ async function newUser(page, username, password) {
 async function setSiteName(page, name) {
   await page.goto('/console/settings')
   await page.getByLabel('Site name').fill(name)
+  const language = page.getByRole('combobox', { name: 'Default language' })
+  await language.click()
+  await page.getByRole('option', { name: '繁體中文' }).click()
   await button(page, 'Save changes').click()
   await page.getByText('Settings saved', { exact: true }).waitFor()
+  await page.reload()
+  assert.equal((await language.innerText()).trim(), '繁體中文')
   await page.goto('/')
   await page.waitForFunction(expected => document.title === expected, name)
 }
@@ -139,6 +155,14 @@ async function pickSort(page, name) {
 
 export async function browse({ page, check }, narrow = false) {
   await page.goto('/')
+  if (narrow) {
+    await button(page, 'Menu').click()
+    await page.getByRole('radio', { name: '繁體中文' }).click()
+    await button(page, '選單').waitFor()
+    await inspectCopy(page, check)
+    await page.getByRole('radio', { name: 'English' }).click()
+    await button(page, 'Menu').click()
+  }
   for (const name of ['Recently Added', 'Films', 'Series', 'Top Rated in Your Library', 'Coastlines']) await heading(page, name).waitFor()
   await page.locator('.hero:not(.hero-wait)').waitFor()
   await check()
@@ -262,12 +286,14 @@ export async function publicCopy(main, visitor) {
   assert.equal(await registration.getAttribute('aria-checked'), 'false')
   await toggle()
   try {
-    for (const lang of ['zh-CN', 'en']) {
+    for (const { lang, login, register, console: consoleLogin } of languageCases) {
       await page.goto('/login')
+      // 等异步登录页就绪，避免点到路由切换前短暂显示的前台菜单。
+      await page.locator('input[autocomplete=username]').waitFor()
       await pickLanguage(page, lang)
-      for (const [path, label] of [['/login', ['登录', 'Sign in']], ['/register', ['创建账户', 'Create an account']], ['/console', ['登录控制台', 'Sign in to Console']]]) {
+      for (const [path, label] of [['/login', login], ['/register', register], ['/console', consoleLogin]]) {
         await page.goto(path)
-        await heading(page, label[lang === 'en' ? 1 : 0]).waitFor()
+        await heading(page, label).waitFor()
         await inspectCopy(page, check)
       }
     }
@@ -286,13 +312,16 @@ export async function languages({ page, check }) {
   const detailURL = await page.locator('a.card[href^="/item/"]').first().getAttribute('href')
   const libURL = await page.locator('.nav-tabs a').filter({ hasText: 'Films' }).getAttribute('href')
   const routes = [[libURL, '.grid .card'], [detailURL, 'article.detail h1'], ['/search?q=Signal', '.grid .card'], ['/me/favorites', '.empty'], ['/me/history', '.empty'], ['/me/password', 'form input'], ['/unknown-stage13-page', '.empty'], ['/console', '.board .mod h2'], ['/console/libraries', '.libcard h2'], ['/console/users', 'button.ur'], ['/console/playback', 'input[readonly]'], ['/console/plugins', '.plug h2'], ['/console/settings', 'input[readonly]'], ['/console/activity', '.board .mod h2']]
-  for (const [lang, theme] of [['zh-CN', 'light'], ['en', 'dark']]) {
+  for (const { lang, theme, recent, done } of languageCases) {
     await page.goto('/')
     await pickLanguage(page, lang)
     if (await page.locator('html').getAttribute('data-theme') !== theme) await page.locator('.nav-tools [data-theme-toggle]').click()
     await page.waitForFunction(expected => document.documentElement.lang === expected.lang && document.documentElement.dataset.theme === expected.theme, { lang, theme })
     await page.reload()
-    await heading(page, lang === 'en' ? 'Recently Added' : '最近添加').waitFor()
+    await heading(page, recent).waitFor()
+    const font = await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily)
+    assert.equal(font.includes('PingFang TC'), lang === 'zh-TW')
+    assert.equal(font.includes('PingFang SC'), lang !== 'zh-TW')
     assert.equal(await page.locator('html').getAttribute('lang'), lang)
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme)
     await inspectCopy(page, check)
@@ -300,7 +329,8 @@ export async function languages({ page, check }) {
       await page.goto(path)
       await page.locator(ready).first().waitFor()
       assert.equal(await page.locator('html').getAttribute('lang'), lang)
-      if (path === '/console/activity') await page.getByText(lang === 'en' ? 'Site setup completed' : '站点初始化已完成', { exact: true }).waitFor()
+      if (path === '/console/activity') await page.getByText(done, { exact: true }).waitFor()
+      if (path === '/console/plugins' && lang === 'zh-TW') await page.getByText('範例快轉按鈕', { exact: true }).waitFor()
       await inspectCopy(page, check)
     }
   }

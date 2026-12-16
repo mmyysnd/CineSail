@@ -19,6 +19,7 @@ import (
 	"github.com/mmyysnd/CineSail/internal/db"
 	"github.com/mmyysnd/CineSail/internal/httpx"
 	"github.com/mmyysnd/CineSail/internal/library"
+	"github.com/mmyysnd/CineSail/internal/media"
 	"github.com/mmyysnd/CineSail/internal/settings"
 )
 
@@ -333,6 +334,68 @@ func TestStartRemote(t *testing.T) {
 	w.remote.Close()
 	_, err = w.start(reader, StartRequest{ItemID: 104, FailedMode: "direct"})
 	wantError(t, err, 502, "source_unreachable")
+}
+
+func TestPreferredAudioLanguage(t *testing.T) {
+	tracks := []media.Stream{{Language: "zh-Hans"}, {Language: "zh"}, {Language: "zh-Hant"}, {Language: "zh-HK"}, {Language: "en-US"}}
+	for _, tc := range []struct {
+		tag    string
+		tracks []media.Stream
+		want   *media.Stream
+	}{
+		{"ZH_TW", tracks, &tracks[2]}, {"zh-MO", tracks, &tracks[2]},
+		{"zh-Hans-TW", tracks, &tracks[0]}, {"zh-Hant", tracks[:2], &tracks[1]},
+		{"zh-SG", tracks[1:], &tracks[1]}, {"zh-Hant", tracks[:1], &tracks[0]},
+		{"zh", tracks, &tracks[0]}, {"EN", tracks, &tracks[4]},
+		{"ja", tracks, nil}, {"", tracks, nil},
+	} {
+		got := preferredTrack(tc.tracks, tc.tag, func(t media.Stream) string { return t.Language })
+		if got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.tag, got, tc.want)
+		}
+	}
+}
+
+func TestStartChineseSubtitles(t *testing.T) {
+	w := newWorld(t)
+	// 文件已有一条默认通用中文轨，后面才是明确标注脚本的轨道。
+	for i, tag := range []string{"zh-Hans", "zh-Hant"} {
+		if _, err := w.db.Write.Exec(`INSERT INTO subtitles(id,media_file_id,path,format,language,is_default)
+			VALUES(?,1,?,'srt',?,0)`, 10+i, filepath.Join(w.media, "feature."+tag+".srt"), tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ pref, explicit, want string }{
+		{"zh-TW", "", "x:11"}, {"ZH_Hant_CN", "", "x:11"}, {"zh-SG", "", "x:10"},
+		{"zh-TW", "x:10", "x:10"}, {"zh-TW", "off", "off"},
+	} {
+		info, err := w.start(w.reader(), StartRequest{ItemID: 101, Subtitle: tc.explicit, Prefs: Prefs{SubtitleLang: tc.pref}})
+		if err != nil || info.Subtitles.Selected != tc.want {
+			t.Errorf("%+v: got %q, %v", tc, info.Subtitles.Selected, err)
+		}
+	}
+	// 从另一版本切过来时，按新文件的语言选轨，不沿用旧文件的轨道编号。
+	if _, err := w.db.Write.Exec("UPDATE media_files SET item_id=101, is_default=0 WHERE id=7"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		caller Caller
+		want   string
+	}{
+		{w.guest("viewer", "10.0.0.9"), "x:11"},
+		{w.reader(), "off"}, // 上面已明确关闭字幕，优先于本机偏好
+	} {
+		start, err := w.start(tc.caller, StartRequest{ItemID: 101, VersionID: 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := w.svc.Switch(context.Background(), tc.caller, start.SessionID, SwitchRequest{
+			VersionID: 1, Caps: chrome, Prefs: Prefs{SubtitleLang: "zh-TW"},
+		})
+		if err != nil || next.Subtitles.Selected != tc.want {
+			t.Fatalf("version switch: got %q, want %q, %v", next.Subtitles.Selected, tc.want, err)
+		}
+	}
 }
 
 func TestStartSelections(t *testing.T) {

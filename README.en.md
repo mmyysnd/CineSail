@@ -61,7 +61,7 @@
   <tr>
     <td width="50%" valign="top">
       <strong>No Client App Needed</strong><br>
-      Responsive web UI across desktop, tablet, and mobile browsers with live English / Chinese switching and light / dark themes.
+      Switch between English, Simplified Chinese, and Traditional Chinese (Taiwan) without reloading. The responsive layout and light and dark themes work across desktop, tablet, and mobile browsers.
     </td>
     <td width="50%" valign="top">
       <strong>Single-Binary &amp; Self-Maintaining</strong><br>

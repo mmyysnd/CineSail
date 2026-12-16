@@ -3,6 +3,12 @@
    新增主题只需追加一个 [data-theme="xxx"] 选择器并覆盖颜色变量，再到 src/theme 的注册表登记。
    组件里不写死颜色：凡是原型里直接写出的颜色，都在这里起了名字。 */
 
+:root[lang='zh-TW'] {
+  --font:
+    'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable Display', 'Segoe UI', 'PingFang TC',
+    'Microsoft JhengHei UI', 'Microsoft JhengHei', 'Noto Sans TC', 'Noto Sans CJK TC', sans-serif;
+}
+
 :root {
   --font:
     -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable Display',

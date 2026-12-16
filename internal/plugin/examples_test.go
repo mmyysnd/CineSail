@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,18 +44,43 @@ func example(t testing.TB, name string) map[string]string {
 }
 
 func TestExamplesValidate(t *testing.T) {
+	params := regexp.MustCompile(`\{\w+\}`)
 	for _, name := range []string{"metadata-sidecar", "resolver-demo", "player-skip"} {
 		report, err := Validate(filepath.Join(examplesDir, name), "0.1.0")
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if !strings.HasPrefix(report.Manifest.ID, "example.") {
-			t.Errorf("%s: unexpected id %q", name, report.Manifest.ID)
+		m := report.Manifest
+		if !strings.HasPrefix(m.ID, "example.") {
+			t.Errorf("%s: unexpected id %q", name, m.ID)
 		}
-		// 示例里的文字都要有中英文。
-		if report.Manifest.Name["zh-CN"] == "" || report.Manifest.Name["en"] == "" {
-			t.Errorf("%s: name must be given in zh-CN and en", name)
+		// 示例需要直接提供三种语言，不能让主语言或英文回退掩盖缺失。
+		files := example(t, name)
+		base, err := parseLocale([]byte(files["locales/en.json"]))
+		if err != nil || len(base) == 0 {
+			t.Fatalf("%s: missing English messages: %v", name, err)
+		}
+		for _, lang := range []string{"zh-CN", "zh-TW", "en"} {
+			if m.Name[lang] == "" || m.Description[lang] == "" {
+				t.Errorf("%s: missing name or description in %s", name, lang)
+			}
+			for _, field := range m.Config {
+				if field.Label[lang] == "" || len(field.Hint) > 0 && field.Hint[lang] == "" {
+					t.Errorf("%s: missing %s text for %s", name, lang, field.Key)
+				}
+			}
+			dict, err := parseLocale([]byte(files["locales/"+lang+".json"]))
+			if err != nil || len(dict) != len(base) {
+				t.Errorf("%s: invalid %s messages: %v", name, lang, err)
+				continue
+			}
+			for key, value := range base {
+				got := strings.TrimSpace(dict[key])
+				if got == "" || !slices.Equal(params.FindAllString(got, -1), params.FindAllString(value, -1)) {
+					t.Errorf("%s: missing text or wrong parameters for %s/%s", name, lang, key)
+				}
+			}
 		}
 	}
 }
@@ -84,6 +111,10 @@ func TestExampleMetadataSidecar(t *testing.T) {
 		t.Fatalf("artwork without an image server = %+v %v", art, err)
 	}
 	// 按期望的语言给资料；按外部编号也能找到。
+	meta, err = h.Lookup(ctx, id, MetadataRequest{Type: "movie", Title: "北纬的回声", Year: 2023, Language: "zh-TW"})
+	if err != nil || meta == nil || meta.Title != "北緯的回聲" || meta.OriginalTitle != "北纬的回声" || !strings.Contains(meta.Overview, "錄音師") || len(meta.People) != 3 || meta.People[1].Name != "許望舒" {
+		t.Fatalf("Traditional Chinese metadata = %+v %v", meta, err)
+	}
 	meta, err = h.Lookup(ctx, id, MetadataRequest{Type: "movie", Title: "whatever", ExternalIDs: map[string]string{"sidecar": "sc-1003"}, Language: "en"})
 	if err != nil || meta == nil || meta.Title != "Night Beacon" || !strings.Contains(meta.Overview, "lighthouse keeper") {
 		t.Fatalf("lookup by id = %+v %v", meta, err)
@@ -220,7 +251,7 @@ func TestExamplePlayerSkip(t *testing.T) {
 		t.Fatalf("browser plugins = %+v", browser)
 	}
 	context, err := h.Context(id)
-	if err != nil || context.Config["seconds"] != float64(85) || context.Locales["zh-CN"]["skip"] == "" || context.Locales["en"]["skip"] == "" {
+	if err != nil || context.Config["seconds"] != float64(85) || context.Locales["zh-CN"]["skip"] == "" || context.Locales["zh-TW"]["skip"] != "快轉 {n} 秒" || context.Locales["en"]["skip"] == "" {
 		t.Fatalf("context = %+v %v", context, err)
 	}
 	if result, err := h.SaveConfig(ctx, id, map[string]any{"seconds": 30.0}); err != nil || !result.OK {

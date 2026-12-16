@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/mmyysnd/CineSail/internal/media"
 )
 
 var languages = map[string]string{}
@@ -18,9 +20,9 @@ func init() {
 		}
 	}
 	groups := map[string]string{
-		"zh chi zho chs sc zh-cn zh-hans gb 简 简体 简中 简体中文": "zh-Hans",
-		"cht tc zh-tw zh-hk zh-hant big5 繁 繁体 繁中 繁體中文":    "zh-Hant",
-		"en eng english 英 英文":                             "en", "ja jpn jp 日 日文": "ja", "ko kor kr 韩 韩文": "ko",
+		"chs sc gb 简 简体 简中 简体中文 簡 簡體 簡中 簡體中文": "zh-Hans",
+		"cht tc big5 繁 繁体 繁體 繁中 繁体中文 繁體中文":    "zh-Hant",
+		"en eng english 英 英文": "en", "ja jpn jp 日 日文": "ja", "ko kor kr 韩 韩文": "ko",
 		"fr fra fre": "fr", "de deu ger": "de", "es spa": "es", "it ita": "it", "pt por": "pt", "ru rus": "ru", "ar ara": "ar", "th tha": "th", "vi vie": "vi", "nl nld dut": "nl", "sv swe": "sv", "pl pol": "pl", "tr tur": "tr", "id ind": "id", "ms msa may": "ms", "hi hin": "hi", "he heb": "he", "uk ukr": "uk", "cs ces cze": "cs", "el ell gre": "el", "ro ron rum": "ro", "hu hun": "hu", "fi fin": "fi", "da dan": "da", "no nor": "no", "fa fas per": "fa", "bn ben": "bn", "ta tam": "ta", "te tel": "te", "ur urd": "ur", "sr srp": "sr", "hr hrv": "hr", "sk slk slo": "sk", "sl slv": "sl", "bg bul": "bg", "ca cat": "ca", "eu eus baq": "eu", "is isl ice": "is", "af afr": "af", "et est": "et", "lv lav": "lv", "lt lit": "lt", "fil": "fil",
 	}
 	for aliases, lang := range groups {
@@ -38,6 +40,9 @@ func NormalizeLanguage(input string) string {
 	}
 	if lang, ok := languages[s]; ok {
 		return lang
+	}
+	if _, variant := media.ParseLanguageTag(s); variant != "" {
+		return variant
 	}
 	if isoStandalone[s] {
 		return s

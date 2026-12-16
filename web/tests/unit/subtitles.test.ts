@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { SubtitleTrack, Version } from '@/api/types'
 import { setLang } from '@/i18n'
+import { preferredTrack } from '@/utils/language'
 import {
   defaultSubtitle,
   defaultVersion,
   formatSubtitleOptions,
   isSelectableSubtitle,
   parseSubtitleQuery,
-  sameLanguage,
   selectableSubtitles,
 } from '@/utils/subtitles'
 
@@ -41,13 +41,31 @@ describe('subtitles', () => {
     await setLang('zh-CN', false)
   })
 
-  it('matches base language tags case-insensitively', () => {
-    expect(sameLanguage('zh-Hans', 'zh')).toBe(true)
-    expect(sameLanguage('ZH_CN', 'zh-Hant')).toBe(true)
-    expect(sameLanguage('en', 'en-US')).toBe(true)
-    expect(sameLanguage('zh', 'en')).toBe(false)
-    expect(sameLanguage(undefined, 'zh')).toBe(false)
-    expect(sameLanguage('', '')).toBe(false)
+  it('prefers the requested script for audio and falls back in track order', () => {
+    const audio = ['zh-Hans', 'zh', 'zh-Hant', 'zh-HK', 'en-US'].map((language, index) => ({
+      language,
+      index,
+    }))
+    expect(preferredTrack(audio, 'ZH_TW')?.index).toBe(2)
+    expect(preferredTrack(audio, 'zh-MO')?.index).toBe(2)
+    expect(preferredTrack([...audio].reverse(), 'zh-SG')?.index).toBe(0)
+    expect(preferredTrack(audio.slice(0, 2), 'zh-Hant')?.index).toBe(1)
+    expect(preferredTrack(audio.slice(0, 1), 'zh-Hant')?.index).toBe(0)
+    expect(preferredTrack(audio, 'zh')?.index).toBe(0)
+    expect(preferredTrack(audio, 'EN')?.index).toBe(4)
+    expect(preferredTrack(audio, 'ja')).toBeUndefined()
+    expect(preferredTrack(audio, '')).toBeUndefined()
+  })
+
+  it('matches a selectable script before generic Chinese and respects history', () => {
+    const hans = track({ ref: 'x:1', language: 'zh-SG', isDefault: true })
+    const zh = track({ ref: 'x:2', language: 'zh' })
+    const hant = track({ ref: 'e:3', language: 'ZH_Hant_CN', external: false })
+    const v = version({ subtitles: [hans, zh, hant] })
+    expect(defaultSubtitle(v, undefined, undefined, 'zh-HK')).toBe('e:3')
+    expect(defaultSubtitle(v, v.id, 'x:1', 'zh-TW')).toBe('x:1')
+    expect(defaultSubtitle({ ...v, remote: true }, undefined, undefined, 'zh-TW')).toBe('x:2')
+    expect(defaultSubtitle({ ...v, subtitles: [hant, hans] }, undefined, undefined, 'zh-Hans-TW')).toBe('x:1')
   })
 
   it('filters selectable subtitles to match playback capabilities', () => {
@@ -126,8 +144,9 @@ describe('subtitles', () => {
     // 3. 本机偏好为关闭：优先于默认外挂字幕。
     expect(defaultSubtitle(v, undefined, undefined, 'off')).toBe('off')
 
-    // 4. 本机语言偏好：按主语言匹配第一条可选字幕。
-    expect(defaultSubtitle(v, undefined, undefined, 'zh-CN')).toBe('e:2')
+    // 4. 指定简体时优先简体，未指定脚本时沿用原顺序。
+    expect(defaultSubtitle(v, undefined, undefined, 'zh-CN')).toBe('x:4')
+    expect(defaultSubtitle(v, undefined, undefined, 'zh')).toBe('e:2')
 
     // 5. 标记为默认的外挂字幕（内嵌 isDefault 不自动开启）。
     expect(defaultSubtitle(v, undefined, undefined, '')).toBe('x:3')

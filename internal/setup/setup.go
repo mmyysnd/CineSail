@@ -152,7 +152,7 @@ func (s *Service) validateRequest(ctx context.Context, req *Request) map[string]
 	for key, value := range auth.ValidateCredentials(req.Admin.Username, req.Admin.Password) {
 		fields["admin."+key] = value
 	}
-	if req.Language != "zh-CN" && req.Language != "en" {
+	if _, err := settings.Validate("site.language", req.Language); err != nil {
 		fields["language"] = "invalid"
 	}
 	if req.Theme != "auto" && req.Theme != "dark" && req.Theme != "light" {

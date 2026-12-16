@@ -5,7 +5,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import Btn from '@/components/base/Btn.vue'
 import Icon from '@/components/base/Icon.vue'
 import Seg from '@/components/base/Seg.vue'
-import { lang, languages, setLang, t, type LangId } from '@/i18n'
+import { lang, languageOptions, setLang, t, type LangId } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useShellStore } from '@/stores/shell'
 import { useSiteStore } from '@/stores/site'
@@ -22,7 +22,6 @@ async function signOut() {
   if (await auth.signOut()) await router.replace(site.access.guest ? '/' : '/login')
 }
 
-const langOptions = languages.map((l) => ({ value: l.id, label: l.name }))
 const themeOptions = computed(() => themes.map((x) => ({ value: x.id, label: t(x.label), icon: x.icon })))
 
 function pickLang(id: LangId) {
@@ -61,7 +60,7 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
       <div class="msheet-foot">
         <div class="msheet-row">
           <span>{{ t('nav.language') }}</span>
-          <Seg :options="langOptions" :label="t('nav.language')" :model-value="lang" @pick="pickLang" />
+          <Seg :options="languageOptions" :label="t('nav.language')" :model-value="lang" @pick="pickLang" />
         </div>
         <div class="msheet-row">
           <span>{{ t('nav.appearance') }}</span>
@@ -167,12 +166,16 @@ function pickTheme(id: ThemeId, event?: MouseEvent) {
   }
   .msheet-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
     font-size: var(--fs-15);
     font-weight: 550;
     color: var(--text-2);
+  }
+  .msheet-row .seg button {
+    padding-inline: var(--space-3);
   }
   .msheet-user {
     display: flex;

@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -42,6 +43,7 @@ type StartRequest struct {
 // SwitchRequest 是 POST /api/playback/:sid/switch 的请求体：没给的项目保持不变。
 type SwitchRequest struct {
 	VersionID  int64        `json:"versionId"`
+	Prefs      Prefs        `json:"prefs"` // 换版本时按本机语言偏好重新选轨
 	AudioIndex *int         `json:"audioIndex"`
 	Subtitle   string       `json:"subtitle"`
 	Quality    string       `json:"quality"`
@@ -317,6 +319,8 @@ func (s *Service) Switch(ctx context.Context, caller Caller, id string, req Swit
 		if sel.subtitle == "" {
 			sel.subtitle = currentSub
 		}
+	} else {
+		sel.prefs = req.Prefs
 	}
 	p, err := s.decide(ctx, caller, item, sel)
 	if err != nil {
@@ -522,15 +526,27 @@ func defaultAudio(tracks []media.Stream) int {
 	return -1
 }
 
-func sameLanguage(a, b string) bool {
-	base := func(tag string) string {
-		tag = strings.ToLower(tag)
-		if at := strings.IndexAny(tag, "-_"); at > 0 {
-			tag = tag[:at]
-		}
-		return tag
+// preferredTrack 与详情页 utils/language.ts 同序。不可选的轨道由 language 返回空串。
+func preferredTrack[T any](tracks []T, preference string, language func(T) string) *T {
+	want, wantVariant := media.ParseLanguageTag(preference)
+	if want == "" {
+		return nil
 	}
-	return a != "" && b != "" && base(a) == base(b)
+	var generic, fallback *T
+	for i, track := range tracks {
+		primary, variant := media.ParseLanguageTag(language(track))
+		if primary != want {
+			continue
+		}
+		if wantVariant == "" || variant == wantVariant {
+			return &tracks[i]
+		}
+		if variant == "" {
+			generic = cmp.Or(generic, &tracks[i])
+		}
+		fallback = cmp.Or(fallback, &tracks[i])
+	}
+	return cmp.Or(generic, fallback)
 }
 
 // decide 完成从"条目 + 选择"到"怎么播"的全部判断，不改动任何会话。
@@ -620,11 +636,8 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 	case item.LastFileID == file.ID && item.LastAudio >= 0 && find(item.LastAudio):
 		chosen = item.LastAudio
 	case sel.prefs.AudioLang != "":
-		for _, t := range tracks {
-			if sameLanguage(t.Language, sel.prefs.AudioLang) {
-				chosen = t.Index
-				break
-			}
+		if track := preferredTrack(tracks, sel.prefs.AudioLang, func(t media.Stream) string { return t.Language }); track != nil {
+			chosen = track.Index
 		}
 	}
 
@@ -648,8 +661,12 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 			info.Subtitles.Tracks = append(info.Subtitles.Tracks, SubtitleInfo{SubtitleTrack: library.SubtitleTrack{Ref: ref, Language: stream.Language, Title: stream.Title, Format: stream.Codec, Text: stream.Text, IsDefault: stream.Default, Forced: stream.Forced}})
 		}
 	}
+	defaultExternal := "off"
 	for _, sub := range file.Subtitles {
 		ref := "x:" + strconv.FormatInt(sub.ID, 10)
+		if sub.IsDefault && defaultExternal == "off" {
+			defaultExternal = ref
+		}
 		src.subtitles[ref] = sub
 		info.Subtitles.Tracks = append(info.Subtitles.Tracks, SubtitleInfo{SubtitleTrack: library.SubtitleTrack{Ref: ref, Language: sub.Language, Title: sub.Title, Format: sub.Format, Text: true, IsDefault: sub.IsDefault, Forced: sub.Forced, External: true}})
 	}
@@ -672,14 +689,15 @@ func (s *Service) decide(ctx context.Context, caller Caller, item library.PlayIt
 		subtitle = item.LastSubRef
 	case sel.prefs.SubtitleLang == "off":
 	default:
-		for _, sub := range info.Subtitles.Tracks {
-			if usable(sub.Ref) && sameLanguage(sub.Language, sel.prefs.SubtitleLang) {
-				subtitle = sub.Ref
-				break
+		preferred := preferredTrack(info.Subtitles.Tracks, sel.prefs.SubtitleLang, func(sub SubtitleInfo) string {
+			if usable(sub.Ref) {
+				return sub.Language
 			}
-			if sub.External && sub.IsDefault && subtitle == "off" {
-				subtitle = sub.Ref
-			}
+			return ""
+		})
+		subtitle = defaultExternal
+		if preferred != nil {
+			subtitle = preferred.Ref
 		}
 	}
 	if subtitleExplicit && subtitle != "off" && !usable(subtitle) {

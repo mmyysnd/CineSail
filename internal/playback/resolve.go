@@ -238,9 +238,13 @@ func (s *Service) SearchSubtitles(ctx context.Context, owner Owner, id string, l
 		}
 	}
 	if len(clean) == 0 && s.Settings != nil {
-		clean = []string{"zh-Hans", "en"}
-		if s.Settings.GetString("site.language") == "en" {
+		switch s.Settings.GetString("site.language") {
+		case "zh-TW":
+			clean = []string{"zh-Hant", "zh-Hans", "en"}
+		case "en":
 			clean = []string{"en", "zh-Hans"}
+		default:
+			clean = []string{"zh-Hans", "en"}
 		}
 	}
 	query := plugin.SubtitleQuery{ExternalIDs: map[string]string{}, Languages: clean}

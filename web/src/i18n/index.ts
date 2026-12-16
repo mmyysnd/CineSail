@@ -1,4 +1,5 @@
 import { ref, shallowReactive } from 'vue'
+import { languageTag } from '@/utils/language'
 import { readPref, writePref } from '@/utils/storage'
 import type common from './locales/zh-CN/common'
 import type front from './locales/zh-CN/front'
@@ -11,8 +12,11 @@ import type consoleMessages from './locales/zh-CN/console'
  */
 export const languages = [
   { id: 'zh-CN', name: '简体中文', hint: 'Chinese (Simplified)' },
+  { id: 'zh-TW', name: '繁體中文', hint: 'Chinese (Traditional)' },
   { id: 'en', name: 'English', hint: 'English' },
 ] as const
+
+export const languageOptions = languages.map(({ id, name }) => ({ value: id, label: name }))
 
 export type LangId = (typeof languages)[number]['id']
 export type Namespace = 'common' | 'front' | 'player' | 'console'
@@ -57,10 +61,10 @@ function loadAll(id: LangId): Promise<void[]> {
 /** 把一个语言标签（如浏览器给出的 en-US）对应到已注册的语言；对不上返回 null。 */
 export function matchLanguage(tag: string | null | undefined): LangId | null {
   if (!tag) return null
-  const want = tag.toLowerCase()
-  const exact = languages.find((l) => l.id.toLowerCase() === want)
+  const { normalized, primary, script } = languageTag(tag)
+  const exact = languages.find((l) => l.id.toLowerCase() === normalized)
   if (exact) return exact.id
-  const primary = want.split('-')[0]
+  if (primary === 'zh') return script === 'hant' ? 'zh-TW' : 'zh-CN'
   return languages.find((l) => l.id.toLowerCase().split('-')[0] === primary)?.id ?? null
 }
 

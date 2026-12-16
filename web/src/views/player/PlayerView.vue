@@ -364,7 +364,9 @@ async function choose(choice: PlaybackChoice) {
     const result = await switchPlayback(
       current.sessionId,
       {
-        ...(choice.versionId ? {} : { subtitle: subtitle.value }),
+        ...(choice.versionId
+          ? { prefs: { audioLang: prefs.audioLang, subtitleLang: prefs.subtitleLang } }
+          : { subtitle: subtitle.value }),
         ...choice,
         positionMs: position,
         caps: await useCapabilities(),

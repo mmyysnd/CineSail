@@ -1,0 +1,5 @@
+{
+  "badAddress": "請輸入以 http:// 或 https:// 開頭的網址。",
+  "unreachable": "無法連上這台伺服器。",
+  "ready": "已連上伺服器。"
+}

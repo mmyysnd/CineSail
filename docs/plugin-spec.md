@@ -44,6 +44,7 @@ web/
   …                    浏览器端用到的其他静态文件（脚本、样式、图片）
 locales/
   zh-CN.json           插件自己的文案（可选）
+  zh-TW.json           繁体中文（台湾）文案（可选）
   en.json
 icon.png               图标（可选；PNG 或 SVG，建议 256×256）
 README.md              说明（可选；宿主会读取前 20000 字符随详情接口返回，当前管理后台未直接渲染，对外说明建议同时填写 homepage）
@@ -342,7 +343,7 @@ cs.util.parseXml(text: string): object                  // 把 XML 转为简单�
 cs.i18n.t(key: string, params?: Record<string, string | number>, locale?: string): string
 ```
 
-从插件包的 `locales/<语言>.json` 取文案（扁平的 `"键": "文字"`，`{name}` 形式的占位符）。找不到时依次回退到 `en`、键名本身。用于返回给界面的提示文字（如配置校验结果）。
+从插件包的 `locales/<语言>.json` 取文案（扁平的 `"键": "文字"`，`{name}` 形式的占位符）。按精确语言、主语言、`en` 的顺序查找，均未命中时返回键名。例如 `zh-TW` 依次查找 `zh-TW`、`zh`、`en`。用于返回给界面的提示文字（如配置校验结果）。
 
 ### 7.8 片库（需要 `library` 权限）
 
@@ -382,7 +383,7 @@ interface LibraryItem {
 
 - 每个扩展点函数接收一个请求对象，返回结果；"我处理不了"时返回 `null`，宿主会去问下一个插件。
 - 抛出错误 = 本次调用失败，宿主记录并继续主流程。
-- 语言代码使用 BCP 47（`zh-CN`、`zh-Hans`、`en`）。日期为 `YYYY-MM-DD`。评分为 0–10 的数字。
+- 语言代码使用 BCP 47（如 `zh-CN`、`zh-TW`、`zh-Hans`、`zh-Hant`、`en`）。日期为 `YYYY-MM-DD`。评分为 0–10 的数字。
 
 ### 8.1 媒体识别 `analyzer`
 
@@ -853,7 +854,7 @@ cd my-plugin && zip -r ../my-plugin.csplugin .
 | `plugins/examples/resolver-demo/` | 播放解析示例：把 `demo://<路径>` 解析为配置里填写的服务器地址下的文件，演示 `config:` 网络权限、缓存与请求头 |
 | `plugins/examples/player-skip/` | 播放器示例：添加"快进 N 秒"按钮与一个设置项，演示公开配置、文案与 `rpc` |
 
-示例插件同时是插件宿主的自动化测试素材，必须始终可用。
+三个示例插件的清单和运行时文案均提供简体中文、繁体中文（台湾）和英文。资料示例还按 `req.language` 返回相应的影片介绍。示例插件同时是插件宿主的自动化测试素材，必须始终可用。
 
 ### 15.4 建议
 

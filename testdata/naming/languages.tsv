@@ -8,6 +8,9 @@ cht	zh-Hant
 tc	zh-Hant
 zh-tw	zh-Hant
 zh-hk	zh-Hant
+zh-mo	zh-Hant
+zh-Hant-CN	zh-Hant
+zh_Hant_TW	zh-Hant
 zh-hant	zh-Hant
 big5	zh-Hant
 繁	zh-Hant
@@ -35,12 +38,14 @@ kor	ko
 kr	ko
 韩	ko
 韩文	ko
-zh	zh-Hans
-chi	zh-Hans
-zho	zh-Hans
+zh	zh
+chi	zh
+zho	zh
 chs	zh-Hans
 sc	zh-Hans
 zh-cn	zh-Hans
+zh-sg	zh-Hans
+zh-Hans-HK	zh-Hans
 zh-hans	zh-Hans
 gb	zh-Hans
 简	zh-Hans

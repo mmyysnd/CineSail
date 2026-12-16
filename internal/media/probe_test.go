@@ -9,6 +9,17 @@ import (
 	"testing"
 )
 
+func TestChineseTrackLanguage(t *testing.T) {
+	for tag, want := range map[string]string{
+		"zh": "zh", "zho": "zh", "chs": "zh-Hans", "zh-SG": "zh-Hans", "ZH_Hans_TW": "zh-Hans",
+		"cht": "zh-Hant", "zh-Hant-CN": "zh-Hant", "zh-MO": "zh-Hant", "zh_HK": "zh-Hant",
+	} {
+		if got := normalizeLanguage(tag); got != want {
+			t.Errorf("%s = %s, want %s", tag, got, want)
+		}
+	}
+}
+
 func TestNormalizeProbe(t *testing.T) {
 	raw := []byte(`{"format":{"format_name":"matroska,webm","duration":"20.500","bit_rate":"62000000"},"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","profile":"Main 10","width":3840,"height":2160,"level":153,"pix_fmt":"yuv420p10le","r_frame_rate":"24000/1001","color_transfer":"smpte2084","side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":8,"dv_bl_signal_compatibility_id":1}],"disposition":{"default":1}},{"index":1,"codec_type":"audio","codec_name":"aac","channels":2},{"index":2,"codec_type":"audio","codec_name":"truehd","channels":8,"channel_layout":"7.1","profile":"Dolby TrueHD + Dolby Atmos","tags":{"language":"eng","title":"Main"},"disposition":{"default":1}},{"index":3,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"chi"},"disposition":{"forced":1,"hearing_impaired":1}}],"chapters":[{"start_time":"3.25","tags":{"title":"Opening"}}]}`)
 	i, err := NormalizeProbe(raw)
@@ -21,7 +32,7 @@ func TestNormalizeProbe(t *testing.T) {
 	if i.FPS < 23.97 || i.FPS > 23.98 {
 		t.Fatalf("fps = %v", i.FPS)
 	}
-	if len(i.Streams) != 4 || i.Streams[2].Language != "en" || i.Streams[3].Language != "zh-Hans" || !i.Streams[3].Text || !i.Streams[3].Forced || !i.Streams[3].SDH {
+	if len(i.Streams) != 4 || i.Streams[2].Language != "en" || i.Streams[3].Language != "zh" || !i.Streams[3].Text || !i.Streams[3].Forced || !i.Streams[3].SDH {
 		t.Fatalf("streams = %+v", i.Streams)
 	}
 	if len(i.Chapters) != 1 || i.Chapters[0].StartMs != 3250 {

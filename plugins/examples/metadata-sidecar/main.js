@@ -12,7 +12,6 @@
 const CATALOG = [
   {
     key: 'echo-north',
-    titles: ['北纬的回声', 'Echoes of the North'],
     year: 2023,
     externalIds: { sidecar: 'sc-1001' },
     zh: {
@@ -20,6 +19,17 @@ const CATALOG = [
       overview: '一位录音师回到北方的故乡，想在老灯塔拆除之前，把这座小城的声音一一录下来。',
       tagline: '有些地方，只能用耳朵回去。',
       genres: ['剧情', '家庭'],
+    },
+    'zh-TW': {
+      title: '北緯的回聲',
+      overview: '一位錄音師回到北方的故鄉，想趕在老燈塔拆除前，錄下小鎮裡每一種聲音。',
+      tagline: '有些地方，只能用耳朵回去。',
+      genres: ['劇情', '家庭'],
+      people: [
+        { name: '林知夏', kind: 'actor', role: '周南', order: 1 },
+        { name: '許望舒', kind: 'actor', role: '老站長', order: 2 },
+        { name: '陳嶼', kind: 'director' },
+      ],
     },
     en: {
       title: 'Echoes of the North',
@@ -41,13 +51,22 @@ const CATALOG = [
   },
   {
     key: 'paper-boat',
-    titles: ['纸船与海', 'Paper Boats'],
     year: 2021,
     externalIds: { sidecar: 'sc-1002' },
     zh: {
       title: '纸船与海',
       overview: '暑假的最后一周，两个孩子决定把一百只纸船放进海里，看哪一只能漂到对岸。',
       genres: ['儿童', '冒险'],
+    },
+    'zh-TW': {
+      title: '紙船與海',
+      overview: '暑假最後一週，兩個孩子決定將一百艘紙船放進海裡，看看哪一艘能漂到對岸。',
+      genres: ['兒童', '冒險'],
+      people: [
+        { name: '宋小滿', kind: 'actor', role: '阿澄', order: 1 },
+        { name: '顧北', kind: 'director' },
+        { name: '顧北', kind: 'writer' },
+      ],
     },
     en: {
       title: 'Paper Boats',
@@ -68,7 +87,6 @@ const CATALOG = [
   },
   {
     key: 'night-beacon',
-    titles: ['夜航灯塔', 'Night Beacon'],
     year: 2024,
     externalIds: { sidecar: 'sc-1003' },
     zh: {
@@ -76,6 +94,17 @@ const CATALOG = [
       overview: '暴风雨之夜，守塔人收到一段没有署名的无线电呼叫，对方说自己就在灯光照不到的地方。',
       tagline: '光照不到的地方，也有人在等。',
       genres: ['悬疑', '惊悚'],
+    },
+    'zh-TW': {
+      title: '夜航燈塔',
+      overview: '暴風雨中，守塔人收到一通來路不明的無線電呼叫。對方說，自己就在燈光照不到的地方。',
+      tagline: '光照不到的地方，也有人在等。',
+      genres: ['懸疑', '驚悚'],
+      people: [
+        { name: '沈星回', kind: 'actor', role: '守塔人', order: 1 },
+        { name: '梁晚', kind: 'actor', role: '呼叫者', order: 2 },
+        { name: '聞笛', kind: 'director' },
+      ],
     },
     en: {
       title: 'Night Beacon',
@@ -114,7 +143,7 @@ function find(req) {
   return (
     CATALOG.find(
       (entry) =>
-        entry.titles.some((title) => wanted.includes(normalize(title))) &&
+        [entry.zh, entry['zh-TW'], entry.en].some((text) => wanted.includes(normalize(text.title))) &&
         (!req.year || !entry.year || req.year === entry.year),
     ) || null
   )
@@ -142,7 +171,10 @@ module.exports = {
       const entry = find(req)
       let result = null
       if (entry) {
-        const text = String(req.language).toLowerCase().indexOf('zh') === 0 ? entry.zh : entry.en
+        const language = String(req.language).toLowerCase()
+        let text = entry.en
+        if (language === 'zh-tw') text = entry['zh-TW']
+        else if (language.split('-')[0] === 'zh') text = entry.zh
         result = {
           title: text.title,
           originalTitle: entry.zh.title,
@@ -156,7 +188,7 @@ module.exports = {
           externalIds: entry.externalIds,
           images: {},
         }
-        if (cs.config.get('withPeople') !== false) result.people = entry.people
+        if (cs.config.get('withPeople') !== false) result.people = text.people || entry.people
         const poster = imageUrl(entry.poster)
         if (poster) result.images.poster = poster
         cs.log.debug('matched', req.title, '->', entry.key)

@@ -460,11 +460,43 @@ func detectHDR(r rawStream) string {
 	}
 	return hdr
 }
+
+// ParseLanguageTag 返回主语言和中文变体（zh-Hans、zh-Hant 或空串）。显式脚本优先于地区。
+func ParseLanguageTag(tag string) (primary, variant string) {
+	tag = strings.ToLower(strings.TrimSpace(tag))
+	primary, rest, _ := strings.Cut(strings.ReplaceAll(tag, "_", "-"), "-")
+	if primary != "zh" {
+		return primary, ""
+	}
+	for part := range strings.SplitSeq(rest, "-") {
+		if len(part) == 1 {
+			break // 扩展或私有标签
+		}
+		switch part {
+		case "hans":
+			return primary, "zh-Hans"
+		case "hant":
+			return primary, "zh-Hant"
+		case "cn", "sg":
+			variant = "zh-Hans"
+		case "tw", "hk", "mo":
+			variant = "zh-Hant"
+		}
+	}
+	return primary, variant
+}
+
 func normalizeLanguage(value string) string {
-	switch strings.ToLower(value) {
-	case "chi", "zho", "zh", "chs", "zh-cn", "zh-hans":
+	if _, variant := ParseLanguageTag(value); variant != "" {
+		return variant
+	}
+	value = strings.ToLower(value)
+	switch value {
+	case "chi", "zho", "zh":
+		return "zh"
+	case "chs":
 		return "zh-Hans"
-	case "cht", "zh-tw", "zh-hk", "zh-hant":
+	case "cht":
 		return "zh-Hant"
 	case "eng":
 		return "en"
@@ -487,5 +519,5 @@ func normalizeLanguage(value string) string {
 	case "und":
 		return ""
 	}
-	return strings.ToLower(value)
+	return value
 }

@@ -1,10 +1,11 @@
 {
   "id": "example.resolver-demo",
-  "name": { "zh-CN": "示例播放解析", "en": "Demo Resolver (example)" },
+  "name": { "zh-CN": "示例播放解析", "zh-TW": "範例播放連結解析", "en": "Demo Resolver (example)" },
   "version": "1.0.0",
   "apiVersion": 1,
   "description": {
     "zh-CN": "示例插件：把 .strm 里的 demo://<路径> 解析成你填写的服务器上的文件地址。",
+    "zh-TW": "將 .strm 裡的 demo://<路徑> 解析為指定伺服器上的檔案網址。",
     "en": "Example plugin: resolves demo://<path> links in .strm files into file addresses on the server you enter."
   },
   "author": "CineSail",
@@ -22,19 +23,21 @@
       "key": "server",
       "type": "text",
       "required": true,
-      "label": { "zh-CN": "服务器地址", "en": "Server address" },
+      "label": { "zh-CN": "服务器地址", "zh-TW": "伺服器網址", "en": "Server address" },
       "placeholder": "http://127.0.0.1:7247",
       "hint": {
         "zh-CN": "demo://letter.mp4 会被解析成这个地址下的 letter.mp4。",
+        "zh-TW": "demo://letter.mp4 會對應到這個網址下的 letter.mp4。",
         "en": "demo://letter.mp4 resolves to letter.mp4 under this address."
       }
     },
     {
       "key": "token",
       "type": "password",
-      "label": { "zh-CN": "访问令牌", "en": "Access token" },
+      "label": { "zh-CN": "访问令牌", "zh-TW": "存取權杖", "en": "Access token" },
       "hint": {
         "zh-CN": "填写后，访问文件时会带上它；这样的地址只能由服务器转发，浏览器无法直连。",
+        "zh-TW": "填寫後，每次存取檔案都會附上權杖。此時只能透過伺服器轉送，瀏覽器無法直接連線。",
         "en": "When set, it is sent with every file request. Such addresses can only be relayed by the server, not opened by browsers directly."
       }
     },
@@ -45,7 +48,7 @@
       "min": 30,
       "max": 86400,
       "step": 30,
-      "label": { "zh-CN": "地址有效期（秒）", "en": "Address lifetime (seconds)" }
+      "label": { "zh-CN": "地址有效期（秒）", "zh-TW": "網址有效期限（秒）", "en": "Address lifetime (seconds)" }
     }
   ]
 }

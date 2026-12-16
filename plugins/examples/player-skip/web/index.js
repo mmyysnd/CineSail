@@ -4,7 +4,7 @@
 // 之后每开始播放一个视频，ctx.player.onCreate 登记的函数被调用一次。
 // 演示的要点：
 //   · ctx.config：清单里标记了 "public" 的配置项（这里是快进时长）
-//   · ctx.t：插件自己的中英文案（locales/*.json）
+//   · ctx.t：插件自己的多语言文案（locales/*.json）
 //   · ctx.storage：保存在观看者浏览器里的小设置
 //   · ctx.rpc：调用本插件 main.js 里的服务端方法
 //   · player.addControl / addSetting / notice / on

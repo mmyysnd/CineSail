@@ -76,14 +76,14 @@ async function run(engine) {
     }
     const main = await open()
     page = main.page
-    await main.step('全新向导与初始化永久关闭', () => setup(main, engine === 'firefox'))
+    await main.step('全新向导与初始化永久关闭', () => setup(main, { chromium: 'zh-TW', firefox: 'zh-CN', webkit: 'en' }[engine]))
     await admin(main)
     await main.step('首页、筛选排序、详情与换季', () => browse(main))
     await main.step('搜索预览、键盘选择、过滤排序及空结果', () => search(main))
     await main.step('收藏与取消、历史、改密、退出与登录', () => account(main))
-    await main.step('中英文前后台逐页、主题切换与刷新保持', () => languages(main))
+    await main.step('简繁中文与英文前后台逐页、字体、主题切换与刷新保持', () => languages(main))
     const visitor = await open()
-    await visitor.step('双语登录、注册和后台登录页面；开放注册后可创建账户', () => publicCopy(main, visitor))
+    await visitor.step('三种语言的登录、注册和后台登录页面，开放注册后可创建账户', () => publicCopy(main, visitor))
     await visitor.context.close()
     const ordinary = await open()
     await ordinary.step('未登录与普通用户不能进入后台', async () => {
