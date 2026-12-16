@@ -97,11 +97,17 @@ async function leave(page, info) {
   await page.waitForURL(url => !url.pathname.startsWith('/play/'))
 }
 
+async function enterPanelItem(item) {
+  // WebKit 在减少动态效果时可能先让面板获得焦点，下一帧菜单项才可见。press 本身不等待可见。
+  await item.waitFor({ state: 'visible' })
+  await item.press('Enter')
+}
+
 async function openSettings(page) {
   await page.locator('.pl-gear').press('Enter')
   const settings = page.locator('.pl-settings.open:focus')
   await settings.waitFor()
-  // 即使启用了减少动态效果，渲染器也可能仍在提交首帧。等进场完成再把键盘交给菜单项。
+  // 等面板进场结束再测量位置。
   await settings.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
 }
 
@@ -143,7 +149,7 @@ async function checkSettings(page, narrow) {
     assert.equal(shade, narrow ? '1' : '0')
     const rate = settings.locator('[data-setting="rate"]')
     const firstPage = await settings.locator('.pl-page').elementHandle()
-    await rate.press('Enter')
+    await enterPanelItem(rate)
     assert.ok(await firstPage.evaluate(el => el.inert), '切换开始就应停止与退场页的交互')
     await settings.locator('.pl-option[aria-pressed=true]:focus').waitFor()
     for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+Tab')
@@ -214,7 +220,7 @@ async function checkRanges(page, narrow) {
   }
   // Firefox 的系统画中画浮钮可能覆盖设置区，用键盘进入和重置偏移。
   await openSettings(page)
-  await page.locator('.pl-settings.open [data-setting="offset"]').press('Enter')
+  await enterPanelItem(page.locator('.pl-settings.open [data-setting="offset"]'))
   const offset = '.pl-offset input'
   await page.locator('.pl-offset input:focus').waitFor()
   await verify(offset, 0)
@@ -222,7 +228,7 @@ async function checkRanges(page, narrow) {
   await verify(offset, -0.5)
   await page.locator(offset).press('End')
   await verify(offset, 10)
-  await page.locator('.pl-offset > button').press('Enter')
+  await enterPanelItem(page.locator('.pl-offset > button'))
   await verify(offset, 0)
   await page.keyboard.press('Escape')
   await page.locator('.pl-settings.open [data-setting="offset"]:focus').waitFor()
@@ -265,7 +271,7 @@ async function checkOverflow(page) {
     await page.locator('.pl-actions [aria-haspopup]:focus').waitFor()
     await checkBars(page, true)
     await more.press('Enter')
-    await page.locator('.pl-panel.open').getByRole('button', { name: /Episodes|选集/ }).press('Enter')
+    await enterPanelItem(page.locator('.pl-panel.open').getByRole('button', { name: /Episodes|选集/ }))
     await page.locator('.pl-panel.open .pl-ep.on').waitFor()
     await checkPanel(page, true)
     await page.keyboard.press('Escape')
@@ -294,23 +300,31 @@ async function checkControls(page, narrow) {
   const video = page.locator('video')
   const start = await video.evaluate(el => { el.pause(); return el.currentTime })
   await openSettings(page)
-  await page.locator('.pl-settings.open [data-setting="seekStep"]').press('Enter')
+  await enterPanelItem(page.locator('.pl-settings.open [data-setting="seekStep"]'))
   const options = page.locator('.pl-page:not([inert]) .pl-option')
-  await options.first().waitFor()
+  await page.locator('.pl-settings.open .pl-option[aria-pressed=true]:focus').waitFor()
   assert.equal(await options.count(), 6)
   // 桌面选择 15 秒，同一浏览器再次进入窄屏播放时仍应选中这一档。
   assert.equal(await options.nth(narrow ? 2 : 1).getAttribute('aria-pressed'), 'true')
-  await options.nth(narrow ? 1 : 2).press('Enter')
+  await enterPanelItem(options.nth(narrow ? 1 : 2))
   await page.locator('.pl-settings').waitFor({ state: 'hidden' })
   await page.keyboard.press('ArrowRight')
-  const at = () => video.evaluate(el => el.currentTime)
+  const at = async () => {
+    await page.waitForFunction(() => {
+      const el = document.querySelector('video')
+      return el && !el.seeking && el.readyState >= 2
+    })
+    return video.evaluate(el => el.currentTime)
+  }
   assert.ok(Math.abs(await at() - start - (narrow ? 10 : 15)) < 0.2)
   await page.locator('.pl-progress').press('ArrowLeft')
   assert.ok(Math.abs(await at() - start) < 0.2, '进度条左右键应只跳一次，且与画面步长相同')
   await page.locator('.pl-settings .pl-page[inert]').waitFor({ state: 'detached' })
   await checkRanges(page, narrow)
   assert.ok(Math.abs(await at() - start) < 0.2, '调节滑块时左右键不能让视频跳转')
-  await video.evaluate(el => el.play())
+  // 用播放器快捷键继续播放，以新画面确认恢复。WebKit 在暂停跳转后可能迟迟不兑现 play()。
+  await page.keyboard.press('k')
+  await decoded(page)
 }
 
 export async function runPlayback({ page, fixtures, narrow, check, step }) {
