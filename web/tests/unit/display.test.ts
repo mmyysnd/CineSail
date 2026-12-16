@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { onBeforeUnmount, shallowRef } from 'vue'
 import { useDisplay } from '@/components/player/display'
 
 vi.mock('vue', async (load) => ({
   ...(await load<typeof import('vue')>()),
-  onMounted: vi.fn(),
+  onMounted: (mount: () => void) => mount(),
   onBeforeUnmount: vi.fn(),
 }))
 
@@ -36,8 +36,8 @@ function player() {
   vi.stubGlobal('navigator', { userAgent: 'Android' })
   const notice = vi.fn()
   const display = useDisplay(shallowRef(root), shallowRef(video), notice)
-  vi.mocked(onMounted).mock.lastCall![0]()
   const unmount = vi.mocked(onBeforeUnmount).mock.lastCall![0]
+
   function delayLock() {
     let finish!: () => void
     let reject!: () => void
@@ -171,15 +171,18 @@ describe('播放器全屏方向', () => {
     expect(next.unlock).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['缺少接口', '同步抛错', '异步拒绝', '解锁抛错'])('方向%s 不影响全屏或触发提示', async (mode) => {
+  function unsupported() {
+    throw new Error('unsupported')
+  }
+
+  it.each([
+    ['缺少接口', undefined],
+    ['同步抛错', { lock: unsupported, unlock: vi.fn() }],
+    ['异步拒绝', { lock: async () => unsupported(), unlock: vi.fn() }],
+    ['解锁抛错', { lock: vi.fn().mockResolvedValue(undefined), unlock: unsupported }],
+  ])('方向锁%s 时仍可正常进出全屏且不提示', async (_, orientation) => {
     const p = player()
-    const fail = () => {
-      throw new Error('unsupported')
-    }
-    if (mode === '缺少接口') vi.stubGlobal('screen', {})
-    if (mode === '同步抛错') p.lock.mockImplementation(fail)
-    if (mode === '异步拒绝') p.lock.mockRejectedValue(new Error('denied'))
-    if (mode === '解锁抛错') p.unlock.mockImplementation(fail)
+    vi.stubGlobal('screen', { orientation })
     await p.toggleFullscreen()
     expect(p.fullscreen.value).toBe(true)
     await p.toggleFullscreen()
