@@ -97,13 +97,13 @@ Official targets: **Linux x86-64 (amd64) and ARM64**. **Docker Compose** is reco
 
 ### Option 1: Docker Compose (Recommended)
 
-Requires Docker Engine (Linux containers) and Docker Compose v2. Public images are published on [GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail) and default to the latest stable release, `ghcr.io/mmyysnd/cinesail:latest` (to pin [v0.3.0](https://github.com/mmyysnd/CineSail/releases/tag/v0.3.0), use `ghcr.io/mmyysnd/cinesail:0.3.0`).
+Requires Docker Engine (Linux containers) and Docker Compose v2. Public images are published on [GitHub Packages](https://github.com/mmyysnd/CineSail/pkgs/container/cinesail) and default to the latest stable release, `ghcr.io/mmyysnd/cinesail:latest` (to pin [v0.3.1](https://github.com/mmyysnd/CineSail/releases/tag/v0.3.1), use `ghcr.io/mmyysnd/cinesail:0.3.1`).
 
-1. Create a dedicated directory and download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.3.0/deploy/docker-compose.yml):
+1. Create a dedicated directory and download [docker-compose.yml](https://raw.githubusercontent.com/mmyysnd/CineSail/v0.3.1/deploy/docker-compose.yml):
 
 ```bash
 mkdir -p /opt/cinesail && cd /opt/cinesail
-curl -fsSLO https://raw.githubusercontent.com/mmyysnd/CineSail/v0.3.0/deploy/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/mmyysnd/CineSail/v0.3.1/deploy/docker-compose.yml
 ```
 
 2. Create a `.env` file beside it, replacing `/path/to/media` with the absolute path to an **existing** media folder on the host:
@@ -120,7 +120,7 @@ CINESAIL_DATA_DIR=/opt/cinesail/data
 | --- | --- | --- |
 | `CINESAIL_BIND` | `0.0.0.0` | Set to `127.0.0.1` for local reverse proxy or SSH tunnel access only |
 | `CINESAIL_PORT` | `7245` | Host port exposed by Docker (for example `8080`) |
-| `CINESAIL_IMAGE` | `ghcr.io/mmyysnd/cinesail:latest` | Set to `ghcr.io/mmyysnd/cinesail:0.3.0` to pin a release |
+| `CINESAIL_IMAGE` | `ghcr.io/mmyysnd/cinesail:latest` | Set to `ghcr.io/mmyysnd/cinesail:0.3.1` to pin a release |
 | `TZ` | `Asia/Shanghai` | Server time zone used for scheduled scans and backups |
 
 </details>
@@ -185,13 +185,13 @@ Environment config lives in `/etc/cinesail/cinesail.env`. Check status with `sys
 - **Build and install as a systemd service**: download `cinesail-install.sh` above, then run:
 
 ```bash
-sudo bash cinesail-install.sh --version 0.3.0 --from-source
+sudo bash cinesail-install.sh --version 0.3.1 --from-source
 ```
 
-- **Build your own Docker image**: from the root of the [v0.3.0 source tree](https://github.com/mmyysnd/CineSail/tree/v0.3.0), run:
+- **Build your own Docker image**: from the root of the [v0.3.1 source tree](https://github.com/mmyysnd/CineSail/tree/v0.3.1), run:
 
 ```bash
-docker build --build-arg VERSION=0.3.0 -t cinesail:local .
+docker build --build-arg VERSION=0.3.1 -t cinesail:local .
 ```
 
 For Docker Run, replace the image name with `cinesail:local`. For Compose, add `CINESAIL_IMAGE=cinesail:local` to `.env` and run `docker compose up -d --pull never`.
